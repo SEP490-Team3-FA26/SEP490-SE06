@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Loader2, Search, Plus, Edit2, Ban, ShieldCheck, Mail, Lock, User as UserIcon, Building2, CheckCircle2, AlertTriangle, X, Clock, CheckCheck, XCircle } from 'lucide-react';
 import { employeeService, Employee } from "../../services/admin/employee.service";
 import { branchService } from "../../services/admin/branch.service";
+import { appDialog } from "../../utils/feedback";
 
 export function Employees() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -125,7 +126,14 @@ export function Employees() {
   };
 
   const handleToggleBan = async (id: string) => {
-    if (window.confirm("Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?")) {
+    const confirmed = await appDialog.confirm({
+      title: 'Thay đổi trạng thái nhân viên',
+      message: 'Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?',
+      tone: 'warning',
+      confirmText: 'Xác nhận',
+      cancelText: 'Hủy',
+    });
+    if (confirmed) {
       try {
         await employeeService.toggleBanEmployee(id);
         fetchData();
@@ -137,7 +145,14 @@ export function Employees() {
 
   const handleApprove = async (id: string, action: 'approve' | 'reject') => {
     const label = action === 'approve' ? 'phê duyệt' : 'từ chối';
-    if (window.confirm(`Bạn có chắc chắn muốn ${label} tài khoản này?`)) {
+    const confirmed = await appDialog.confirm({
+      title: action === 'approve' ? 'Phê duyệt tài khoản' : 'Từ chối tài khoản',
+      message: `Bạn có chắc chắn muốn ${label} tài khoản này?`,
+      tone: action === 'approve' ? 'info' : 'danger',
+      confirmText: action === 'approve' ? 'Phê duyệt' : 'Từ chối',
+      cancelText: 'Hủy',
+    });
+    if (confirmed) {
       try {
         await employeeService.approveEmployee(id, action);
         fetchData();

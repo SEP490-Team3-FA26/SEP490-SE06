@@ -8,6 +8,7 @@ import { medicineService } from "../../../services/inventory/medicine.service";
 import { orderService } from "../../../services/sales/order.service";
 import { prescriptionService } from "../../../services/sales/prescription.service";
 import { voucherService } from "../../../services/sales/voucher.service";
+import { appDialog } from "../../../utils/feedback";
 import api from "../../../services/core/api";
 import { useCustomerRFM } from "../../../hooks/useCustomerRFM";
 import { reconciliationService } from "../../../services/sales/reconciliation.service";
@@ -2296,8 +2297,15 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm("Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này?")) {
+                onClick={async () => {
+                  const confirmed = await appDialog.confirm({
+                    title: "Hủy xác nhận thẩm định",
+                    message: "Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này?",
+                    tone: "warning",
+                    confirmText: "Hủy xác nhận",
+                    cancelText: "Đóng",
+                  });
+                  if (confirmed) {
                     setAiPharmacistConfirmation(null);
                     showToast("Đã hủy xác nhận thẩm định đơn thuốc AI.", "warning");
                   }

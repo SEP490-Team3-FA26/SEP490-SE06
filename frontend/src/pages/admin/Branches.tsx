@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2, Search, MapPin, Users, Package, AlertTriangle, Clock, X, ChevronRight, Activity, RotateCcw, Building2, Bell, CheckCircle2, UserPlus, Key, Mail, Lock, Copy, Check, Eye, EyeOff } from "lucide-react";
 import { branchService } from "../../services/admin/branch.service";
 import { employeeService, Employee } from "../../services/admin/employee.service";
+import { appDialog, appToast } from "../../utils/feedback";
 interface Branch {
    _id?: string;
    id: string; // branchCode
@@ -116,7 +117,7 @@ export function Branches() {
             });
          }
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi tạo chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi tạo chi nhánh");
       }
    };
 
@@ -135,7 +136,7 @@ export function Branches() {
             setSelectedBranch(mapped);
          }
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi cập nhật chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi cập nhật chi nhánh");
       }
    };
 
@@ -145,7 +146,7 @@ export function Branches() {
          setBranches((prev) => prev.filter((b) => b._id !== id));
          setSelectedBranch(null);
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi xóa chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi xóa chi nhánh");
       }
    };
 
@@ -353,13 +354,20 @@ function BranchDetailModal({ branch, onClose, onDelete, onViewEmployees }: { bra
                      <button
                         onClick={async () => {
                            if (!branch._id) return;
-                           if (window.confirm(`Kích hoạt chi nhánh "${branch.name}" chính thức đi vào hoạt động?`)) {
+                           const confirmed = await appDialog.confirm({
+                              title: "Kích hoạt chi nhánh",
+                              message: `Kích hoạt chi nhánh "${branch.name}" chính thức đi vào hoạt động?`,
+                              tone: "info",
+                              confirmText: "Kích hoạt ngay",
+                              cancelText: "Hủy",
+                           });
+                           if (confirmed) {
                               try {
                                  await branchService.activateBranch(branch._id);
-                                 alert("Kích hoạt chi nhánh thành công!");
-                                 window.location.reload();
+                                 appToast.success("Kích hoạt chi nhánh thành công!");
+                                 setTimeout(() => window.location.reload(), 1200);
                               } catch (err: any) {
-                                 alert(err?.response?.data?.message || err?.message || "Lỗi khi kích hoạt chi nhánh");
+                                 appToast.error(err?.response?.data?.message || err?.message || "Lỗi khi kích hoạt chi nhánh");
                               }
                            }
                         }}
@@ -369,8 +377,16 @@ function BranchDetailModal({ branch, onClose, onDelete, onViewEmployees }: { bra
                      </button>
                   )}
                   <button
-                     onClick={() => {
-                        if (branch._id && window.confirm("Bạn có chắc chắn muốn xóa chi nhánh này?")) {
+                     onClick={async () => {
+                        if (!branch._id) return;
+                        const confirmed = await appDialog.confirm({
+                           title: "Xóa chi nhánh",
+                           message: "Bạn có chắc chắn muốn xóa chi nhánh này?",
+                           tone: "danger",
+                           confirmText: "Xóa chi nhánh",
+                           cancelText: "Hủy",
+                        });
+                        if (confirmed) {
                            onDelete(branch._id);
                         }
                      }}
@@ -561,21 +577,21 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
    const handleSubmit = (e: React.FormEvent) => {
       e.preventDefault();
       if (!name.trim() || !address.trim()) {
-         alert("Vui lòng điền đầy đủ tên và địa chỉ chi nhánh!");
+         appToast.warning("Vui lòng điền đầy đủ tên và địa chỉ chi nhánh!");
          return;
       }
 
       if (managerMode === "new") {
          if (!newManagerName.trim()) {
-            alert("Vui lòng nhập họ và tên Quản lý mới!");
+            appToast.warning("Vui lòng nhập họ và tên Quản lý mới!");
             return;
          }
          if (!newManagerEmail.trim() || !newManagerEmail.includes("@")) {
-            alert("Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
+            appToast.warning("Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
             return;
          }
          if (!newManagerPassword || newManagerPassword.length < 6) {
-            alert("Mật khẩu quản lý phải có ít nhất 6 ký tự!");
+            appToast.warning("Mật khẩu quản lý phải có ít nhất 6 ký tự!");
             return;
          }
          onCreate({
@@ -595,11 +611,11 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
          });
       } else {
          if (!manager.trim()) {
-            alert("Vui lòng chọn hoặc nhập họ tên Quản lý!");
+            appToast.warning("Vui lòng chọn hoặc nhập họ tên Quản lý!");
             return;
          }
          if (!contact.trim()) {
-            alert("Vui lòng nhập số điện thoại liên hệ chi nhánh!");
+            appToast.warning("Vui lòng nhập số điện thoại liên hệ chi nhánh!");
             return;
          }
          onCreate({
@@ -923,7 +939,7 @@ function EditBranchModal({ branch, onClose, onUpdate }: { branch: Branch; onClos
    const handleSubmit = (e: React.FormEvent) => {
       e.preventDefault();
       if (!name.trim() || !address.trim() || !manager.trim() || !contact.trim()) {
-         alert("Vui lòng điền đầy đủ các thông tin bắt buộc!");
+         appToast.warning("Vui lòng điền đầy đủ các thông tin bắt buộc!");
          return;
       }
       if (branch._id) {

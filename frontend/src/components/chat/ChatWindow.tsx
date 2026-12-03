@@ -53,6 +53,11 @@ export interface ChatSession {
   createdAt: number;
   updatedAt: number;
   messages: MessageItem[];
+  messageCount?: number;
+  messagesLoaded?: boolean;
+  hasMoreMessages?: boolean;
+  oldestMessageAt?: number;
+  lastMessagePreview?: string;
 }
 
 const STORAGE_SESSIONS_KEY = "abc_pharmacy_chat_sessions_v1";
@@ -139,6 +144,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+  const [sessionsPage, setSessionsPage] = useState(1);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [isLoadingMoreSessions, setIsLoadingMoreSessions] = useState(false);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isLoadingOlderMessages, setIsLoadingOlderMessages] = useState(false);
+
+  const sessionsRef = useRef<ChatSession[]>(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   // Modal Thông báo Nội quy Dược sĩ AI (Bắt buộc người dùng cuộn xuống cuối đọc và xác nhận khi mở chat)
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
@@ -157,12 +172,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   });
 
-  // Mỗi khi người dùng mở Chat AI Assistant: Bắt buộc hiển thị thông báo nội quy
+  // Mở modal nội quy nếu người dùng chưa xác nhận trong phiên hiện tại
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !hasAcceptedTerms) {
       setShowTermsModal(true);
     }
-  }, [isOpen]);
+  }, [isOpen, hasAcceptedTerms]);
 
   // Tùy chọn gửi kèm hồ sơ y tế cá nhân (dị ứng, bệnh nền) - mặc định TẮT (Opt-in để đảm bảo quyền riêng tư và cam kết ẩn danh 100%)
   const [autoAttachMedicalProfile, setAutoAttachMedicalProfile] = useState<boolean>(() => {
@@ -199,6 +214,105 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     email?: string;
   }>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const loadSessionMessages = async (sessionId: string, before?: number) => {
+    const token = localStorage.getItem("token");
+    if (!token || !sessionId) return;
+
+    if (before !== undefined) {
+      setIsLoadingOlderMessages(true);
+    } else {
+      setIsLoadingMessages(true);
+    }
+
+    try {
+      const res = await prescriptionService.getChatSessionMessages(sessionId, before, 30);
+      if (res?.success && Array.isArray(res.messages)) {
+        const fetched: MessageItem[] =
+          res.messages.length > 0
+            ? res.messages
+            : before === undefined
+            ? [{ ...INITIAL_WELCOME_MESSAGE, id: `welcome_${sessionId}` }]
+            : [];
+
+        setSessions((prev) =>
+          (prev || []).map((s) => {
+            if (s.id !== sessionId) return s;
+            if (before !== undefined) {
+              const existingIds = new Set((s.messages || []).map((m) => m.id));
+              const olderOnly = fetched.filter((m) => !existingIds.has(m.id));
+              return {
+                ...s,
+                messages: [...olderOnly, ...(s.messages || [])],
+                messagesLoaded: true,
+                hasMoreMessages: Boolean(res.hasMore),
+                oldestMessageAt: res.oldestCreatedAt ?? s.oldestMessageAt,
+              };
+            }
+            return {
+              ...s,
+              messages: fetched,
+              messagesLoaded: true,
+              hasMoreMessages: Boolean(res.hasMore),
+              oldestMessageAt: res.oldestCreatedAt ?? undefined,
+            };
+          })
+        );
+      }
+    } finally {
+      setIsLoadingMessages(false);
+      setIsLoadingOlderMessages(false);
+    }
+  };
+
+  const loadCloudSessions = async (page = 1, append = false) => {
+    if (append) {
+      setIsLoadingMoreSessions(true);
+    }
+    try {
+      const cloudRes = await prescriptionService.getChatSessions(page, 20);
+      const rawList: any[] =
+        cloudRes?.success && Array.isArray(cloudRes.sessions) ? cloudRes.sessions : [];
+
+      const mapped: ChatSession[] = rawList.map((cs) => ({
+        id: cs.id,
+        title: cs.title || "Cuộc trò chuyện",
+        createdAt: cs.createdAt || Date.now(),
+        updatedAt: cs.updatedAt || Date.now(),
+        messages: [],
+        messageCount: cs.messageCount ?? 0,
+        messagesLoaded: false,
+        hasMoreMessages: false,
+        lastMessagePreview: cs.lastMessagePreview || "",
+      }));
+
+      setSessionsPage(page);
+      setHasMoreSessions(Boolean(cloudRes?.hasMore));
+
+      if (append) {
+        setSessions((prev) => {
+          const existingIds = new Set((prev || []).map((s) => s.id));
+          const fresh = mapped.filter((s) => !existingIds.has(s.id));
+          return [...(prev || []), ...fresh];
+        });
+      } else if (mapped.length > 0) {
+        setSessions(mapped);
+        const targetId = mapped.some((s) => s.id === currentSessionId)
+          ? currentSessionId
+          : mapped[0].id;
+        setCurrentSessionId(targetId);
+        localStorage.setItem(STORAGE_ACTIVE_ID_KEY, targetId);
+        await loadSessionMessages(targetId);
+      } else {
+        const fresh = createNewSession();
+        setSessions([fresh]);
+        setCurrentSessionId(fresh.id);
+        localStorage.setItem(STORAGE_ACTIVE_ID_KEY, fresh.id);
+      }
+    } finally {
+      setIsLoadingMoreSessions(false);
+    }
+  };
 
   // Hàm tải dữ liệu người dùng và đồng bộ bù toàn bộ phiên chat của khách vãng lai lên Cloud khi đăng nhập
   const syncAndFetchUserData = async () => {
@@ -240,15 +354,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         });
       }
 
-      // 2. Lấy danh sách session từ Cloud và đồng bộ các session khách chưa lưu lên Cloud
+      // 2. Đồng bộ các phiên guest trong localStorage (nếu có) lên Cloud, sau đó tải trang 1 từ Cloud
       try {
-        const cloudSessionsRes = await prescriptionService.getChatSessions();
-        const cloudSessions: ChatSession[] =
-          cloudSessionsRes?.success && Array.isArray(cloudSessionsRes.sessions)
-            ? cloudSessionsRes.sessions
-            : [];
-
-        // Lấy danh sách session cục bộ hiện tại (bao gồm cả phiên chat vừa trao đổi lúc chưa đăng nhập)
         let currentLocal: ChatSession[] = [];
         try {
           const raw = localStorage.getItem(STORAGE_SESSIONS_KEY);
@@ -260,46 +367,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           // Fallback
         }
 
-        // Lọc các session cục bộ có tin nhắn thực tế của người dùng
-        const sessionsToPreserve = (currentLocal.length > 0 ? currentLocal : sessions).filter(
+        const sessionsToPreserve = currentLocal.filter(
           (s) => s.messages && s.messages.some((m) => m.sender === "user")
         );
 
-        const cloudSessionIds = new Set(cloudSessions.map((cs) => cs.id));
-        const newlySyncedSessions: ChatSession[] = [];
-
-        // Đồng bộ bù (Auto-Sync) tất cả session của khách chưa có trên Cloud vào tài khoản MongoDB
         for (const localSess of sessionsToPreserve) {
-          if (!cloudSessionIds.has(localSess.id)) {
-            try {
-              await prescriptionService.saveChatSession(localSess);
-              newlySyncedSessions.push(localSess);
-              cloudSessionIds.add(localSess.id);
-            } catch (err) {
-              console.warn("Không thể đồng bộ session khách lên cloud:", err);
-            }
+          try {
+            await prescriptionService.saveChatSession(localSess);
+          } catch (err) {
+            console.warn("Không thể đồng bộ session khách lên cloud:", err);
           }
         }
 
-        // Hợp nhất (Merge) danh sách Cloud sessions và các session cục bộ của khách vừa đồng bộ
-        const sessionMap = new Map<string, ChatSession>();
-        cloudSessions.forEach((s) => sessionMap.set(s.id, s));
-        newlySyncedSessions.forEach((s) => sessionMap.set(s.id, s));
-        sessionsToPreserve.forEach((s) => {
-          if (!sessionMap.has(s.id)) sessionMap.set(s.id, s);
-        });
-
-        const merged = Array.from(sessionMap.values()).sort(
-          (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
-        );
-
-        if (merged.length > 0) {
-          setSessions(merged);
-          // Giữ nguyên phiên chat người dùng đang xem dở, không bị nhảy lung tung
-          if (!merged.some((s) => s.id === currentSessionId)) {
-            setCurrentSessionId(merged[0].id);
-          }
+        if (sessionsToPreserve.length > 0) {
+          localStorage.removeItem(STORAGE_SESSIONS_KEY);
         }
+
+        await loadCloudSessions(1, false);
       } catch (cloudErr) {
         console.warn("Lỗi khi tải hoặc hợp nhất cloud sessions:", cloudErr);
       }
@@ -346,14 +430,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   }, [currentSessionId, sessions]);
 
-  // Save sessions to localStorage whenever they change
+  // Chỉ lưu localStorage cho Guest; user đã đăng nhập lưu hoàn toàn trên MongoDB + Cloudinary
   useEffect(() => {
+    if (isLoggedIn) return;
     try {
       localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(sessions));
     } catch {
-      // Storage quota safety fallback
+      // Nếu tràn Quota localStorage do ảnh base64, tự lược bỏ base64 ở các tin nhắn cũ để giữ toàn bộ text
+      try {
+        const stripped = (sessions || []).map((s) => ({
+          ...s,
+          messages: (s.messages || []).map((m) =>
+            m.imageUrl?.startsWith("data:image") ? { ...m, imageUrl: undefined } : m
+          ),
+        }));
+        localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(stripped));
+      } catch {
+        // Storage quota safety fallback
+      }
     }
-  }, [sessions]);
+  }, [sessions, isLoggedIn]);
 
   // Scroll to bottom on new messages or loading state
   useEffect(() => {
@@ -374,39 +470,48 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   // Update messages in the current session
-  const updateCurrentSessionMessages = (newMessages: MessageItem[], autoTitleQuery?: string) => {
+  const updateCurrentSessionMessages = (
+    newMessages: MessageItem[],
+    autoTitleQuery?: string,
+    skipCloudSync = false
+  ) => {
     const now = Date.now();
-    let updatedActiveSession: ChatSession | null = null;
+    const targetSession = (sessionsRef.current || []).find((s) => s.id === currentSessionId);
+    let nextTitle = targetSession?.title || "Cuộc trò chuyện mới";
+    if (
+      (!nextTitle || nextTitle === "Cuộc trò chuyện mới") &&
+      autoTitleQuery &&
+      autoTitleQuery.trim().length > 0
+    ) {
+      const clean = autoTitleQuery.trim();
+      nextTitle = clean.length > 30 ? clean.substring(0, 30) + "..." : clean;
+    }
 
     setSessions((prev) =>
-      (prev || []).map((s) => {
-        if (s.id === currentSessionId) {
-          let title = s.title;
-          if (
-            (!title || title === "Cuộc trò chuyện mới") &&
-            autoTitleQuery &&
-            autoTitleQuery.trim().length > 0
-          ) {
-            const clean = autoTitleQuery.trim();
-            title = clean.length > 30 ? clean.substring(0, 30) + "..." : clean;
-          }
-          const updated = {
-            ...s,
-            title,
-            updatedAt: now,
-            messages: newMessages,
-          };
-          updatedActiveSession = updated;
-          return updated;
-        }
-        return s;
-      })
+      (prev || []).map((s) =>
+        s.id === currentSessionId
+          ? {
+              ...s,
+              title: nextTitle,
+              updatedAt: now,
+              messages: newMessages,
+              messagesLoaded: true,
+              messageCount: newMessages.length,
+            }
+          : s
+      )
     );
 
-    // Sync to backend MongoDB if logged in
     const token = localStorage.getItem("token");
-    if (token && updatedActiveSession) {
-      prescriptionService.saveChatSession(updatedActiveSession).catch(() => {});
+    if (token && !skipCloudSync && targetSession) {
+      prescriptionService
+        .saveChatSession({
+          ...targetSession,
+          title: nextTitle,
+          updatedAt: now,
+          messages: newMessages,
+        })
+        .catch(() => {});
     }
   };
 
@@ -573,7 +678,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     };
 
     const newMessages = [...messages, userMsg];
-    updateCurrentSessionMessages(newMessages, trimmedText || "Gửi hình ảnh");
+    updateCurrentSessionMessages(newMessages, trimmedText || "Gửi hình ảnh", true);
 
     // Check payment intent via PayOS inside chat prompt (chỉ kiểm tra nếu có text)
     if (trimmedText && isPaymentIntent(trimmedText)) {
@@ -586,10 +691,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     try {
       // Xây dựng history đầy đủ ngữ cảnh thuốc đã đề xuất (giữ tối đa 24 tin nhắn gần nhất ~ 12 lượt đối thoại để tránh tràn token)
       const historyPayload = newMessages
-        .filter((m) => (m.text || (m.drugs && m.drugs.length > 0)) && !m.payment)
+        .filter((m) => (m.text || m.visionSummary || (m.drugs && m.drugs.length > 0)) && !m.payment)
         .slice(-24)
         .map((m) => {
           let fullContent = m.text || "";
+
+          if (m.sender === "user" && m.visionSummary) {
+            fullContent += `\n[Nội dung ảnh khách gửi: ${m.visionSummary}]`;
+          }
 
           // Nối thông tin các thẻ thuốc đã gợi ý vào nội dung lịch sử của assistant
           if (m.sender === "bot" && m.drugs && m.drugs.length > 0) {
@@ -612,6 +721,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         message: trimmedText || "Nhờ dược sĩ xem giúp hình ảnh này",
         history: historyPayload,
         image_base64: imageBase64,
+        session_id: currentSessionId,
         age_group: userProfile.age_group,
         gender: userProfile.gender,
         allergies: autoAttachMedicalProfile ? userProfile.allergies : [],
@@ -623,6 +733,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       });
 
       if (res && res.success) {
+        // Nếu đã đăng nhập và backend trả về URL Cloudinary, thay thế base64 trong state để nhẹ RAM
+        const syncedMessages = newMessages.map((m) =>
+          m.id === userMsg.id
+            ? {
+                ...m,
+                imageUrl: res.image_url || m.imageUrl,
+                visionSummary: res.vision_summary || m.visionSummary,
+              }
+            : m
+        );
+
         const botMsg: MessageItem = {
           id: `bot-${Date.now()}`,
           sender: "bot",
@@ -636,7 +757,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             minute: "2-digit",
           }),
         };
-        updateCurrentSessionMessages([...newMessages, botMsg]);
+        // Backend đã tự lưu 2 tin vào MongoDB khi đã đăng nhập -> skipCloudSync = true
+        updateCurrentSessionMessages([...syncedMessages, botMsg], undefined, isLoggedIn);
       } else {
         const errorMsg: MessageItem = {
           id: `bot-err-${Date.now()}`,
@@ -684,6 +806,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setCurrentSessionId(sessionId);
     localStorage.setItem(STORAGE_ACTIVE_ID_KEY, sessionId);
     setShowHistory(false);
+    const target = (sessionsRef.current || []).find((s) => s.id === sessionId);
+    if (isLoggedIn && target && !target.messagesLoaded) {
+      loadSessionMessages(sessionId);
+    }
   };
 
   const handleDeleteSession = (sessionId: string, e: React.MouseEvent) => {
@@ -716,27 +842,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   const handleSaveRename = (sessionId: string) => {
-    if (!editingTitle.trim()) {
+    const trimmed = editingTitle.trim();
+    if (!trimmed) {
       setEditingSessionId(null);
       return;
     }
-    let renamedSession: ChatSession | null = null;
     setSessions((prev) =>
-      (prev || []).map((s) => {
-        if (s.id === sessionId) {
-          const updated = { ...s, title: editingTitle.trim() };
-          renamedSession = updated;
-          return updated;
-        }
-        return s;
-      })
+      (prev || []).map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s))
     );
     setEditingSessionId(null);
     showToast("Đã cập nhật tên cuộc trò chuyện");
 
     const token = localStorage.getItem("token");
-    if (token && renamedSession) {
-      prescriptionService.saveChatSession(renamedSession).catch(() => {});
+    if (token) {
+      prescriptionService.renameChatSession(sessionId, trimmed).catch(() => {});
     }
   };
 
@@ -747,7 +866,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         id: `welcome_${Date.now()}`,
       },
     ];
-    updateCurrentSessionMessages(resetMessages);
+    updateCurrentSessionMessages(resetMessages, undefined, true);
+    const token = localStorage.getItem("token");
+    const target = (sessionsRef.current || []).find((s) => s.id === currentSessionId);
+    if (token && target) {
+      prescriptionService
+        .saveChatSession({
+          ...target,
+          messages: resetMessages,
+          replace_messages: true,
+        })
+        .catch(() => {});
+    }
     showToast("Đã làm mới cuộc trò chuyện");
   };
 
@@ -794,7 +924,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       hour: "2-digit",
       minute: "2-digit",
     });
-    const userMessagesCount = (sess.messages || []).filter((m) => m.sender === "user").length;
+    const userMessagesCount = sess.messagesLoaded === false
+      ? Math.ceil((sess.messageCount || 0) / 2)
+      : (sess.messages || []).filter((m) => m.sender === "user").length;
 
     return (
       <div
@@ -960,6 +1092,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 </div>
               </div>
             ))}
+            {isLoggedIn && hasMoreSessions && (
+              <button
+                type="button"
+                onClick={() => loadCloudSessions(sessionsPage + 1, true)}
+                disabled={isLoadingMoreSessions}
+                className="w-full py-2 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50/70 rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isLoadingMoreSessions ? "Đang tải..." : "Tải thêm phiên cũ"}
+              </button>
+            )}
           </div>
 
           {/* Sidebar Footer with Sync Status */}
@@ -1157,6 +1299,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             {/* Sessions List in Drawer */}
             <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
               {(sessions || []).map((sess) => renderSessionItem(sess))}
+              {isLoggedIn && hasMoreSessions && (
+                <button
+                  type="button"
+                  onClick={() => loadCloudSessions(sessionsPage + 1, true)}
+                  disabled={isLoadingMoreSessions}
+                  className="w-full py-2 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50/70 rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isLoadingMoreSessions ? "Đang tải..." : "Tải thêm phiên cũ"}
+                </button>
+              )}
             </div>
 
             {/* Sync status footer */}
@@ -1183,7 +1335,27 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               isFullscreen ? "max-w-3xl mx-auto py-2" : "max-w-full"
             }`}
           >
-            {(messages || []).map((msg) => (
+            {isLoggedIn && activeSession?.hasMoreMessages && (
+              <div className="flex justify-center mb-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    loadSessionMessages(activeSession.id, activeSession.oldestMessageAt)
+                  }
+                  disabled={isLoadingOlderMessages}
+                  className="px-3 py-1.5 text-xs font-medium text-blue-600 bg-white hover:bg-blue-50 border border-slate-200 rounded-full shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isLoadingOlderMessages ? "Đang tải..." : "Xem tin nhắn cũ hơn"}
+                </button>
+              </div>
+            )}
+
+            {isLoadingMessages ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                Đang tải lịch sử trò chuyện...
+              </div>
+            ) : (
+              (messages || []).map((msg) => (
               <ChatMessage
                 key={msg.id}
                 message={msg}
@@ -1194,7 +1366,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 onPaymentSuccess={handlePaymentSuccess}
                 onActionClick={handleMessageAction}
               />
-            ))}
+            ))
+            )}
 
             {/* Quick Replies prompt (rendered on single initial welcome message) */}
             {messages.length === 1 && (

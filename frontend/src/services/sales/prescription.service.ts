@@ -331,6 +331,7 @@ export const prescriptionService = {
     medical_notes?: string;
     image_base64?: string;
     terms_confirmed?: boolean | string;
+    session_id?: string;
   }) {
     const response = await api.post(API_ENDPOINTS.PRESCRIPTIONS.CHAT, {
       ...payload,
@@ -339,18 +340,42 @@ export const prescriptionService = {
     return response.data;
   },
 
-  async getChatSessions() {
+  async getChatSessions(page = 1, limit = 20) {
     try {
-      const response = await api.get(API_ENDPOINTS.PRESCRIPTIONS.CHAT_SESSIONS);
+      const response = await api.get(API_ENDPOINTS.PRESCRIPTIONS.CHAT_SESSIONS, {
+        params: { page, limit },
+      });
       return response.data;
     } catch {
-      return { success: false, sessions: [] };
+      return { success: false, sessions: [], total: 0, page, limit, hasMore: false };
+    }
+  },
+
+  async getChatSessionMessages(sessionId: string, before?: number, limit = 30) {
+    try {
+      const response = await api.get(API_ENDPOINTS.PRESCRIPTIONS.CHAT_SESSION_MESSAGES(sessionId), {
+        params: { ...(before !== undefined ? { before } : {}), limit },
+      });
+      return response.data;
+    } catch {
+      return { success: false, messages: [], hasMore: false };
     }
   },
 
   async saveChatSession(session: any) {
     try {
       const response = await api.post(API_ENDPOINTS.PRESCRIPTIONS.CHAT_SESSIONS, session);
+      return response.data;
+    } catch {
+      return { success: false };
+    }
+  },
+
+  async renameChatSession(sessionId: string, title: string) {
+    try {
+      const response = await api.patch(API_ENDPOINTS.PRESCRIPTIONS.CHAT_SESSION_DETAIL(sessionId), {
+        title,
+      });
       return response.data;
     } catch {
       return { success: false };

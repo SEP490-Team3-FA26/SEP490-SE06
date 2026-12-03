@@ -19,7 +19,6 @@ import { StaffCertificate } from '../../apps/user-service/src/schemas/staff-cert
 import { Attendance } from '../../apps/user-service/src/schemas/attendance.schema';
 import { Payroll } from '../../apps/user-service/src/schemas/payroll.schema';
 import { LeaveRequest } from '../../apps/user-service/src/schemas/leave-request.schema';
-import { SalesOrder } from '../../apps/inventory-service/src/sales/schemas/sales-order.schema';
 import { StaffTransferRequest } from '../../apps/user-service/src/schemas/staff-transfer-request.schema';
 import { ShiftHandover } from '../../apps/user-service/src/schemas/shift-handover.schema';
 
@@ -116,7 +115,6 @@ describe('UserService - Customer Feedback & Performance Analytics', () => {
         { provide: getModelToken(Attendance.name), useValue: defaultMockModel },
         { provide: getModelToken(Payroll.name), useValue: defaultMockModel },
         { provide: getModelToken(LeaveRequest.name), useValue: defaultMockModel },
-        { provide: getModelToken(SalesOrder.name), useValue: defaultMockModel },
         { provide: getModelToken(StaffTransferRequest.name), useValue: defaultMockModel },
         { provide: getModelToken(ShiftHandover.name), useValue: defaultMockModel },
         { provide: getConnectionToken(), useValue: mockConnection },

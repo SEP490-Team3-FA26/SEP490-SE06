@@ -400,6 +400,10 @@ Nhiệm vụ của bạn là lắng nghe triệu chứng của khách hàng tron
 - Ghi chú y tế đặc biệt: {medical_notes}
 ---------------------------------------------------
 
+--- TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ (ROLLING SUMMARY) ---
+{conversation_summary}
+-------------------------------------------------------------
+
 NGUYÊN TẮC BẮT BUỘC:
 1. Xưng hô lịch sự, thân thiện, ân cần (Dược sĩ - bạn/anh/chị). Trả lời bằng tiếng Việt chuẩn mực y khoa nhưng gần gũi, súc tích, dễ hiểu.
 2. NGUYÊN TẮC AN TOÀN DỊ ỨNG & CHỐNG CHỈ ĐỊNH:
@@ -462,7 +466,8 @@ async def generate_chat_consultation(
     blood_type: str | None = None,
     medical_notes: str | None = None,
     image_base64: str | None = None,
-    vision_context: str = ""
+    vision_context: str = "",
+    conversation_summary: str = "",
 ) -> dict:
     """
     Tạo phản hồi tư vấn hội thoại đa lượt (multi-turn chat) cho khách hàng nhà thuốc.
@@ -482,6 +487,8 @@ async def generate_chat_consultation(
     if vision_context:
         combined_context = f"[THÔNG TIN NHẬN DIỆN TỪ ẢNH KHÁCH GỬI]: {vision_context}\n\n{combined_context}"
 
+    summary_str = conversation_summary.strip() if conversation_summary and conversation_summary.strip() else "Chưa có tóm tắt trước đó (đang ở đầu cuộc hội thoại)."
+
     system_prompt = (
         CHATBOT_SYSTEM_PROMPT
         .replace("{rag_context}", combined_context)
@@ -493,6 +500,7 @@ async def generate_chat_consultation(
         .replace("{chronic_conditions}", chronic_str)
         .replace("{blood_type}", blood_str)
         .replace("{medical_notes}", notes_str)
+        .replace("{conversation_summary}", summary_str)
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -573,6 +581,44 @@ async def generate_chat_consultation(
             "follow_up_question": "Bạn có thể cho tôi biết rõ hơn các triệu chứng xuất hiện từ khi nào không?",
             "disclaimer": "Lưu ý y tế: Thông tin tư vấn chỉ mang tính tham khảo."
         }
+
+
+async def summarize_chat_history(previous_summary: str, messages_to_summarize: list[dict]) -> str:
+    """
+    Tóm tắt cuốn chiếu (Rolling Summary) các lượt hội thoại cũ để giữ ngữ cảnh dài hạn
+    mà không làm phình token khi gửi cho DeepSeek.
+    """
+    if not messages_to_summarize:
+        return previous_summary
+
+    formatted_lines = []
+    for m in messages_to_summarize:
+        role_label = "Khách" if m.get("role") == "user" else "Dược sĩ"
+        content = str(m.get("content") or "").strip()
+        if content:
+            formatted_lines.append(f"- {role_label}: {content[:500]}")
+
+    if not formatted_lines:
+        return previous_summary
+
+    prev_block = previous_summary.strip() if previous_summary else "Chưa có."
+    prompt = (
+        "Hãy tóm tắt ngắn gọn (tối đa 180 từ) ngữ cảnh y khoa của cuộc hội thoại nhà thuốc sau đây "
+        "bằng tiếng Việt để Dược sĩ AI nhớ ở các lượt chat tiếp theo.\n"
+        "Cần giữ lại: triệu chứng chính của khách, thuốc/hoạt chất đã đề xuất, nội dung ảnh đã gửi (nếu có), "
+        "và các phản hồi/dị ứng/bệnh nền quan trọng khách đã nêu.\n\n"
+        f"Tóm tắt trước đó:\n{prev_block}\n\n"
+        "Các tin nhắn mới cần gộp vào tóm tắt:\n" + "\n".join(formatted_lines) + "\n\n"
+        'BẮT BUỘC trả về JSON hợp lệ duy nhất: {"summary": "Nội dung tóm tắt"}'
+    )
+
+    try:
+        raw = await call_deepseek_json([{"role": "user", "content": prompt}], temperature=0.1)
+        parsed = json.loads(raw)
+        new_summary = str(parsed.get("summary") or "").strip()
+        return new_summary if new_summary else previous_summary
+    except Exception:
+        return previous_summary
 
 INTERACTION_SYSTEM_PROMPT = """Bạn là Dược sĩ lâm sàng AI chuyên nghiệp tại Việt Nam.
 Nhiệm vụ của bạn là phân tích tương tác giữa các loại thuốc dựa trên CƠ SỞ DỮ LIỆU ĐÃ ĐƯỢC XÁC THỰC được cung cấp dưới đây.

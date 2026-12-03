@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2, 
   Search,
   Plus,
@@ -181,7 +182,7 @@ export function BranchEmployees() {
       setLookupResults(Array.isArray(results) ? results : []);
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.message || "Lỗi khi tìm kiếm nhân sự");
+      appToast.error(err.response?.data?.message || "Lỗi khi tìm kiếm nhân sự");
     } finally {
       setIsSearchingLookup(false);
     }
@@ -203,7 +204,7 @@ export function BranchEmployees() {
       fetchTransferRequests();
       setTimeout(() => setSuccessMessage(null), 5000);
     } catch (err: any) {
-      alert(err.response?.data?.message || err.message || "Gửi yêu cầu thất bại");
+      appToast.error(err.response?.data?.message || err.message || "Gửi yêu cầu thất bại");
     } finally {
       setIsSubmittingTransfer(false);
     }
@@ -216,7 +217,14 @@ export function BranchEmployees() {
   ) => {
     // Neu la reject va chua confirm
     if (action === 'reject' && !scheduleResolution) {
-      if (!window.confirm("Bạn có chắc chắn muốn từ chối yêu cầu điều chuyển này?")) return;
+      const confirmed = await appDialog.confirm({
+        title: "Từ chối điều chuyển",
+        message: "Bạn có chắc chắn muốn từ chối yêu cầu điều chuyển này?",
+        tone: "danger",
+        confirmText: "Từ chối",
+        cancelText: "Hủy",
+      });
+      if (!confirmed) return;
     }
 
     try {
@@ -261,14 +269,21 @@ export function BranchEmployees() {
         });
         return;
       }
-      alert(errMsg || err.message || "Thao tác thất bại");
+      appToast.error(errMsg || err.message || "Thao tác thất bại");
     } finally {
       setIsResolvingConflict(false);
     }
   };
 
   const handleToggleBan = async (id: string) => {
-    if (window.confirm("Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?")) {
+    const confirmed = await appDialog.confirm({
+      title: "Thay đổi trạng thái nhân viên",
+      message: "Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?",
+      tone: "warning",
+      confirmText: "Xác nhận",
+      cancelText: "Hủy",
+    });
+    if (confirmed) {
       try {
         await employeeService.toggleBanEmployee(id);
         fetchData();

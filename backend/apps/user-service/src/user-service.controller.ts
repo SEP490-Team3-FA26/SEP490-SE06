@@ -792,4 +792,13 @@ export class UserServiceController {
       console.error(`[Resend Webhook] Lỗi xử lý: ${err.message}`);
     });
   }
+
+  /** Đồng bộ hồ sơ user mới tạo hoặc đăng nhập Google từ auth-service sang wdp301_user */
+  @EventPattern('auth.user.synced')
+  handleAuthUserSynced(@Payload() data: any) {
+    const payload = typeof data === 'string' ? JSON.parse(data) : data;
+    this.userService.syncUserFromAuth(payload).catch((err) => {
+      console.error(`[User MS] Lỗi đồng bộ user từ auth-service: ${err.message}`);
+    });
+  }
 }

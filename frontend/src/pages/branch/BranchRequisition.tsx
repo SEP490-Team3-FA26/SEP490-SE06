@@ -8,6 +8,7 @@ import { purchaseRequisitionService } from "../../services/purchase/purchaseRequ
 import { medicineService } from "../../services/inventory/medicine.service";
 import { CreatePRModal } from "../../components/CreatePRModal";
 import { Pagination } from "../../components/Pagination";
+import { appDialog, appToast } from "../../utils/feedback";
 import { useSocket } from "../../hooks/useSocket";
 
 // Trích xuất mã chi nhánh hiện tại từ token JWT hoặc localStorage
@@ -69,7 +70,14 @@ export function BranchRequisition() {
   }, []);
 
   const handleDeletePr = async (id: string) => {
-    if (!window.confirm("Bạn có chắc chắn muốn hủy/xóa yêu cầu mua hàng này không?")) {
+    const confirmed = await appDialog.confirm({
+      title: "Hủy yêu cầu mua hàng",
+      message: "Bạn có chắc chắn muốn hủy/xóa yêu cầu mua hàng này không?",
+      tone: "danger",
+      confirmText: "Xóa yêu cầu",
+      cancelText: "Hủy",
+    });
+    if (!confirmed) {
       return;
     }
     setLoading(true);
@@ -78,7 +86,7 @@ export function BranchRequisition() {
       setSuccessMsg("Đã hủy và xóa yêu cầu mua hàng thành công!");
       fetchData(currentPage, pageSize);
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message || "Lỗi khi xóa yêu cầu");
+      appToast.error(e.response?.data?.message || e.message || "Lỗi khi xóa yêu cầu");
     } finally {
       setLoading(false);
     }

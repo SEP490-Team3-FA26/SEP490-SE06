@@ -2783,5 +2783,125 @@ export class OrdersServiceService implements OnModuleInit {
       return {};
     }
   }
+
+  /**
+   * Tổng hợp dữ liệu đơn hàng Online đã thanh toán (PAID) trong 12 tháng gần nhất
+   * kèm danh sách mã voucher đang hoạt động phục vụ phân cụm khách hàng RFM qua Kafka.
+   */
+  async aggregateOrdersForRfm(data?: {
+    sinceDate?: string;
+    chronicKeywords?: string[];
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(data?.page) || 1);
+    const limit = Math.min(2000, Math.max(1, Number(data?.limit) || 1000));
+
+    let since: Date;
+    if (data?.sinceDate) {
+      since = new Date(data.sinceDate);
+      if (Number.isNaN(since.getTime())) {
+        throw new RpcException({
+          statusCode: 400,
+          message: 'Mốc thời gian sinceDate cho tổng hợp RFM đơn hàng Online không hợp lệ',
+        });
+      }
+    } else {
+      since = new Date();
+      since.setFullYear(since.getFullYear() - 1);
+    }
+
+    const defaultChronicKeywords = [
+      'tiểu đường', 'đái tháo đường', 'huyết áp', 'tim mạch', 'mỡ máu', 'lipid', 'gout', 'gút',
+      'hen suyễn', 'copd', 'khớp', 'viêm khớp', 'thoái hóa khớp', 'metformin', 'amlodipine',
+      'losartan', 'atorvastatin', 'glucophage', 'concor', 'lipitor', 'januvia', 'micardis',
+      'plavix', 'crestor', 'rosuvastatin', 'telmisartan', 'gliclazide', 'diamicron',
+      'coversyl', 'bisoprolol', 'allopurinol', 'febuxostat',
+    ];
+    const keywords =
+      Array.isArray(data?.chronicKeywords) && data.chronicKeywords.length > 0
+        ? data.chronicKeywords.map((k) => String(k).toLowerCase())
+        : defaultChronicKeywords;
+
+    // Chỉ lấy danh sách voucher đang hoạt động ở trang đầu tiên với giới hạn an toàn
+    let voucherCodes: string[] = [];
+    if (page === 1) {
+      try {
+        const availableVouchers = await this.voucherModel
+          .find({
+            $or: [{ isActive: true }, { isActive: { $exists: false } }],
+          })
+          .select('code')
+          .limit(100)
+          .lean()
+          .exec();
+        voucherCodes = (availableVouchers || []).map((v: any) => v.code).filter(Boolean);
+      } catch (vErr: any) {
+        this.logger.warn(`Không thể truy vấn bảng vouchers trong orders-service: ${vErr?.message}`);
+      }
+    }
+
+    const [aggResult] = await this.orderModel
+      .aggregate([
+        {
+          $match: {
+            patientPhone: { $exists: true, $ne: '', $nin: ['0', '0900000000', 'GUEST_RETAIL'] },
+            paymentStatus: 'PAID',
+            createdAt: { $gte: since },
+          },
+        },
+        {
+          $group: {
+            _id: '$patientPhone',
+            fullName: { $last: '$patientName' },
+            primaryBranchId: { $last: '$branchId' },
+            lastOrderDate: { $max: '$createdAt' },
+            totalOrders: { $sum: 1 },
+            totalSpent: { $sum: '$totalAmount' },
+            itemNames: { $push: '$items.name' },
+            orderTypes: { $push: '$type' },
+          },
+        },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            data: [
+              { $sort: { _id: 1 } },
+              { $skip: (page - 1) * limit },
+              { $limit: limit },
+            ],
+          },
+        },
+      ])
+      .exec();
+
+    const total = aggResult?.total?.[0]?.count || 0;
+    const rawItems = aggResult?.data || [];
+
+    const items = rawItems.map((row: any) => {
+      const flattenedNames = (row.itemNames || []).flat().filter(Boolean).join(' ').toLowerCase();
+      const hasPrescription = Array.isArray(row.orderTypes) && row.orderTypes.includes('PRESCRIPTION');
+      const hasChronicKeywords = keywords.some((kw) => flattenedNames.includes(kw));
+      return {
+        phone: row._id,
+        fullName: row.fullName || '',
+        primaryBranchId: row.primaryBranchId || 'BR-001',
+        lastOrderDate: row.lastOrderDate,
+        totalOrders: Number(row.totalOrders || 0),
+        totalSpent: Number(row.totalSpent || 0),
+        hasPrescription,
+        hasChronicKeywords,
+      };
+    });
+
+    return {
+      items,
+      voucherCodes,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
+  }
 }
 

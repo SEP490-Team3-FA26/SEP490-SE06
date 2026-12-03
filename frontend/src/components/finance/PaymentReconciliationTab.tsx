@@ -18,6 +18,7 @@ import { Loader2,
 } from 'lucide-react';
 import { usePaymentReconciliation } from '../../hooks/usePaymentReconciliation';
 import { PaymentReconciliationRecord } from '../../services/sales/reconciliation.service';
+import { appToast } from '../../utils/feedback';
 
 interface Props {
   selectedBranch: string;
@@ -51,7 +52,7 @@ export const PaymentReconciliationTab: React.FC<Props> = ({ selectedBranch }) =>
   const handleSubmitResolve = async () => {
     if (!selectedRecord?._id) return;
     if (!resolutionNotes.trim()) {
-      alert('Vui lòng nhập ghi chú hoặc biên bản đối soát!');
+      appToast.warning('Vui lòng nhập ghi chú hoặc biên bản đối soát!');
       return;
     }
     const res = await resolveDiscrepancy(selectedRecord._id, resolutionNotes.trim());
@@ -60,7 +61,7 @@ export const PaymentReconciliationTab: React.FC<Props> = ({ selectedBranch }) =>
       setSelectedRecord(null);
       setResolutionNotes('');
     } else {
-      alert(res.error || 'Có lỗi xảy ra khi xử lý biên bản');
+      appToast.error(res.error || 'Có lỗi xảy ra khi xử lý biên bản');
     }
   };
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { appToast } from '../../utils/feedback';
 import {
   Loader2,
   Star,
@@ -142,14 +143,14 @@ export const BranchFeedbackPage: React.FC = () => {
   const onConfirmResolve = async () => {
     const res = await handleConfirmResolve();
     if (!res.success && res.error) {
-      alert(res.error);
+      appToast.error(res.error);
     }
   };
 
   // Xuất file CSV Báo cáo hiệu suất chi nhánh kèm dữ liệu mua và bán hàng
   const handleExportCsv = () => {
     if (!branchPerfData.branches.length) {
-      alert('Không có dữ liệu chi nhánh để xuất báo cáo!');
+      appToast.warning('Không có dữ liệu chi nhánh để xuất báo cáo!');
       return;
     }
 

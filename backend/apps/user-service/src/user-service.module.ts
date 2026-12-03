@@ -27,7 +27,6 @@ import { AttendanceService } from './attendance.service';
 import { Payroll, PayrollSchema } from './schemas/payroll.schema';
 import { PayrollService } from './payroll.service';
 import { LeaveRequest, LeaveRequestSchema } from './schemas/leave-request.schema';
-import { SalesOrder, SalesOrderSchema } from '../../inventory-service/src/sales/schemas/sales-order.schema';
 import { StaffTransferRequest, StaffTransferRequestSchema } from './schemas/staff-transfer-request.schema';
 import { ShiftHandover, ShiftHandoverSchema } from './schemas/shift-handover.schema';
 import { ShiftHandoverService } from './shift-handover.service';
@@ -65,7 +64,6 @@ import { NewsletterCronService } from './newsletter-cron.service';
       { name: Attendance.name, schema: AttendanceSchema },
       { name: Payroll.name, schema: PayrollSchema },
       { name: LeaveRequest.name, schema: LeaveRequestSchema },
-      { name: SalesOrder.name, schema: SalesOrderSchema },
       { name: StaffTransferRequest.name, schema: StaffTransferRequestSchema },
       { name: ShiftHandover.name, schema: ShiftHandoverSchema },
       // Schema hệ thống Email Marketing
@@ -151,14 +149,26 @@ export class UserServiceModule implements OnModuleInit {
 
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,
+    @Inject('ORDER_SERVICE') private readonly orderClient: ClientKafka,
   ) {}
 
   async onModuleInit() {
     try {
+      // Đăng ký toàn bộ reply topic trước khi kết nối Kafka client
       this.inventoryClient.subscribeToResponseOf('inventory.batch.stats_by_branch');
+      this.inventoryClient.subscribeToResponseOf('inventory.sale.revenue_by_staff');
+      this.inventoryClient.subscribeToResponseOf('inventory.sale.rfm_aggregate_12m');
       await this.inventoryClient.connect();
     } catch (err: any) {
       this.logger.warn(`[UserServiceModule] Không thể kết nối Kafka Inventory client lúc khởi tạo: ${err.message}`);
+    }
+
+    try {
+      this.orderClient.subscribeToResponseOf('orders.summary_by_branch');
+      this.orderClient.subscribeToResponseOf('orders.rfm.aggregate_12m');
+      await this.orderClient.connect();
+    } catch (err: any) {
+      this.logger.warn(`[UserServiceModule] Không thể kết nối Kafka Orders client lúc khởi tạo: ${err.message}`);
     }
   }
 }

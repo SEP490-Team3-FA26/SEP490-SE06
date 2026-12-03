@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { hrService, LeaveRequest, LeaveType } from "../../services/hr/hr.service";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2, Calendar, Clock, Plus, CheckCircle2, XCircle, AlertCircle, FileText, Upload, ShieldAlert, Trash2, CalendarDays, FileCheck2 } from 'lucide-react';
 
 const LEAVE_TYPE_CONFIG: Record<LeaveType, { label: string; desc: string; badgeClass: string }> = {
@@ -157,7 +158,7 @@ export function PharmacistLeaveRequest() {
       const res = await hrService.uploadLeaveAttachment(file);
       setAttachmentUrl(res.url || res.secure_url || "");
     } catch (err: any) {
-      alert("Lỗi tải tệp: " + (err.response?.data?.message || err.message));
+      appToast.error("Lỗi tải tệp: " + (err.response?.data?.message || err.message));
     } finally {
       setUploading(false);
     }
@@ -203,12 +204,19 @@ export function PharmacistLeaveRequest() {
   };
 
   const handleCancel = async (id: string) => {
-    if (window.confirm("Bạn có chắc chắn muốn hủy đơn xin nghỉ này?")) {
+    const confirmed = await appDialog.confirm({
+      title: "Hủy đơn xin nghỉ",
+      message: "Bạn có chắc chắn muốn hủy đơn xin nghỉ này?",
+      tone: "danger",
+      confirmText: "Hủy đơn",
+      cancelText: "Đóng",
+    });
+    if (confirmed) {
       try {
         await hrService.cancelLeave(id, "Nhân viên tự hủy đơn");
         await fetchData();
       } catch (err: any) {
-        alert(err.response?.data?.message || "Lỗi khi hủy đơn");
+        appToast.error(err.response?.data?.message || "Lỗi khi hủy đơn");
       }
     }
   };

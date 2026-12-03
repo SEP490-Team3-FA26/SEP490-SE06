@@ -116,4 +116,26 @@ export class SalesController {
       throw new RpcException(error.message || 'Lỗi hệ thống khi lấy báo cáo hiệu suất');
     }
   }
+
+  // Tổng hợp doanh số bán hàng POS theo nhân viên phục vụ tính hoa hồng bảng lương
+  @MessagePattern('inventory.sale.revenue_by_staff')
+  async getStaffSalesRevenue(@Payload() data: any) {
+    try {
+      return await this.salesService.getStaffSalesRevenue(data);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ statusCode: 500, message: error.message || 'Lỗi tổng hợp doanh số nhân viên POS' });
+    }
+  }
+
+  // Tổng hợp dữ liệu mua hàng tại quầy POS 12 tháng phục vụ phân cụm khách hàng RFM
+  @MessagePattern('inventory.sale.rfm_aggregate_12m')
+  async aggregateSalesOrdersForRfm(@Payload() data?: any) {
+    try {
+      return await this.salesService.aggregateSalesOrdersForRfm(data);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ statusCode: 500, message: error.message || 'Lỗi tổng hợp dữ liệu RFM POS' });
+    }
+  }
 }

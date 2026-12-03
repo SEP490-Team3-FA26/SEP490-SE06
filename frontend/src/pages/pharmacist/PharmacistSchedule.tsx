@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { hrService, WorkSchedule, WorkShift } from "../../services/hr/hr.service";
 import { authService } from "../../services/auth/auth.service";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2,  
   Calendar, 
   ChevronLeft, 
@@ -157,6 +158,20 @@ export function PharmacistSchedule() {
     action: 'approve' | 'reject',
     scheduleResolution?: 'cancel_upcoming_shifts' | 'defer'
   ) => {
+    if (!scheduleResolution) {
+      const confirmed = await appDialog.confirm({
+        title: action === 'approve' ? 'Xác nhận điều chuyển cơ sở' : 'Từ chối yêu cầu điều chuyển',
+        message:
+          action === 'approve'
+            ? 'Bạn có chắc chắn đồng ý tiếp nhận điều chuyển công tác sang cơ sở mới không?'
+            : 'Bạn có chắc chắn muốn từ chối yêu cầu điều chuyển công tác này không?',
+        tone: action === 'approve' ? 'info' : 'warning',
+        confirmText: action === 'approve' ? 'Đồng ý chuyển cơ sở' : 'Từ chối yêu cầu',
+        cancelText: 'Hủy',
+      });
+      if (!confirmed) return;
+    }
+
     try {
       setRespondingTransferId(requestId);
       const res = await employeeService.respondTransferRequest(requestId, { action, scheduleResolution });
@@ -170,9 +185,9 @@ export function PharmacistSchedule() {
 
       setConflictModalData(null);
       if (scheduleResolution === 'defer') {
-        alert('Đã tạm hoãn chuyển cơ sở! Bạn sẽ tiếp tục hoàn thành các ca trực tuần này tại cơ sở hiện tại trước khi chuyển giao.');
+        appToast.success('Đã tạm hoãn chuyển cơ sở! Bạn sẽ tiếp tục hoàn thành các ca trực tuần này tại cơ sở hiện tại trước khi chuyển giao.');
       } else {
-        alert(action === 'approve' ? 'Đã đồng ý tiếp nhận điều chuyển công tác sang cơ sở mới' : 'Đã từ chối yêu cầu điều chuyển');
+        appToast.success(action === 'approve' ? 'Đã đồng ý tiếp nhận điều chuyển công tác sang cơ sở mới' : 'Đã từ chối yêu cầu điều chuyển');
         setPendingTransfers(prev => prev.filter(req => req._id !== requestId));
         if (action === 'approve') {
           setTimeout(() => window.location.reload(), 1500);
@@ -192,7 +207,7 @@ export function PharmacistSchedule() {
         });
         return;
       }
-      alert(errMsg || 'Có lỗi xảy ra khi xử lý yêu cầu');
+      appToast.error(errMsg || 'Có lỗi xảy ra khi xử lý yêu cầu');
     } finally {
       setRespondingTransferId(null);
     }

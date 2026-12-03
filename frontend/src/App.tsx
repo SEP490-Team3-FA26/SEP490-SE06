@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { NotificationProvider } from "./contexts/NotificationContext";
+import { AppFeedbackHost } from "./components/common/AppFeedbackHost";
 
 // Layouts
 import { AuthLayout } from "./layouts/AuthLayout";
@@ -363,6 +364,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </ErrorBoundary>
+        <AppFeedbackHost />
       </NotificationProvider>
     </BrowserRouter>
   );

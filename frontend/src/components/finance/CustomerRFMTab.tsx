@@ -13,6 +13,7 @@ import { Loader2,
   Sparkles,
 } from 'lucide-react';
 import { useCustomerRFM } from '../../hooks/useCustomerRFM';
+import { appDialog, appToast } from '../../utils/feedback';
 
 interface Props {
   selectedBranch: string;
@@ -30,18 +31,21 @@ export const CustomerRFMTab: React.FC<Props> = ({ selectedBranch }) => {
   } = useCustomerRFM(selectedBranch === 'all' ? undefined : selectedBranch);
 
   const handleRecalculate = async () => {
-    if (
-      !window.confirm(
-        'Bạn có chắc chắn muốn kích hoạt tính toán lại phân cụm RFM toàn chuỗi? Quá trình sẽ phân tích lại toàn bộ lịch sử đơn hàng 12 tháng qua.'
-      )
-    ) {
+    const confirmed = await appDialog.confirm({
+      title: 'Tính toán lại phân cụm RFM',
+      message: 'Bạn có chắc chắn muốn kích hoạt tính toán lại phân cụm RFM toàn chuỗi? Quá trình sẽ phân tích lại toàn bộ lịch sử đơn hàng 12 tháng qua.',
+      tone: 'warning',
+      confirmText: 'Kích hoạt ngay',
+      cancelText: 'Hủy',
+    });
+    if (!confirmed) {
       return;
     }
     const res = await recalculateRFM();
     if (res.success) {
-      alert(res.message || 'Đã kích hoạt tính toán RFM ngầm thành công!');
+      appToast.success(res.message || 'Đã kích hoạt tính toán RFM ngầm thành công!');
     } else {
-      alert(res.error || 'Có lỗi xảy ra khi kích hoạt tính toán RFM');
+      appToast.error(res.error || 'Có lỗi xảy ra khi kích hoạt tính toán RFM');
     }
   };
 

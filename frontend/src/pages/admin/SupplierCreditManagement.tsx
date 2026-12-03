@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { appToast } from "../../utils/feedback";
 import {
   CreditCard,
   Building2,
@@ -150,7 +151,7 @@ export function SupplierCreditManagement() {
   const handleRecordPayment = async () => {
     if (!selectedSupplier) return;
     if (payAmount <= 0) {
-      alert("Số tiền thanh toán phải lớn hơn 0");
+      appToast.warning("Số tiền thanh toán phải lớn hơn 0");
       return;
     }
     setLoading(true);

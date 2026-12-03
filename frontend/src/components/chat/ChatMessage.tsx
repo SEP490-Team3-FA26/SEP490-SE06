@@ -24,6 +24,8 @@ export interface MessageItem {
   payment?: PayOSPaymentData;
   actionButton?: MessageActionButton;
   imageUrl?: string;
+  visionSummary?: string;
+  createdAt?: number;
 }
 
 interface ChatMessageProps {

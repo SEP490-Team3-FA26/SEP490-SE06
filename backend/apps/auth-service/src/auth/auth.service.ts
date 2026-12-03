@@ -1,5 +1,7 @@
 import {
   Injectable,
+  Inject,
+  Optional,
   UnauthorizedException,
   ConflictException,
   NotFoundException,
@@ -8,6 +10,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { ClientKafka } from '@nestjs/microservices';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -27,7 +30,34 @@ export class AuthService implements OnApplicationBootstrap {
     private readonly tokenModel: Model<VerificationToken>,
     private readonly jwtService: JwtService,
     private readonly emailService: SqsEmailService,
+    @Optional()
+    @Inject('KAFKA_CLIENT')
+    private readonly kafkaClient?: ClientKafka,
   ) {}
+
+  private emitUserSynced(user: any): void {
+    if (!this.kafkaClient || !user?._id) return;
+    try {
+      this.kafkaClient.emit('auth.user.synced', {
+        id: user._id.toString(),
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        phone: user.phone || undefined,
+        avatarUrl: user.avatarUrl || undefined,
+        googleId: user.googleId || undefined,
+        isActive: user.isActive ?? true,
+        isEmailVerified: user.isEmailVerified ?? true,
+        isApproved: user.isApproved || 'approved',
+        branchId: user.branchId || null,
+        branchName: user.branchName || null,
+        isBranchPIC: Boolean(user.isBranchPIC),
+      });
+    } catch (err: any) {
+      // Không chặn luồng đăng nhập/đăng ký nếu Kafka tạm thời chưa sẵn sàng
+      console.warn('[AuthService] Không thể bắn event auth.user.synced:', err?.message);
+    }
+  }
 
   async onApplicationBootstrap() {
     try {
@@ -119,6 +149,9 @@ export class AuthService implements OnApplicationBootstrap {
     };
 
     const access_token = this.jwtService.sign(payload);
+
+    // Đồng bộ user mới sang user-service (wdp301_user) qua Kafka để tránh lỗi 404 loyalty/clinical
+    this.emitUserSynced(savedUser);
 
     return {
       message: 'Đăng ký tài khoản thành công!',
@@ -274,6 +307,9 @@ export class AuthService implements OnApplicationBootstrap {
     };
 
     const access_token = this.jwtService.sign(payload);
+
+    // Đồng bộ user Google sang user-service (wdp301_user) để tránh 404 loyalty/clinical cho tài khoản mới
+    this.emitUserSynced(userFromDb);
 
     return {
       access_token,

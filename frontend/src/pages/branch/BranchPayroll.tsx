@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { appDialog } from "../../utils/feedback";
 import {
   Coins,
   Calculator,
@@ -120,11 +121,14 @@ export default function BranchPayroll() {
 
   const handleApprovePayroll = async () => {
     if (!payroll) return;
-    if (
-      !window.confirm(
-        `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh? Quản lý chi nhánh chịu mọi trách nhiệm và rủi ro về bảng lương này.`,
-      )
-    ) {
+    const confirmed = await appDialog.confirm({
+      title: `Phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear}`,
+      message: `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh? Quản lý chi nhánh chịu mọi trách nhiệm và rủi ro về bảng lương này.`,
+      tone: "warning",
+      confirmText: "Phê duyệt bảng lương",
+      cancelText: "Hủy",
+    });
+    if (!confirmed) {
       return;
     }
     setSubmitting(true);

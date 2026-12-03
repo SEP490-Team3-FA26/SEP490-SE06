@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { appDialog, appToast } from '../utils/feedback';
 import { Loader2, 
   X,
   Printer,
@@ -219,16 +220,23 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (labelMode === 'pharma_secondary_label' && !isVerified) {
-      const proceed = window.confirm(
-        '⚠️ CẢNH BÁO KIỂM SOÁT CHÉO DƯỢC PHẨM:\n\nBạn chưa thực hiện quét mã vạch đối soát vỏ hộp thuốc thực tế để kiểm chứng số Lô và Hạn dùng.\n\nBạn có chắc chắn muốn bỏ qua bước xác thực đối soát và tiếp tục in tem nhãn phụ không?'
-      );
+      const proceed = await appDialog.confirm({
+        title: 'Cảnh báo kiểm soát chéo dược phẩm',
+        message: 'Bạn chưa thực hiện quét mã vạch đối soát vỏ hộp thuốc thực tế để kiểm chứng số Lô và Hạn dùng.\n\nBạn có chắc chắn muốn bỏ qua bước xác thực đối soát và tiếp tục in tem nhãn phụ không?',
+        tone: 'warning',
+        confirmText: 'Tiếp tục in',
+        cancelText: 'Quay lại',
+      });
       if (!proceed) return;
     }
 
     const printWindow = window.open('', '_blank', 'width=800,height=750');
-    if (!printWindow) return;
+    if (!printWindow) {
+      appToast.warning('Trình duyệt đang chặn cửa sổ in tem. Vui lòng cho phép mở popup và thử lại.');
+      return;
+    }
 
     const items = Array.from({ length: printQuantity });
 

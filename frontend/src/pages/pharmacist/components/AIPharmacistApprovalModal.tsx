@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { appToast } from '../../../utils/feedback';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -171,11 +172,11 @@ export const AIPharmacistApprovalModal: React.FC<AIPharmacistApprovalModalProps>
   // Verwerk de definitieve goedkeuring door de apotheker
   const handleConfirmApproval = async () => {
     if (selectedDrugs.length === 0) {
-      alert('Vui lòng chọn ít nhất 1 loại thuốc để phê duyệt!');
+      appToast.warning('Vui lòng chọn ít nhất 1 loại thuốc để phê duyệt!');
       return;
     }
     if (!gppAgreementChecked) {
-      alert('Dược sĩ bắt buộc phải tích chọn cam kết trách nhiệm chuyên môn GPP!');
+      appToast.warning('Dược sĩ bắt buộc phải tích chọn cam kết trách nhiệm chuyên môn GPP!');
       return;
     }
 
@@ -262,7 +263,7 @@ export const AIPharmacistApprovalModal: React.FC<AIPharmacistApprovalModalProps>
       onClose();
     } catch (err: any) {
       console.error('Fout bij goedkeuren van AI-medicijnen:', err);
-      alert(err.message || 'Lỗi khi phê duyệt đơn thuốc');
+      appToast.error(err.message || 'Lỗi khi phê duyệt đơn thuốc');
     } finally {
       setSubmitting(false);
     }

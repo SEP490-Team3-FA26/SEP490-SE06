@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { appToast } from '../../utils/feedback';
 import {
   TrendingUp,
   DollarSign,
@@ -104,8 +105,14 @@ export function MarketingRoiDashboard() {
 
   // Handle Create Campaign Submit
   const handleCreateSubmit = async () => {
-    if (!formName.trim()) return alert('Vui lòng nhập tên chiến dịch');
-    if (formSelectedVouchers.length === 0) return alert('Vui lòng chọn ít nhất 1 mã Voucher để hệ thống truy vết đơn hàng');
+    if (!formName.trim()) {
+      appToast.warning('Vui lòng nhập tên chiến dịch');
+      return;
+    }
+    if (formSelectedVouchers.length === 0) {
+      appToast.warning('Vui lòng chọn ít nhất 1 mã Voucher để hệ thống truy vết đơn hàng');
+      return;
+    }
 
     const payload: CreateCampaignPayload = {
       name: formName,
@@ -121,11 +128,11 @@ export function MarketingRoiDashboard() {
     try {
       setIsSubmitting(true);
       await campaignService.createCampaign(payload);
-      alert('✅ Đã tạo chiến dịch tiếp thị thành công!');
+      appToast.success('Đã tạo chiến dịch tiếp thị thành công!');
       setShowCreateModal(false);
       loadData();
     } catch (err: any) {
-      alert(`❌ Lỗi tạo chiến dịch: ${err?.response?.data?.message || err.message}`);
+      appToast.error(`Lỗi tạo chiến dịch: ${err?.response?.data?.message || err.message}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -133,8 +140,14 @@ export function MarketingRoiDashboard() {
 
   // Handle Add Cost Submit
   const handleAddCostSubmit = async () => {
-    if (!selectedCampaignId) return alert('Vui lòng chọn chiến dịch');
-    if (costAmount <= 0) return alert('Vui lòng nhập số tiền chi phí hợp lệ');
+    if (!selectedCampaignId) {
+      appToast.warning('Vui lòng chọn chiến dịch');
+      return;
+    }
+    if (costAmount <= 0) {
+      appToast.warning('Vui lòng nhập số tiền chi phí hợp lệ');
+      return;
+    }
 
     try {
       setIsSubmitting(true);
@@ -144,11 +157,11 @@ export function MarketingRoiDashboard() {
         note: costNote,
         date: new Date().toISOString(),
       });
-      alert('✅ Đã ghi nhận chi phí phát sinh thành công!');
+      appToast.success('Đã ghi nhận chi phí phát sinh thành công!');
       setShowAddCostModal(false);
       loadData();
     } catch (err: any) {
-      alert(`❌ Lỗi ghi nhận chi phí: ${err?.response?.data?.message || err.message}`);
+      appToast.error(`Lỗi ghi nhận chi phí: ${err?.response?.data?.message || err.message}`);
     } finally {
       setIsSubmitting(false);
     }

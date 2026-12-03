@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { hrService, ShiftSwapRequest, WorkSchedule, WorkShift } from "../../services/hr/hr.service";
 import { authService } from "../../services/auth/auth.service";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2,  
   ArrowRightLeft, 
   CheckCircle2, 
@@ -228,7 +229,7 @@ export function PharmacistShiftSwap() {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.myShiftInfo || !formData.targetId || !formData.targetShiftInfo) {
-      alert("Vui lòng chọn đầy đủ ca của bạn, đồng nghiệp và ca muốn đổi.");
+      appToast.warning("Vui lòng chọn đầy đủ ca của bạn, đồng nghiệp và ca muốn đổi.");
       return;
     }
 
@@ -253,7 +254,7 @@ export function PharmacistShiftSwap() {
       setIsModalOpen(false);
       fetchSwaps();
     } catch (err: any) {
-      alert(err.response?.data?.message || err.message || "Lỗi tạo yêu cầu đổi ca.");
+      appToast.error(err.response?.data?.message || err.message || "Lỗi tạo yêu cầu đổi ca.");
     } finally {
       setSubmittingAction(false);
     }
@@ -261,7 +262,14 @@ export function PharmacistShiftSwap() {
 
   // Dong y yeu cau doi ca
   const handleAccept = async (id: string) => {
-    if (!window.confirm("Bạn có chắc chắn đồng ý đổi ca này không? Sau khi đồng ý, yêu cầu sẽ được chuyển đến Quản lý chi nhánh duyệt.")) {
+    const confirmed = await appDialog.confirm({
+      title: "Đồng ý đổi ca",
+      message: "Bạn có chắc chắn đồng ý đổi ca này không? Sau khi đồng ý, yêu cầu sẽ được chuyển đến Quản lý chi nhánh duyệt.",
+      tone: "info",
+      confirmText: "Đồng ý đổi ca",
+      cancelText: "Hủy",
+    });
+    if (!confirmed) {
       return;
     }
     try {
@@ -269,7 +277,7 @@ export function PharmacistShiftSwap() {
       await hrService.targetRespond(id, { response: "accepted" });
       fetchSwaps();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Lỗi phản hồi yêu cầu.");
+      appToast.error(err.response?.data?.message || "Lỗi phản hồi yêu cầu.");
     } finally {
       setSubmittingAction(false);
     }
@@ -295,7 +303,7 @@ export function PharmacistShiftSwap() {
       setRejectModalOpen(false);
       fetchSwaps();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Lỗi từ chối yêu cầu.");
+      appToast.error(err.response?.data?.message || "Lỗi từ chối yêu cầu.");
     } finally {
       setSubmittingAction(false);
     }

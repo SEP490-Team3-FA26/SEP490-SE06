@@ -76,6 +76,8 @@ start-dev-ai.bat
 start-dev-ai.ps1
 stop-dev.bat
 stop-dev.ps1
+start-mongo-tunnel.ps1
+stop-mongo-tunnel.ps1
 start-emulator.bat
 mode-eco.bat
 mode-full.bat

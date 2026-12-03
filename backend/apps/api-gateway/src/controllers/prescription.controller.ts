@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Delete,
   Param,
   Inject,
@@ -27,12 +28,14 @@ import {
 } from "../common/kafka.helper";
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
 import { OptionalJwtAuthGuard } from "../guards/optional-jwt-auth.guard";
+import { CloudinaryStorageService } from "../storage/cloudinary-storage.service";
 
 @Controller("api/prescriptions")
 export class PrescriptionController implements OnModuleInit {
   constructor(
     @Inject("INVENTORY_SERVICE") private readonly inventoryClient: ClientKafka,
     @Optional() @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
+    @Optional() private readonly cloudinaryStorageService?: CloudinaryStorageService,
   ) {}
 
   async onModuleInit() {
@@ -717,6 +720,32 @@ export class PrescriptionController implements OnModuleInit {
     };
   }
 
+  @Post("chat/upload-image")
+  @UseGuards(JwtAuthGuard)
+  async uploadChatImage(
+    @Req() req: any,
+    @Body() body: { image_base64?: string },
+  ) {
+    const userId = req.user?.sub;
+    const base64 = body?.image_base64?.trim();
+    if (!base64 || !base64.startsWith("data:image")) {
+      throw new HttpException("Ảnh tải lên không hợp lệ", HttpStatus.BAD_REQUEST);
+    }
+    if (!this.cloudinaryStorageService) {
+      throw new HttpException("Dịch vụ lưu trữ ảnh chưa sẵn sàng", HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    const uploaded = await this.cloudinaryStorageService.uploadImage({
+      base64,
+      category: "chat-attachments",
+      userId,
+    });
+    return {
+      success: true,
+      url: uploaded.url,
+      isCloudinary: uploaded.isCloudinary,
+    };
+  }
+
   @Post("chat")
   @UseGuards(OptionalJwtAuthGuard)
   async chatConsult(
@@ -771,6 +800,29 @@ export class PrescriptionController implements OnModuleInit {
           }))
         : [];
 
+      const userId = req?.user?.sub || null;
+      const sessionId = body.session_id || body.sessionId || null;
+      let uploadedImageUrl: string | null = null;
+
+      // Chỉ upload ảnh lên Cloudinary cho user đã đăng nhập; guest chỉ giữ trong trình duyệt
+      if (userId && hasImage && body.image_base64) {
+        if (body.image_base64.startsWith("http://") || body.image_base64.startsWith("https://")) {
+          uploadedImageUrl = body.image_base64;
+        } else if (this.cloudinaryStorageService) {
+          try {
+            const uploaded = await this.cloudinaryStorageService.uploadImage({
+              base64: body.image_base64,
+              category: "chat-attachments",
+              userId,
+            });
+            uploadedImageUrl = uploaded.url;
+          } catch {
+            // Không chặn luồng tư vấn AI nếu Cloudinary tạm lỗi
+            uploadedImageUrl = null;
+          }
+        }
+      }
+
       const sanitizedPayload = {
         message: cleanMessage,
         history: cleanHistory,
@@ -783,6 +835,9 @@ export class PrescriptionController implements OnModuleInit {
         blood_type: body.blood_type || null,
         medical_notes: cleanNotes,
         image_base64: hasImage ? body.image_base64 : null,
+        user_id: userId,
+        session_id: sessionId,
+        image_url: uploadedImageUrl,
       };
 
       const aiServiceHost = this.getAiServiceHost();
@@ -821,22 +876,59 @@ export class PrescriptionController implements OnModuleInit {
 
   @Get("chat/sessions")
   @UseGuards(JwtAuthGuard)
-  async getChatSessions(@Req() req: any) {
+  async getChatSessions(
+    @Req() req: any,
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+  ) {
     try {
       const userId = req.user?.sub;
       if (!userId) {
-        return { success: true, sessions: [] };
+        return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
       }
       const aiServiceHost = this.getAiServiceHost();
-      const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions?user_id=${userId}`, {
+      const params = new URLSearchParams({ user_id: String(userId) });
+      if (page) params.set("page", page);
+      if (limit) params.set("limit", limit);
+      const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions?${params.toString()}`, {
         headers: this.getInternalHeaders(false),
       });
       if (!response.ok) {
-        return { success: true, sessions: [] };
+        return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
       }
       return await response.json();
     } catch (error) {
-      return { success: true, sessions: [] };
+      return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
+    }
+  }
+
+  @Get("chat/sessions/:sessionId/messages")
+  @UseGuards(JwtAuthGuard)
+  async getChatSessionMessages(
+    @Req() req: any,
+    @Param("sessionId") sessionId: string,
+    @Query("before") before?: string,
+    @Query("limit") limit?: string,
+  ) {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: true, messages: [], hasMore: false };
+      }
+      const aiServiceHost = this.getAiServiceHost();
+      const params = new URLSearchParams({ user_id: String(userId) });
+      if (before) params.set("before", before);
+      if (limit) params.set("limit", limit);
+      const response = await fetch(
+        `${aiServiceHost}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`,
+        { headers: this.getInternalHeaders(false) },
+      );
+      if (!response.ok) {
+        return { success: true, messages: [], hasMore: false };
+      }
+      return await response.json();
+    } catch {
+      return { success: true, messages: [], hasMore: false };
     }
   }
 
@@ -849,13 +941,39 @@ export class PrescriptionController implements OnModuleInit {
         return { success: false, message: "Yêu cầu đăng nhập" };
       }
       const aiServiceHost = this.getAiServiceHost();
+
+      // Chuyển các ảnh base64 từ phiên guest lên Cloudinary trước khi lưu MongoDB
+      const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+      const sanitizedMessages = await Promise.all(
+        rawMessages.map(async (m: any) => {
+          const img = m?.imageUrl || m?.image_url;
+          if (typeof img === "string" && img.startsWith("data:image")) {
+            if (this.cloudinaryStorageService) {
+              try {
+                const uploaded = await this.cloudinaryStorageService.uploadImage({
+                  base64: img,
+                  category: "chat-attachments",
+                  userId,
+                });
+                return { ...m, imageUrl: uploaded.url };
+              } catch {
+                return { ...m, imageUrl: undefined };
+              }
+            }
+            return { ...m, imageUrl: undefined };
+          }
+          return m;
+        }),
+      );
+
       const payload = {
         user_id: userId,
         session_id: body.session_id || body.id,
         title: body.title || "Cuộc trò chuyện",
-        messages: body.messages || [],
+        messages: sanitizedMessages,
         created_at: body.created_at || body.createdAt,
         updated_at: body.updated_at || body.updatedAt,
+        replace_messages: Boolean(body.replace_messages),
       };
 
       const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions`, {
@@ -871,6 +989,36 @@ export class PrescriptionController implements OnModuleInit {
       return await response.json();
     } catch (error) {
       throw new HttpException(error.message || "Lỗi lưu phiên trò chuyện", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  @Patch("chat/sessions/:sessionId")
+  @UseGuards(JwtAuthGuard)
+  async renameChatSession(
+    @Req() req: any,
+    @Param("sessionId") sessionId: string,
+    @Body() body: { title?: string },
+  ) {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false };
+      }
+      const aiServiceHost = this.getAiServiceHost();
+      const response = await fetch(
+        `${aiServiceHost}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: "PATCH",
+          headers: this.getInternalHeaders(true),
+          body: JSON.stringify({ user_id: userId, title: body.title || "Cuộc trò chuyện" }),
+        },
+      );
+      if (!response.ok) {
+        return { success: false };
+      }
+      return await response.json();
+    } catch {
+      return { success: false };
     }
   }
 

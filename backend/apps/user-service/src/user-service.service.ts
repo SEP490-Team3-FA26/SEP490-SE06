@@ -2,7 +2,7 @@ import { Injectable, Logger, Inject, Optional, OnModuleInit, OnApplicationShutdo
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
 import { Model, Connection, Types } from 'mongoose';
 import { ClientKafka } from '@nestjs/microservices';
-import { lastValueFrom } from 'rxjs';
+import { lastValueFrom, timeout } from 'rxjs';
 import { User } from '../../auth-service/src/auth/user.schema';
 import { Medicine } from '../../inventory-service/src/medicine/schemas/medicine.schema';
 import { Cart } from './schemas/cart.schema';
@@ -83,8 +83,15 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     this.inventoryClient.subscribeToResponseOf('inventory.medicine.get_by_id');
     this.inventoryClient.subscribeToResponseOf('inventory.medicine.get_by_ids');
     this.inventoryClient.subscribeToResponseOf('inventory.po.summary_by_branch');
+    this.inventoryClient.subscribeToResponseOf('inventory.sale.rfm_aggregate_12m');
     if (this.orderClient) {
       this.orderClient.subscribeToResponseOf('orders.summary_by_branch');
+      this.orderClient.subscribeToResponseOf('orders.rfm.aggregate_12m');
+      try {
+        await this.orderClient.connect();
+      } catch (err: any) {
+        this.logger.warn(`Không thể kết nối Kafka orderClient trong UserService: ${err?.message}`);
+      }
     }
 
     // Start periodic bulk flush timer (every 150ms)
@@ -2329,26 +2336,71 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
   // =========================================================================
 
   async calculateRFMSegments() {
-    this.logger.log('Bắt đầu tính toán phân cụm khách hàng RFM Thích Ứng (Adaptive Pharmacy RFM)...');
-    const ordersCollection = this.connection.collection('orders');
-    const vouchersCollection = this.connection.collection('vouchers');
+    this.logger.log('Bắt đầu tính toán phân cụm khách hàng RFM Thích Ứng qua Kafka (Adaptive Pharmacy RFM)...');
 
     const oneYearAgo = new Date();
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    const sinceDateIso = oneYearAgo.toISOString();
 
-    // 1. Thu thập danh sách voucher đang hoạt động thực tế trong CSDL
-    let availableVouchers: any[] = [];
-    try {
-      availableVouchers = await vouchersCollection
-        .find({
-          $or: [{ isActive: true }, { isActive: { $exists: false } }],
-        })
-        .toArray();
-    } catch (vErr) {
-      this.logger.warn('Không thể truy vấn bảng vouchers, dùng fallback mặc định:', vErr);
-    }
-    const voucherCodes = availableVouchers.map((v) => v.code).filter(Boolean);
+    // Danh mục từ khóa bệnh mãn tính bao quát (tiếng Việt có dấu, không dấu và tên hoạt chất/biệt dược thông dụng)
+    const chronicKeywords = [
+      'tiểu đường', 'đái tháo đường', 'huyết áp', 'tim mạch', 'mỡ máu', 'lipid', 'gout', 'gút',
+      'hen suyễn', 'copd', 'khớp', 'viêm khớp', 'thoái hóa khớp', 'metformin', 'amlodipine',
+      'losartan', 'atorvastatin', 'glucophage', 'concor', 'lipitor', 'januvia', 'micardis',
+      'plavix', 'crestor', 'rosuvastatin', 'telmisartan', 'gliclazide', 'diamicron',
+      'coversyl', 'bisoprolol', 'allopurinol', 'febuxostat',
+    ];
 
+    // Hàm tải phân trang dữ liệu RFM từ từng microservice qua Kafka nhằm chặn tràn tải 1MB
+    const fetchPagedRfm = async (
+      client: ClientKafka | undefined,
+      topic: string,
+      sourceLabel: string,
+    ): Promise<{ items: any[]; voucherCodes: string[] }> => {
+      if (!client) {
+        this.logger.warn(`[calculateRFMSegments] Thiếu Kafka client cho nguồn ${sourceLabel}`);
+        return { items: [], voucherCodes: [] };
+      }
+      const allItems: any[] = [];
+      let voucherCodes: string[] = [];
+      let page = 1;
+      let totalPages = 1;
+
+      try {
+        do {
+          const res: any = await lastValueFrom(
+            client
+              .send(topic, {
+                sinceDate: sinceDateIso,
+                chronicKeywords,
+                page,
+                limit: 1000,
+              })
+              .pipe(timeout(20000)),
+          );
+          if (res && Array.isArray(res.items)) {
+            allItems.push(...res.items);
+          }
+          if (page === 1 && res && Array.isArray(res.voucherCodes)) {
+            voucherCodes = res.voucherCodes.filter(Boolean);
+          }
+          totalPages = Math.max(1, Number(res?.totalPages || 1));
+          page += 1;
+        } while (page <= totalPages && page <= 50);
+      } catch (err: any) {
+        this.logger.warn(`[calculateRFMSegments] Không thể lấy dữ liệu RFM từ ${sourceLabel}: ${err?.message}`);
+      }
+
+      return { items: allItems, voucherCodes };
+    };
+
+    // 1. Thu thập song song dữ liệu Online + Voucher từ orders-service và POS từ inventory-service qua Kafka
+    const [onlineResult, posResult] = await Promise.all([
+      fetchPagedRfm(this.orderClient, 'orders.rfm.aggregate_12m', 'orders-service'),
+      fetchPagedRfm(this.inventoryClient, 'inventory.sale.rfm_aggregate_12m', 'inventory-service'),
+    ]);
+
+    const voucherCodes = onlineResult.voucherCodes;
     const pickVoucher = (preferredKeywords: string[], defaultFallback = 'TUVANPOS') => {
       for (const kw of preferredKeywords) {
         const found = voucherCodes.find((c: string) => c.toUpperCase().includes(kw.toUpperCase()));
@@ -2357,77 +2409,57 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return voucherCodes[0] || defaultFallback;
     };
 
-    // 2. Pipeline hợp nhất cả 2 nguồn đơn: đơn online PayOS (orders) VÀ đơn bán tại quầy POS (salesorders)
-    const pipeline = [
+    // 2. Hợp nhất lịch sử mua hàng từ 2 kênh Online và Quầy POS theo từng số điện thoại khách hàng
+    const customerMap = new Map<
+      string,
       {
-        $match: {
-          patientPhone: { $exists: true, $ne: '', $nin: ['0', '0900000000', 'GUEST_RETAIL'] },
-          paymentStatus: 'PAID',
-          createdAt: { $gte: oneYearAgo },
-        },
-      },
-      {
-        $project: {
-          patientPhone: 1,
-          patientName: 1,
-          branchId: 1,
-          createdAt: 1,
-          totalAmount: 1,
-          items: 1,
-          type: 1,
-        },
-      },
-      {
-        $unionWith: {
-          coll: 'salesorders',
-          pipeline: [
-            {
-              $match: {
-                patientPhone: { $exists: true, $ne: '', $nin: ['0', '0900000000', 'GUEST_RETAIL'] },
-                totalAmount: { $gt: 0 },
-                createdAt: { $gte: oneYearAgo },
-              },
-            },
-            {
-              $project: {
-                patientPhone: 1,
-                patientName: 1,
-                branchId: 1,
-                createdAt: 1,
-                totalAmount: 1,
-                items: 1,
-                type: 1,
-              },
-            },
-          ],
-        },
-      },
-      {
-        $group: {
-          _id: '$patientPhone',
-          fullName: { $last: '$patientName' },
-          primaryBranchId: { $last: '$branchId' },
-          lastOrderDate: { $max: '$createdAt' },
-          totalOrders: { $sum: 1 },
-          totalSpent: { $sum: '$totalAmount' },
-          itemNames: { $push: '$items.name' },
-          orderTypes: { $push: '$type' },
-        },
-      },
-    ];
+        _id: string;
+        fullName: string;
+        primaryBranchId: string;
+        lastOrderDate: Date;
+        totalOrders: number;
+        totalSpent: number;
+        hasPrescription: boolean;
+        hasChronicKeywords: boolean;
+      }
+    >();
 
-    const aggregated = await ordersCollection.aggregate(pipeline).toArray();
-    this.logger.log(`Đã tổng hợp thành công ${aggregated.length} khách hàng có lịch sử mua hàng từ cả Online lẫn Quầy POS.`);
+    for (const row of [...onlineResult.items, ...posResult.items]) {
+      const phone = String(row?.phone || '').trim();
+      if (!phone || ['0', '0900000000', 'GUEST_RETAIL'].includes(phone)) continue;
+
+      const rowDate = row?.lastOrderDate ? new Date(row.lastOrderDate) : new Date(0);
+      const validRowDate = Number.isNaN(rowDate.getTime()) ? new Date(0) : rowDate;
+
+      const existing = customerMap.get(phone);
+      if (!existing) {
+        customerMap.set(phone, {
+          _id: phone,
+          fullName: row.fullName || '',
+          primaryBranchId: row.primaryBranchId || 'BR-001',
+          lastOrderDate: validRowDate,
+          totalOrders: Number(row.totalOrders || 0),
+          totalSpent: Number(row.totalSpent || 0),
+          hasPrescription: Boolean(row.hasPrescription),
+          hasChronicKeywords: Boolean(row.hasChronicKeywords),
+        });
+      } else {
+        existing.totalOrders += Number(row.totalOrders || 0);
+        existing.totalSpent += Number(row.totalSpent || 0);
+        existing.hasPrescription = existing.hasPrescription || Boolean(row.hasPrescription);
+        existing.hasChronicKeywords = existing.hasChronicKeywords || Boolean(row.hasChronicKeywords);
+        if (validRowDate >= existing.lastOrderDate) {
+          existing.lastOrderDate = validRowDate;
+          if (row.fullName) existing.fullName = row.fullName;
+          if (row.primaryBranchId) existing.primaryBranchId = row.primaryBranchId;
+        }
+      }
+    }
+
+    const aggregated = Array.from(customerMap.values());
+    this.logger.log(`Đã tổng hợp thành công ${aggregated.length} khách hàng có lịch sử mua hàng từ cả Online lẫn Quầy POS qua Kafka.`);
 
     const now = new Date();
-    // Danh mục từ khóa bệnh mãn tính bao quát (tiếng Việt có dấu, không dấu và tên hoạt chất/biệt dược thông dụng)
-    const chronicKeywords = [
-      'tiểu đường', 'đái tháo đường', 'huyết áp', 'tim mạch', 'mỡ máu', 'lipid', 'gout', 'gút',
-      'hen suyễn', 'copd', 'khớp', 'viêm khớp', 'thoái hóa khớp', 'metformin', 'amlodipine',
-      'losartan', 'atorvastatin', 'glucophage', 'concor', 'lipitor', 'januvia', 'micardis',
-      'plavix', 'crestor', 'rosuvastatin', 'telmisartan', 'gliclazide', 'diamicron',
-      'coversyl', 'bisoprolol', 'allopurinol', 'febuxostat'
-    ];
 
     for (const item of aggregated) {
       const phone = item._id;
@@ -2437,9 +2469,8 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       const totalSpent12M = item.totalSpent || 0;
       const avgOrderValue = Math.round(totalSpent12M / totalOrders12M);
 
-      const flattenedNames = (item.itemNames || []).flat().filter(Boolean).join(' ').toLowerCase();
-      const hasPrescription = (item.orderTypes || []).includes('PRESCRIPTION');
-      const hasChronicKeywords = chronicKeywords.some((kw) => flattenedNames.includes(kw));
+      const hasPrescription = Boolean(item.hasPrescription);
+      const hasChronicKeywords = Boolean(item.hasChronicKeywords);
       const isChronic = hasChronicKeywords || (hasPrescription && totalOrders12M >= 2);
       const customerType = isChronic ? 'CHRONIC_PATIENT' : 'GENERAL_RETAIL';
 
@@ -2599,6 +2630,71 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       .sort({ totalSpent12M: -1 })
       .limit(limit)
       .lean();
+  }
+
+  /**
+   * Đồng bộ bản ghi user từ auth-service sang wdp301_user (idempotent theo _id).
+   * Dùng $setOnInsert để không ghi đè điểm thưởng hay hồ sơ lâm sàng hiện có.
+   */
+  async syncUserFromAuth(data: {
+    id: string;
+    email: string;
+    fullName?: string;
+    role?: string;
+    phone?: string;
+    avatarUrl?: string;
+    googleId?: string;
+    isActive?: boolean;
+    isEmailVerified?: boolean;
+    isApproved?: string;
+    branchId?: string | null;
+    branchName?: string | null;
+    isBranchPIC?: boolean;
+  }) {
+    if (!data?.id || !Types.ObjectId.isValid(data.id)) {
+      return;
+    }
+
+    const objectId = new Types.ObjectId(data.id);
+    const updateSet: Record<string, any> = {};
+    if (data.avatarUrl) updateSet.avatarUrl = data.avatarUrl;
+    if (data.phone) updateSet.phone = data.phone;
+    if (data.googleId) updateSet.googleId = data.googleId;
+
+    const updateDoc: Record<string, any> = {
+      $setOnInsert: {
+        _id: objectId,
+        email: (data.email || '').toLowerCase().trim(),
+        fullName: data.fullName || 'Người dùng ABC Pharmacy',
+        passwordHash: 'SYNCED_FROM_AUTH',
+        role: data.role || 'user',
+        isActive: data.isActive ?? true,
+        isEmailVerified: data.isEmailVerified ?? true,
+        isApproved: data.isApproved || 'approved',
+        branchId: data.branchId || undefined,
+        branchName: data.branchName || undefined,
+        isBranchPIC: Boolean(data.isBranchPIC),
+        points: 0,
+        accumulatedPoints: 0,
+        tier: 'MEMBER',
+      },
+    };
+    if (Object.keys(updateSet).length > 0) {
+      updateDoc.$set = updateSet;
+    }
+
+    try {
+      await this.userModel.findOneAndUpdate(
+        { _id: objectId },
+        updateDoc,
+        { upsert: true, new: true },
+      ).exec();
+    } catch (err: any) {
+      // Bỏ qua lỗi trùng key nếu user đã tồn tại theo email/phone với _id khác
+      if (err?.code !== 11000) {
+        this.logger.error(`syncUserFromAuth thất bại cho user ${data.id}: ${err.message}`);
+      }
+    }
   }
 }
 

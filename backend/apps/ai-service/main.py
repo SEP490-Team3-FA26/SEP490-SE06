@@ -79,6 +79,19 @@ def init_forecast_model_async():
     thread.daemon = True
     thread.start()
 
+# Khởi tạo index MongoDB cho chat_sessions và chat_messages khi startup (không chạy trong HTTP request)
+@app.on_event("startup")
+def init_chat_indexes_async():
+    def chat_indexes_thread():
+        try:
+            prescription.ensure_chat_indexes()
+        except Exception as e:
+            print(f"[AI Service] Lỗi khởi tạo index chat khi startup: {e}", flush=True)
+
+    thread = threading.Thread(target=chat_indexes_thread)
+    thread.daemon = True
+    thread.start()
+
 frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
 app.add_middleware(
     CORSMiddleware,

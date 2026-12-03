@@ -171,6 +171,54 @@ class TestAIChatService(unittest.TestCase):
             self.assertEqual(result["recommended_drugs"], [])
             self.assertIn("disclaimer", result)
 
+    def test_chat_request_session_and_image_url_fields(self):
+        """Kiểm tra ChatRequest chấp nhận user_id, session_id, image_url"""
+        req = ChatRequest(
+            message="Kiểm tra thuốc",
+            user_id="user_123",
+            session_id="session_456",
+            image_url="https://res.cloudinary.com/demo/image/upload/sample.jpg",
+        )
+        self.assertEqual(req.user_id, "user_123")
+        self.assertEqual(req.session_id, "session_456")
+        self.assertEqual(req.image_url, "https://res.cloudinary.com/demo/image/upload/sample.jpg")
+
+    def test_generate_chat_consultation_includes_summary(self):
+        """Kiểm tra conversation_summary được đưa vào system prompt"""
+        import asyncio
+        from services.llm_service import generate_chat_consultation
+
+        with patch("services.llm_service.call_deepseek_json", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = '{"message": "OK", "recommended_drugs": []}'
+            asyncio.run(generate_chat_consultation(
+                message="Uống lúc nào?",
+                history=[],
+                context="",
+                conversation_summary="Khách bị đau đầu, đã đề xuất Paracetamol 500mg.",
+            ))
+            sent_messages = mock_call.call_args[0][0]
+            self.assertIn("Khách bị đau đầu, đã đề xuất Paracetamol 500mg.", sent_messages[0]["content"])
+
+    def test_summarize_chat_history_success_and_fallback(self):
+        """Kiểm tra summarize_chat_history parse JSON thành công và fallback khi lỗi"""
+        import asyncio
+        from services.llm_service import summarize_chat_history
+
+        with patch("services.llm_service.call_deepseek_json", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = '{"summary": "Khách ho khan 3 ngày, đã tư vấn siro ho."}'
+            res = asyncio.run(summarize_chat_history(
+                previous_summary="",
+                messages_to_summarize=[{"role": "user", "content": "Tôi bị ho khan 3 ngày"}],
+            ))
+            self.assertEqual(res, "Khách ho khan 3 ngày, đã tư vấn siro ho.")
+
+            mock_call.side_effect = Exception("API error")
+            res_fallback = asyncio.run(summarize_chat_history(
+                previous_summary="Tóm tắt cũ",
+                messages_to_summarize=[{"role": "user", "content": "Thêm triệu chứng"}],
+            ))
+            self.assertEqual(res_fallback, "Tóm tắt cũ")
+
 
 if __name__ == "__main__":
     unittest.main()

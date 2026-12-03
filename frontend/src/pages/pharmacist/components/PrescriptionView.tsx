@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { medicineService } from "../../../services/inventory/medicine.service";
 import { prescriptionService } from "../../../services/sales/prescription.service";
+import { appDialog } from "../../../utils/feedback";
 import { orderService } from "../../../services/sales/order.service";
 import { voucherService } from "../../../services/sales/voucher.service";
 import { VietQRCode } from "../../../components/common/VietQRCode";
@@ -529,11 +530,18 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
   };
 
   // Chọn thuốc tương đương thay thế cho đơn AI
-  const handleSelectAiAlternative = (alt: any) => {
+  const handleSelectAiAlternative = async (alt: any) => {
     if (selectedAiItemIdx === null || !aiScanResult?.items) return;
 
     if (!alt.isGppEligible) {
-      if (!window.confirm(`⚠️ CẢNH BÁO GPP:\n${alt.clinicalWarning || 'Thuốc này không hoàn toàn tương đương chuẩn GPP.'}\n\nBạn có chắc chắn muốn Dược sĩ chịu trách nhiệm thay thế thuốc này không?`)) {
+      const confirmed = await appDialog.confirm({
+        title: "Cảnh báo chuyên môn GPP",
+        message: `${alt.clinicalWarning || 'Thuốc này không hoàn toàn tương đương chuẩn GPP.'}\n\nBạn có chắc chắn muốn Dược sĩ chịu trách nhiệm thay thế thuốc này không?`,
+        tone: "danger",
+        confirmText: "Chịu trách nhiệm & Thay thế",
+        cancelText: "Hủy",
+      });
+      if (!confirmed) {
         return;
       }
     }
@@ -589,11 +597,18 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
   };
 
   // Chọn thuốc thay thế trong giỏ hàng kê đơn (Cart)
-  const handleSelectCartAlternative = (alt: any) => {
+  const handleSelectCartAlternative = async (alt: any) => {
     if (!selectedCartMedForAlt) return;
 
     if (!alt.isGppEligible) {
-      if (!window.confirm(`⚠️ CẢNH BÁO GPP:\n${alt.clinicalWarning || 'Thuốc này không hoàn toàn tương đương chuẩn GPP.'}\n\nBạn có chắc chắn muốn Dược sĩ chịu trách nhiệm thay thế thuốc này không?`)) {
+      const confirmed = await appDialog.confirm({
+        title: "Cảnh báo chuyên môn GPP",
+        message: `${alt.clinicalWarning || 'Thuốc này không hoàn toàn tương đương chuẩn GPP.'}\n\nBạn có chắc chắn muốn Dược sĩ chịu trách nhiệm thay thế thuốc này không?`,
+        tone: "danger",
+        confirmText: "Chịu trách nhiệm & Thay thế",
+        cancelText: "Hủy",
+      });
+      if (!confirmed) {
         return;
       }
     }
@@ -1530,8 +1545,15 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm("Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này để tái kiểm tra?")) {
+                    onClick={async () => {
+                      const confirmed = await appDialog.confirm({
+                        title: "Hủy xác nhận thẩm định",
+                        message: "Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này để tái kiểm tra?",
+                        tone: "warning",
+                        confirmText: "Hủy xác nhận",
+                        cancelText: "Đóng",
+                      });
+                      if (confirmed) {
                         setAiPharmacistConfirmation(null);
                         showToast("Đã hủy xác nhận thẩm định đơn thuốc AI.", "warning");
                       }
