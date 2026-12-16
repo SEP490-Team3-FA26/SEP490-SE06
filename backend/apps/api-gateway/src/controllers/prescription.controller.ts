@@ -777,6 +777,7 @@ export class PrescriptionController implements OnModuleInit {
         : [];
 
       const sanitizedPayload = {
+        user_id: req?.user?.sub || null,
         message: cleanMessage,
         history: cleanHistory,
         age_group: body.age_group || null,

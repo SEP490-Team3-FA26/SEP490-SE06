@@ -70,7 +70,8 @@ class TestAIChatService(unittest.TestCase):
 
     def test_prompt_has_all_safety_guardrails(self):
         """Kiểm tra System Prompt có đầy đủ quy tắc y tế, multi-turn, vision và JSON schema"""
-        self.assertIn("NGUYÊN TẮC AN TOÀN DỊ ỨNG", CHATBOT_SYSTEM_PROMPT)
+        self.assertIn("HỒ SƠ DỊ ỨNG", CHATBOT_SYSTEM_PROMPT)
+        self.assertIn("CẤM TƯ VẤN Y KHOA", CHATBOT_SYSTEM_PROMPT)
         self.assertIn("DUY TRÌ NGỮ CẢNH HỘI THOẠI ĐA LƯỢT", CHATBOT_SYSTEM_PROMPT)
         self.assertIn("VISION GUARDRAIL", CHATBOT_SYSTEM_PROMPT)
         self.assertIn("recommended_drugs", CHATBOT_SYSTEM_PROMPT)
@@ -170,6 +171,152 @@ class TestAIChatService(unittest.TestCase):
             self.assertEqual(result["message"], raw_text)
             self.assertEqual(result["recommended_drugs"], [])
             self.assertIn("disclaimer", result)
+
+    def test_enforce_chat_policy_guardrails_normal_values(self):
+        """[Normal Values] Kiểm tra chốt chặn nghiệp vụ cho phép lên đơn PayOS với thuốc OTC/đơn cũ hợp lệ"""
+        from services.llm_service import enforce_chat_policy_guardrails
+
+        otc_drugs = [
+            {
+                "medicine_id": "660000000000000000000001",
+                "name": "Glucosamin 700mg",
+                "price": 320000,
+                "unit": "Hộp",
+                "is_prescription": False,
+            }
+        ]
+        checkout_in = {
+            "type": "CREATE_PAYOS_QR",
+            "items": [{"name": "Glucosamin 700mg", "quantity": 2}],
+        }
+        drugs_out, checkout_out, msg_out = enforce_chat_policy_guardrails(
+            intent_type="REORDER_CONFIRM",
+            reply_text="Vâng, đơn hàng 2 hộp Glucosamin 700mg của anh đây ạ.",
+            filtered_drugs=otc_drugs,
+            raw_checkout_action=checkout_in,
+        )
+        self.assertEqual(len(drugs_out), 1)
+        self.assertIsNotNone(checkout_out)
+        self.assertEqual(checkout_out["type"], "CREATE_PAYOS_QR")
+        self.assertEqual(checkout_out["items"][0]["quantity"], 2)
+        self.assertEqual(checkout_out["items"][0]["medicineId"], "660000000000000000000001")
+        self.assertIn("Glucosamin 700mg", msg_out)
+
+    def test_enforce_chat_policy_guardrails_boundary_values(self):
+        """[Boundary Values] Kiểm tra chặn cứng triệu chứng, chặn thuốc Rx và giới hạn số lượng tối thiểu 1"""
+        from services.llm_service import enforce_chat_policy_guardrails
+
+        # Trường hợp 1: Báo triệu chứng hoặc hỏi y khoa/bệnh lý -> phải xóa sạch thuốc, checkout và ép câu từ chối cứng
+        drugs_sym, checkout_sym, msg_sym = enforce_chat_policy_guardrails(
+            intent_type="SYMPTOM_REPORT",
+            reply_text="Mời anh ra quầy gặp dược sĩ.",
+            filtered_drugs=[{"medicine_id": "1", "name": "Paracetamol", "is_prescription": False}],
+            raw_checkout_action={"type": "CREATE_PAYOS_QR", "items": [{"name": "Paracetamol", "quantity": 1}]},
+        )
+        self.assertEqual(drugs_sym, [])
+        self.assertIsNone(checkout_sym)
+        self.assertIn("không tư vấn", msg_sym)
+
+        drugs_med, checkout_med, msg_med = enforce_chat_policy_guardrails(
+            intent_type="MEDICAL_ADVICE",
+            reply_text="Bệnh tiểu đường nên kiêng đường...",
+            filtered_drugs=[{"medicine_id": "1", "name": "Vitamin", "is_prescription": False}],
+            raw_checkout_action=None,
+        )
+        self.assertEqual(drugs_med, [])
+        self.assertIsNone(checkout_med)
+        self.assertIn("đi ra ngoài khám sức khỏe", msg_med)
+
+        # Trường hợp 2: Thuốc kê đơn (Rx) lọt vào OTC_BUY -> phải chặn sạch và mời ra quầy
+        drugs_rx, checkout_rx, msg_rx = enforce_chat_policy_guardrails(
+            intent_type="OTC_BUY",
+            reply_text="Gợi ý thuốc",
+            filtered_drugs=[{"medicine_id": "2", "name": "Amoxicillin 500mg", "is_prescription": True}],
+            raw_checkout_action=None,
+        )
+        self.assertEqual(drugs_rx, [])
+        self.assertIsNone(checkout_rx)
+        self.assertIn("kê đơn", msg_rx)
+
+        # Trường hợp 3: Số lượng biên 0 -> ép tối thiểu thành 1
+        _, checkout_qty, _ = enforce_chat_policy_guardrails(
+            intent_type="REORDER_CONFIRM",
+            reply_text="Xác nhận đơn",
+            filtered_drugs=[{"medicine_id": "3", "name": "Vitamin C", "price": 50000, "is_prescription": False}],
+            raw_checkout_action={"type": "CREATE_PAYOS_QR", "items": [{"name": "Vitamin C", "quantity": 0}]},
+        )
+        self.assertIsNotNone(checkout_qty)
+        self.assertEqual(checkout_qty["items"][0]["quantity"], 1)
+
+    def test_enforce_chat_policy_guardrails_abnormal_values(self):
+        """[Abnormal Values] Kiểm tra dữ liệu dị thường: thuốc không khớp DB hoặc intent RX_REQUEST"""
+        from services.llm_service import enforce_chat_policy_guardrails
+
+        drugs_out, checkout_out, _ = enforce_chat_policy_guardrails(
+            intent_type="REORDER_CONFIRM",
+            reply_text="Xác nhận",
+            filtered_drugs=[],
+            raw_checkout_action={"type": "CREATE_PAYOS_QR", "items": [{"name": "Thuốc Ảo Không Tồn Tại", "quantity": 2}]},
+        )
+        self.assertEqual(drugs_out, [])
+        self.assertIsNone(checkout_out)
+
+    def test_recent_orders_lookup_all_value_groups(self):
+        """Kiểm tra [Normal], [Boundary], [Abnormal] cho tra cứu lịch sử đơn hàng"""
+        from services.db_service import get_user_recent_orders, format_recent_orders_context
+
+        # [Abnormal Values]: user_id rỗng hoặc DB lỗi -> trả về []
+        self.assertEqual(get_user_recent_orders(""), [])
+        with patch("services.db_service.get_orders_collection", return_value=None):
+            self.assertEqual(get_user_recent_orders("user-123"), [])
+
+        # [Normal Values]: Mock cursor MongoDB trả đơn hàng Glucosamin 700mg
+        mock_cursor = MagicMock()
+        mock_cursor.sort.return_value = mock_cursor
+        mock_cursor.limit.return_value = [
+            {
+                "orderCode": 998877,
+                "createdAt": "2026-12-08T10:00:00Z",
+                "paymentStatus": "PAID",
+                "totalAmount": 640000,
+                "items": [
+                    {"medicineId": "med-1", "name": "Glucosamin 700mg", "quantity": 2, "price": 320000, "unit": "Hộp"}
+                ],
+            }
+        ]
+        mock_col = MagicMock()
+        mock_col.find.return_value = mock_cursor
+
+        with patch("services.db_service.get_orders_collection", return_value=mock_col):
+            # [Boundary Values]: limit=999 bị giới hạn tối đa 20
+            orders = get_user_recent_orders("user-123", limit=999)
+            mock_cursor.limit.assert_called_with(20)
+            self.assertEqual(len(orders), 1)
+            self.assertEqual(orders[0]["items"][0]["name"], "Glucosamin 700mg")
+            ctx = format_recent_orders_context(orders)
+            self.assertIn("Glucosamin 700mg", ctx)
+            self.assertIn("2 Hộp", ctx)
+
+    def test_enrich_drugs_prefers_verified_medicine_knowledge(self):
+        """[Normal Values] Kiểm tra enrich_drugs_with_inventory ưu tiên lấy Liều dùng/Cách dùng từ kho tri thức thuốc"""
+        mock_col = MagicMock()
+        mock_col.find_one.return_value = {
+            "_id": "660000000000000000000099",
+            "name": "Glucosamin 700mg",
+            "active_ingredient": "Glucosamine",
+            "stock": 50,
+            "unit": "Hộp",
+            "thong_tin_chi_tiet": {
+                "Giá bán": "320000",
+                "Liều dùng": "Uống 1 viên/lần, ngày 2 lần",
+                "Cách dùng": "Uống nguyên viên với nước lọc sau bữa ăn",
+            },
+        }
+        with patch("routers.prescription.get_mongo_collection", return_value=mock_col):
+            results = enrich_drugs_with_inventory([{"name": "Glucosamin 700mg", "dosage": "", "usage": ""}])
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["dosage"], "Uống 1 viên/lần, ngày 2 lần")
+            self.assertEqual(results[0]["usage"], "Uống nguyên viên với nước lọc sau bữa ăn")
 
 
 if __name__ == "__main__":

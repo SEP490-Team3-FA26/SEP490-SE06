@@ -540,7 +540,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const successMsg: MessageItem = {
       id: `bot-paid-${Date.now()}`,
       sender: "bot",
-      text: `🎉 Tuyệt vời! Dược sĩ Bồ Câu xác nhận đã nhận được thanh toán thành công qua PayOS cho đơn hàng #${orderCode}. Đơn hàng đã được ghi nhận trên hệ thống và nhân viên ABC Pharmacy đang chuẩn bị đóng gói để giao đến bạn sớm nhất! Cảm ơn bạn! ❤️`,
+      text: `🎉 Đã nhận thanh toán thành công qua PayOS cho đơn hàng #${orderCode}! Hệ thống đã lên đơn giao hàng — anh/chị chờ vài phút tài xế mang tới ngay nhé, dự kiến giao trong 30-35 phút nữa ạ. Cảm ơn anh/chị! ❤️`,
       timestamp: new Date().toLocaleTimeString("vi-VN", {
         hour: "2-digit",
         minute: "2-digit",
@@ -623,6 +623,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       });
 
       if (res && res.success) {
+        // Nếu AI xác nhận chốt đơn OTC / đơn cũ -> tự động tạo đơn và hiển thị mã QR PayOS
+        if (
+          res.checkout_action?.type === "CREATE_PAYOS_QR" &&
+          Array.isArray(res.checkout_action.items) &&
+          res.checkout_action.items.length > 0
+        ) {
+          await processPayOSOrder(
+            res.checkout_action.items,
+            res.message || res.reply
+          );
+          return;
+        }
+
         const botMsg: MessageItem = {
           id: `bot-${Date.now()}`,
           sender: "bot",

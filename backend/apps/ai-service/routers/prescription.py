@@ -6,6 +6,7 @@ from services.llm_service import (
     check_drug_interactions,
     generate_prescription,
     generate_chat_consultation,
+    enforce_chat_policy_guardrails,
     normalize_transcript_for_retrieval,
     extract_vision_keywords_for_rag,
 )
@@ -15,7 +16,11 @@ from services.rag_service import (
     get_embedding,
     get_qdrant_client,
 )
-from services.db_service import validate_drugs_in_inventory
+from services.db_service import (
+    validate_drugs_in_inventory,
+    get_user_recent_orders,
+    format_recent_orders_context,
+)
 import time
 import os
 from secrets import compare_digest
@@ -437,12 +442,28 @@ def enrich_drugs_with_inventory(recommended_drugs: list[dict]) -> list[dict]:
 
             is_supp = str(classification).upper() in ["SUPPLEMENT", "COMMON_SUPPLEMENT", "THỰC PHẨM CHỨC NĂNG"]
 
+            # Ưu tiên lấy liều dùng & cách dùng chuẩn từ kho tri thức thuốc (thong_tin_chi_tiet / default_dosage)
+            verified_dosage = (
+                details.get("Liều dùng")
+                or details.get("Liều dùng và cách dùng")
+                or medicine_doc.get("default_dosage")
+                or item.get("dosage")
+                or "Theo hướng dẫn trên bao bì sản phẩm"
+            )
+            verified_usage = (
+                details.get("Cách dùng")
+                or details.get("Hướng dẫn sử dụng")
+                or medicine_doc.get("usage")
+                or item.get("usage")
+                or "Theo hướng dẫn trên bao bì sản phẩm"
+            )
+
             enriched.append({
                 "medicine_id": str(medicine_doc.get("_id")),
                 "name": medicine_doc.get("name") or drug_name,
                 "active_ingredient": item.get("active_ingredient") or medicine_doc.get("active_ingredient") or "",
-                "dosage": item.get("dosage") or "Theo hướng dẫn của bác sĩ/dược sĩ",
-                "usage": item.get("usage") or "Uống sau ăn",
+                "dosage": verified_dosage,
+                "usage": verified_usage,
                 "price": price,
                 "stock": stock,
                 "unit": medicine_doc.get("unit") or "Hộp",
@@ -536,6 +557,7 @@ class ChatMessage(BaseModel):
     content: str
 
 class ChatRequest(BaseModel):
+    user_id: str | None = None
     message: str = ""
     history: list[ChatMessage] = []
     age_group: str | None = None
@@ -582,7 +604,11 @@ async def chat_consult(req: ChatRequest):
 
         context = await retrieve_medical_context(rag_query) if rag_query else ""
 
-        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision và hồ sơ y tế chuyên sâu)
+        # Bước 1.5: Tra cứu lịch sử đơn hàng gần đây của khách (phục vụ hỏi lại "cái hộp hôm trước mua")
+        recent_orders = get_user_recent_orders(req.user_id, limit=5) if req.user_id else []
+        order_history_context = format_recent_orders_context(recent_orders)
+
+        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision, lịch sử đơn cũ và hồ sơ y tế chuyên sâu)
         history_dicts = [{"role": h.role, "content": h.content} for h in req.history]
         chat_res = await generate_chat_consultation(
             message=req.message or "Tư vấn hình ảnh đính kèm",
@@ -597,7 +623,8 @@ async def chat_consult(req: ChatRequest):
             blood_type=req.blood_type,
             medical_notes=req.medical_notes,
             image_base64=req.image_base64,
-            vision_context=vision_context
+            vision_context=vision_context,
+            order_history_context=order_history_context,
         )
 
         # Bước 3: Enrich thông tin tồn kho và giá bán thuốc thực tế
@@ -609,14 +636,28 @@ async def chat_consult(req: ChatRequest):
             enriched_drugs, req, chat_res.get("warnings") or ""
         )
 
+        # Bước 5: Chốt chặn 3 luồng nghiệp vụ (Từ chối triệu chứng / Chặn thuốc Rx / Hỗ trợ chốt đơn OTC)
+        intent_type = chat_res.get("intent_type") or "GENERAL_INFO"
+        raw_reply = chat_res.get("message") or "Trợ lý AI đã tiếp nhận thông tin từ anh/chị."
+        safe_drugs, final_checkout_action, safe_reply = enforce_chat_policy_guardrails(
+            intent_type=intent_type,
+            reply_text=raw_reply,
+            filtered_drugs=filtered_drugs,
+            raw_checkout_action=chat_res.get("checkout_action"),
+        )
+
+        follow_up_q = "" if str(intent_type).upper() in ("SYMPTOM_REPORT", "MEDICAL_ADVICE", "RX_REQUEST") else (chat_res.get("follow_up_question") or "")
+
         return {
             "success": True,
-            "message": chat_res.get("message") or "Dược sĩ AI đã tiếp nhận thông tin từ bạn.",
-            "reply": chat_res.get("message") or "Dược sĩ AI đã tiếp nhận thông tin từ bạn.",
-            "drugs": filtered_drugs,
+            "intent_type": intent_type,
+            "message": safe_reply,
+            "reply": safe_reply,
+            "drugs": safe_drugs,
+            "checkout_action": final_checkout_action,
             "warnings": final_warnings,
-            "follow_up_question": chat_res.get("follow_up_question") or "",
-            "disclaimer": chat_res.get("disclaimer") or "Lưu ý y tế: Thông tin tư vấn chỉ mang tính tham khảo y khoa.",
+            "follow_up_question": follow_up_q,
+            "disclaimer": chat_res.get("disclaimer") or "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ.",
             "rag_context_used": bool(context),
             "vision_used": bool(req.image_base64),
             "processing_time_sec": round(time.time() - start_time, 2)
