@@ -2,13 +2,14 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search, X, Package, CheckCircle2, AlertTriangle,
-  Loader2, ClipboardList, Building, Calendar, Eye, ArrowRight, FileText
+  Loader2, ClipboardList, Building, Calendar, Eye, ArrowRight, FileText, Download
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { purchaseRequisitionService } from "../../services/purchase/purchaseRequisition.service";
 import { stockTransferService } from "../../services/inventory/stockTransfer.service";
 import { branchService } from "../../services/admin/branch.service";
 import { CreatePOModal } from "../../components/CreatePOModal";
+import { exportPrReport } from "../../utils/exportPrReport";
 
 // --- In-memory cache for instant back-navigation (resets on page refresh/new login) ---
 const prCache: Record<string, { data: any[]; ts: number }> = {};
@@ -222,7 +223,23 @@ export function PurchaseRequisition() {
                     <td className="px-4 py-3 text-slate-600 max-w-[150px] truncate">{pr.reason || "—"}</td>
                     <td className="px-4 py-3 text-center font-bold">{pr.items?.length || 0}</td>
                     <td className="px-4 py-3 text-center">{statusBadge(pr.status)}</td>
-                    <td className="px-4 py-3"><Eye size={16} className="text-slate-400 hover:text-amber-600" /></td>
+                    <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => {
+                            exportPrReport(pr);
+                            setMsg({ type: "success", text: `Đã xuất báo cáo cho yêu cầu ${pr.prCode || ""} thành công!` });
+                          }}
+                          title="Xuất báo cáo"
+                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                        >
+                          <Download size={15} />
+                        </button>
+                        <button onClick={() => setDetailPr(pr)} title="Xem chi tiết" className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg">
+                          <Eye size={16} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -240,7 +257,19 @@ export function PurchaseRequisition() {
               className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] overflow-auto">
               <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-amber-50">
                 <div><h3 className="font-black text-slate-900">{detailPr.prCode}</h3><p className="text-xs mt-0.5">{statusBadge(detailPr.status)}</p></div>
-                <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      exportPrReport(detailPr);
+                      setMsg({ type: "success", text: `Đã xuất báo cáo cho yêu cầu ${detailPr.prCode || ""} thành công!` });
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-colors"
+                    title="Xuất báo cáo yêu cầu nhập thuốc"
+                  >
+                    <Download size={14} /> Xuất báo cáo
+                  </button>
+                  <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                </div>
               </div>
               <div className="p-5 space-y-4">
                 <div className="grid grid-cols-2 gap-3 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">

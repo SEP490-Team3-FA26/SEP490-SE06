@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Plus, X, CheckCircle2, AlertTriangle, Loader2, ClipboardList,
-  Calendar, Package, Trash2, Send, FileText, ChevronRight, Eye, Search, ChevronDown, Edit, ShieldCheck
+  Calendar, Package, Trash2, Send, FileText, ChevronRight, Eye, Search, ChevronDown, Edit, ShieldCheck, Download
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { purchaseRequisitionService } from "../../services/purchase/purchaseRequisition.service";
@@ -9,6 +9,7 @@ import { medicineService } from "../../services/inventory/medicine.service";
 import { CreatePRModal } from "../../components/CreatePRModal";
 import { Pagination } from "../../components/Pagination";
 import { useSocket } from "../../hooks/useSocket";
+import { exportPrReport } from "../../utils/exportPrReport";
 
 // Trích xuất mã chi nhánh hiện tại từ token JWT hoặc localStorage
 function getBranchIdFromToken() {
@@ -261,6 +262,16 @@ export function BranchRequisition() {
                             </button>
                           </>
                         )}
+                        <button
+                          onClick={() => {
+                            exportPrReport(pr);
+                            setSuccessMsg(`Đã xuất báo cáo cho yêu cầu ${pr.prCode || ""} thành công!`);
+                          }}
+                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                          title="Xuất báo cáo"
+                        >
+                          <Download size={14} />
+                        </button>
                         <button onClick={() => setDetailPr(pr)} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-slate-50 rounded-lg" title="Xem chi tiết">
                           <Eye size={14} />
                         </button>
@@ -335,7 +346,19 @@ export function BranchRequisition() {
               className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col">
               <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-blue-50 shrink-0">
                 <div><h3 className="font-black text-slate-900 font-mono">{detailPr.prCode}</h3><p className="text-xs text-blue-700 font-bold mt-0.5">{statusBadge(detailPr.status)}</p></div>
-                <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      exportPrReport(detailPr);
+                      setSuccessMsg(`Đã xuất báo cáo cho yêu cầu ${detailPr.prCode || ""} thành công!`);
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-colors"
+                    title="Xuất báo cáo yêu cầu nhập thuốc"
+                  >
+                    <Download size={14} /> Xuất báo cáo
+                  </button>
+                  <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                </div>
               </div>
               <div className="p-5 space-y-4 overflow-y-auto flex-1">
                 <div className="grid grid-cols-2 gap-3 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">

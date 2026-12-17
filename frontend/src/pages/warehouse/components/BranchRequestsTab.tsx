@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Search, X, Package, Loader2, Building2, Calendar, Eye, Truck, ClipboardList, ShoppingCart, PackageX } from "lucide-react";
+import { Search, X, Package, Loader2, Building2, Calendar, Eye, Truck, ClipboardList, ShoppingCart, PackageX, Download } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { StatusBadge, PR_STATUS } from "./WarehouseConstants";
 import { useSocket } from "../../../hooks/useSocket";
 import { purchaseRequisitionService } from "../../../services/purchase/purchaseRequisition.service";
 import { stockTransferService } from "../../../services/inventory/stockTransfer.service";
+import { exportPrReport } from "../../../utils/exportPrReport";
 
 export function BranchRequestsTab({
   branches,
@@ -276,6 +277,16 @@ export function BranchRequestsTab({
                           <ShoppingCart size={15} />
                         </button>
                       )}
+                      <button
+                        onClick={() => {
+                          exportPrReport(pr);
+                          onMsg({ type: "success", text: `Đã xuất báo cáo cho yêu cầu ${pr.prCode || ""} thành công!` });
+                        }}
+                        title="Xuất báo cáo"
+                        className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                      >
+                        <Download size={15} />
+                      </button>
                       <button onClick={() => setDetailPr(pr)} title="Xem chi tiết"
                         className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg">
                         <Eye size={15} />
@@ -378,7 +389,19 @@ export function BranchRequestsTab({
                   <h3 className="font-black text-slate-900 font-mono">{detailPr.prCode}</h3>
                   <p className="text-xs mt-0.5"><StatusBadge map={PR_STATUS} status={detailPr.status} /></p>
                 </div>
-                <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      exportPrReport(detailPr);
+                      onMsg({ type: "success", text: `Đã xuất báo cáo cho yêu cầu ${detailPr.prCode || ""} thành công!` });
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-colors"
+                    title="Xuất báo cáo yêu cầu nhập thuốc"
+                  >
+                    <Download size={14} /> Xuất báo cáo
+                  </button>
+                  <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                </div>
               </div>
               <div className="p-5 space-y-4 overflow-y-auto flex-1">
                 <div className="grid grid-cols-2 gap-3 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">
