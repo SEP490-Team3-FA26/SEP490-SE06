@@ -114,7 +114,7 @@ export const RackModel: React.FC<RackModelProps> = React.memo(({
       EMPTY: 0,
     };
 
-    shelves.forEach((s) => {
+    for (const s of shelves) {
       stock += s.totalStock || 0;
       const shelfStatus = (s.status || 'EMPTY') as WarehouseStatus;
       if ((rank[shelfStatus] || 0) > (rank[worstShelf] || 0)) {
@@ -143,7 +143,7 @@ export const RackModel: React.FC<RackModelProps> = React.memo(({
       if ((rank[effectiveStatus] || 0) > (rank[worst] || 0)) {
         worst = effectiveStatus;
       }
-    });
+    }
 
     return { worstStatus: worst, worstShelfStatus: worstShelf, rackHasWarning: hasWarning, totalStock: stock };
   }, [shelves]);

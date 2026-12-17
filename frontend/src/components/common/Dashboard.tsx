@@ -1,4 +1,4 @@
-import { ReactNode, useState, useEffect } from "react";
+import { ReactNode, useState, useEffect, useCallback } from "react";
 import {
   Users,
   ArrowUpRight,
@@ -22,24 +22,59 @@ import {
   FileCheck2,
   CheckCircle2,
   Boxes,
-  Percent,
-  BrainCircuit,
-  Eye,
-  PlusCircle,
-  ExternalLink,
   Layers,
   BarChart3,
-  ClipboardCheck
+  ClipboardCheck,
+  PlusCircle,
+  ExternalLink,
+  Loader2
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { medicineService } from "../../services/inventory/medicine.service";
+import { reportService } from "../../services/report/report.service";
+import { branchService } from "../../services/admin/branch.service";
+import { employeeService } from "../../services/admin/employee.service";
+import { purchaseOrderService } from "../../services/purchase/purchaseOrder.service";
+import { goodsReceiptService } from "../../services/purchase/goodsReceipt.service";
+import { sensorTelemetryService } from "../../services/inventory/sensorTelemetry.service";
+import { supplierService } from "../../services/purchase/supplier.service";
+import { auditService } from "../../services/audit/audit.service";
 import { useSocket } from "../../hooks/useSocket";
 
+// Định dạng tiền tệ VNĐ gọn nhẹ cho thẻ KPI
+const formatCurrencyVND = (value: number) => `${Math.round(value || 0).toLocaleString("vi-VN")}đ`;
+
+// Định dạng doanh thu rút gọn (ví dụ: 18.4M, 3.45 Tỷ) cho card chi nhánh
+const formatCompactRevenue = (value: number) => {
+  if (!value) return "0đ";
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)} Tỷ`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+  return `${value.toLocaleString("vi-VN")}đ`;
+};
+
 export function DashboardHome() {
-  const [role, setRole] = useState("admin");
+  const [role, setRole] = useState(() => localStorage.getItem("userRole") || "admin");
+  const [branchId, setBranchId] = useState<string | undefined>(() => {
+    try {
+      const user = JSON.parse(localStorage.getItem("userDetails") || "{}");
+      return user?.branchId || localStorage.getItem("branchId") || undefined;
+    } catch {
+      return localStorage.getItem("branchId") || undefined;
+    }
+  });
   const [stats, setStats] = useState<any>(null);
   const [lowStockList, setLowStockList] = useState<any[]>([]);
   const [expiringList, setExpiringList] = useState<any[]>([]);
+  const [revenueAnalytics, setRevenueAnalytics] = useState<any>(null);
+  const [summaryData, setSummaryData] = useState<any>(null);
+  const [branchesList, setBranchesList] = useState<any[]>([]);
+  const [employeesList, setEmployeesList] = useState<any[]>([]);
+  const [pendingPOs, setPendingPOs] = useState<any[]>([]);
+  const [pendingGRNs, setPendingGRNs] = useState<any[]>([]);
+  const [latestSensor, setLatestSensor] = useState<any>(null);
+  const [suppliersCount, setSuppliersCount] = useState<number>(0);
+  const [auditTotal, setAuditTotal] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<"day" | "week" | "month">("month");
 
@@ -47,36 +82,101 @@ export function DashboardHome() {
 
   useEffect(() => {
     setRole(localStorage.getItem("userRole") || "admin");
+    try {
+      const user = JSON.parse(localStorage.getItem("userDetails") || "{}");
+      setBranchId(user?.branchId || localStorage.getItem("branchId") || undefined);
+    } catch {
+      setBranchId(localStorage.getItem("branchId") || undefined);
+    }
   }, []);
 
-  const fetchRealData = async () => {
-    if (role === "warehouse" || role === "admin" || role === "head_branch" || role === "director" || role === "branch") {
-      setLoading(true);
-      try {
-        const [statsData, lowStockData, expiringData] = await Promise.all([
-          medicineService.getMedicineStats().catch(() => null),
-          medicineService.getLowStockReport().catch(() => []),
-          medicineService.getExpirationReport().catch(() => []),
+  // Tải dữ liệu thực tế từ API Gateway theo vai trò và kỳ báo cáo
+  const fetchRealData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const scopedBranch = role === "admin" || role === "director" || role === "head_branch" ? undefined : branchId;
+
+      const [
+        statsData,
+        lowStockData,
+        expiringData,
+        analyticsRes,
+        summaryRes,
+      ] = await Promise.all([
+        medicineService.getMedicineStats(scopedBranch).catch(() => null),
+        medicineService.getLowStockReport(scopedBranch).catch(() => []),
+        medicineService.getExpirationReport(scopedBranch).catch(() => []),
+        reportService.getRevenueAnalytics({
+          period: selectedPeriod,
+          date: today,
+          branchId: scopedBranch,
+        }).catch(() => null),
+        reportService.getDashboardSummary(scopedBranch).catch(() => null),
+      ]);
+
+      setStats(statsData);
+      setLowStockList(Array.isArray(lowStockData) ? lowStockData : lowStockData?.data || []);
+      setExpiringList(Array.isArray(expiringData) ? expiringData : expiringData?.data || []);
+      setRevenueAnalytics(analyticsRes?.success ? analyticsRes.data : analyticsRes);
+      setSummaryData(summaryRes?.success ? summaryRes.data : summaryRes);
+
+      // Tải thêm dữ liệu chuyên biệt theo từng vai trò
+      if (role === "admin" || role === "director" || role === "head_branch") {
+        const [branchesRes, employeesRes, poRes, suppliersRes, auditRes] = await Promise.all([
+          branchService.getBranches().catch(() => []),
+          employeeService.getEmployees().catch(() => []),
+          purchaseOrderService.getPurchaseOrders(undefined, { limit: 50, page: 1 }).catch(() => []),
+          supplierService.getSuppliers().catch(() => []),
+          role === "admin" ? auditService.getAuditLogs({ page: 1, limit: 1 }).catch(() => null) : Promise.resolve(null),
         ]);
-        setStats(statsData);
-        setLowStockList(lowStockData || []);
-        setExpiringList(expiringData || []);
-      } catch (error) {
-        console.error("Error fetching dashboard real data:", error);
-      } finally {
-        setLoading(false);
+
+        const parsedBranches = Array.isArray(branchesRes) ? branchesRes : branchesRes?.data || [];
+        const parsedEmployees = Array.isArray(employeesRes) ? employeesRes : employeesRes?.data || [];
+        const parsedPOs = Array.isArray(poRes) ? poRes : poRes?.data || poRes?.items || [];
+        const parsedSuppliers = Array.isArray(suppliersRes) ? suppliersRes : suppliersRes?.data || [];
+
+        setBranchesList(parsedBranches);
+        setEmployeesList(parsedEmployees);
+        setPendingPOs(
+          parsedPOs.filter((po: any) =>
+            ["PENDING", "WAITING_APPROVAL", "DRAFT", "SUBMITTED"].includes(String(po?.status || "").toUpperCase())
+          )
+        );
+        setSuppliersCount(parsedSuppliers.length);
+        if (auditRes && typeof auditRes.total === "number") {
+          setAuditTotal(auditRes.total);
+        }
+      } else if (role === "branch") {
+        const employeesRes = await employeeService.getEmployees(scopedBranch ? { branchId: scopedBranch } : undefined).catch(() => []);
+        setEmployeesList(Array.isArray(employeesRes) ? employeesRes : employeesRes?.data || []);
+      } else if (role === "warehouse") {
+        const [grnRes, sensorRes] = await Promise.all([
+          goodsReceiptService.getGoodsReceipts({ limit: 50, page: 1 }).catch(() => []),
+          sensorTelemetryService.getLatest().catch(() => null),
+        ]);
+        const parsedGRNs = Array.isArray(grnRes) ? grnRes : grnRes?.data || grnRes?.items || [];
+        setPendingGRNs(
+          parsedGRNs.filter((grn: any) =>
+            ["PENDING", "DRAFT", "INSPECTING", "WAITING_APPROVAL"].includes(String(grn?.status || "").toUpperCase())
+          )
+        );
+        setLatestSensor(sensorRes);
       }
+    } catch (error) {
+      console.error("Lỗi khi tải dữ liệu Dashboard:", error);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [role, branchId, selectedPeriod]);
 
   useEffect(() => {
     fetchRealData();
-  }, [role]);
+  }, [fetchRealData]);
 
-  // Real-time update for Dashboard
+  // Cập nhật real-time khi có sự kiện hệ thống qua Socket.IO
   useEffect(() => {
-    const handleDashboardUpdate = (data: any) => {
-      console.log('Dashboard updated event received:', data);
+    const handleDashboardUpdate = () => {
       fetchRealData();
     };
 
@@ -85,20 +185,74 @@ export function DashboardHome() {
     return () => {
       offEvent('broadcast.dashboard_updated', handleDashboardUpdate);
     };
-  }, [onEvent, offEvent, role]);
+  }, [onEvent, offEvent, fetchRealData]);
+
+  // Tổng hợp các chỉ số thực từ API theo kỳ báo cáo đã chọn
+  const periodLabel = selectedPeriod === "day" ? "Hôm nay" : selectedPeriod === "week" ? "7 ngày qua" : "Tháng này";
+  const ordersList: any[] = Array.isArray(revenueAnalytics?.orders) ? revenueAnalytics.orders : [];
+  const netRevenue = revenueAnalytics?.summary?.netRevenue ?? summaryData?.revenue?.netRevenue ?? 0;
+  const totalOrdersCount = ordersList.length > 0 ? ordersList.length : (summaryData?.revenue?.totalOrders ?? 0);
+  const avgOrderValue = totalOrdersCount > 0 ? Math.round(netRevenue / totalOrdersCount) : (summaryData?.revenue?.avgOrder ?? 0);
+  const uniqueCustomersCount = new Set(
+    ordersList.map((o: any) => o.patientPhone || o.patientName).filter(Boolean)
+  ).size;
+  const returnedOrdersCount = ordersList.filter((o: any) =>
+    ["RETURNED", "CANCELLED", "REFUNDED"].includes(String(o?.status || "").toUpperCase())
+  ).length;
+
+  const activeEmployeesCount = employeesList.filter((e: any) => e?.isActive !== false).length;
+  const activeBranchesCount = branchesList.filter((b: any) => b?.isActive !== false).length;
+  const totalMedicinesCount = stats?.totalMedicines ?? stats?.total ?? summaryData?.inventory?.totalMedicines ?? 0;
+  const lowStockCount = stats?.lowStockCount ?? summaryData?.inventory?.lowStockCount ?? lowStockList.length;
+  const expiringCount = stats?.expiringCount ?? summaryData?.inventory?.soonToExpireCount ?? expiringList.length;
+
+  const pendingPOValue = pendingPOs.reduce((sum: number, po: any) => sum + Number(po?.totalAmount || po?.total || 0), 0);
+  const sensorMetrics = latestSensor?.data?.metrics || latestSensor?.station?.lastMetrics;
+  const sensorReadingText = sensorMetrics
+    ? `${Number(sensorMetrics.temperature).toFixed(1)}°C / ${Math.round(sensorMetrics.humidity)}%`
+    : "Chưa có tín hiệu";
+  const sensorInRange = sensorMetrics ? !latestSensor?.data?.status?.alert : false;
 
   const getDashboardData = () => {
     switch (role) {
       case "pharmacist":
         return {
           title: "Bàn thu ngân & Bán hàng (POS)",
-          subtitle: "Chào mừng bạn. Hãy kiểm tra các đơn hàng và ca làm việc hiện tại.",
+          subtitle: "Chào mừng bạn. Dữ liệu đơn hàng, doanh thu và cảnh báo kho được đồng bộ trực tiếp từ hệ thống.",
           badge: "Quầy bán hàng trực tiếp",
           stats: [
-            { title: "Doanh thu ca hiện tại", value: "8,500,000đ", icon: <ShoppingCart size={20} />, trend: "+2.5M so với ca trước", trendUp: true, subtitle: "Mục tiêu ca: 12.0M (71%)" },
-            { title: "Đơn hàng đã thanh toán", value: "32 đơn", icon: <Package size={20} />, trend: "2 hoàn trả", trendUp: false, subtitle: "Giá trị TB: 265,000đ/đơn" },
-            { title: "Tìm kiếm khách hàng", value: "18 khách", icon: <Users size={20} />, trend: "+5 tích điểm mới", trendUp: true, subtitle: "Tỷ lệ quay lại: 68%" },
-            { title: "Cảnh báo tương tác thuốc", value: "0 rủi ro", icon: <ShieldCheck size={20} />, trend: "Đã kiểm tra 100%", trendUp: true, subtitle: "AI Safety Shield Active" },
+            {
+              title: `Doanh thu (${periodLabel})`,
+              value: formatCurrencyVND(netRevenue),
+              icon: <ShoppingCart size={20} />,
+              trend: `${totalOrdersCount} đơn hoàn thành`,
+              trendUp: netRevenue > 0,
+              subtitle: `Giá trị TB: ${formatCurrencyVND(avgOrderValue)}/đơn`
+            },
+            {
+              title: `Đơn hàng (${periodLabel})`,
+              value: `${totalOrdersCount} đơn`,
+              icon: <Package size={20} />,
+              trend: returnedOrdersCount > 0 ? `${returnedOrdersCount} đơn hoàn/hủy` : "Không có đơn hoàn",
+              trendUp: returnedOrdersCount === 0,
+              subtitle: `Tổng đơn phát sinh trong kỳ`
+            },
+            {
+              title: "Khách hàng giao dịch",
+              value: `${uniqueCustomersCount} khách`,
+              icon: <Users size={20} />,
+              trend: `${totalOrdersCount} lượt mua hàng`,
+              trendUp: uniqueCustomersCount > 0,
+              subtitle: "Thống kê theo SĐT / tên khách"
+            },
+            {
+              title: "Cảnh báo kho & Hạn dùng",
+              value: `${expiringCount + lowStockCount} mục`,
+              icon: <ShieldCheck size={20} />,
+              trend: expiringCount > 0 ? `${expiringCount} lô cận hạn` : "Kho đạt chuẩn FEFO",
+              trendUp: expiringCount === 0 && lowStockCount === 0,
+              subtitle: `${lowStockCount} mặt hàng dưới định mức`
+            },
           ],
           actions: [
             {
@@ -146,13 +300,41 @@ export function DashboardHome() {
       case "branch":
         return {
           title: "Quản lý Chi nhánh Cơ sở",
-          subtitle: "Theo dõi tình hình kinh doanh, doanh số và tồn kho tại chi nhánh của bạn.",
+          subtitle: "Theo dõi tình hình kinh doanh, doanh số và tồn kho thực tế tại chi nhánh của bạn.",
           badge: "Chi nhánh hoạt động",
           stats: [
-            { title: "Doanh thu Chi nhánh (Ngày)", value: "45,210,000đ", icon: <DollarSign size={20} />, trend: "+12% so với hôm qua", trendUp: true, subtitle: "Đạt 94% chỉ tiêu ngày" },
-            { title: "Đơn hàng trong ngày", value: "142 đơn", icon: <ShoppingCart size={20} />, trend: "+18 đơn mới", trendUp: true, subtitle: "3 đơn đang giao" },
-            { title: "Thuốc xuất kho chờ", value: "14 loại", icon: <Package size={20} />, trend: "Cần xử lý gấp", trendUp: false, subtitle: "Dưới ngưỡng an toàn" },
-            { title: "Nhân viên trong ca", value: "6 / 6", icon: <Users size={20} />, trend: "100% đúng giờ", trendUp: true, subtitle: "Ca 1: 07:00 - 15:00" },
+            {
+              title: `Doanh thu Chi nhánh (${periodLabel})`,
+              value: formatCurrencyVND(netRevenue),
+              icon: <DollarSign size={20} />,
+              trend: `TB ${formatCurrencyVND(avgOrderValue)}/đơn`,
+              trendUp: netRevenue > 0,
+              subtitle: `Kỳ báo cáo: ${periodLabel}`
+            },
+            {
+              title: `Đơn hàng (${periodLabel})`,
+              value: `${totalOrdersCount} đơn`,
+              icon: <ShoppingCart size={20} />,
+              trend: `${uniqueCustomersCount} khách giao dịch`,
+              trendUp: totalOrdersCount > 0,
+              subtitle: returnedOrdersCount > 0 ? `${returnedOrdersCount} đơn hoàn/hủy` : "Tỷ lệ hoàn tất tốt"
+            },
+            {
+              title: "Thuốc dưới ngưỡng an toàn",
+              value: `${lowStockCount} loại`,
+              icon: <Package size={20} />,
+              trend: lowStockCount > 0 ? "Cần bổ sung kho" : "Tồn kho ổn định",
+              trendUp: lowStockCount === 0,
+              subtitle: `${expiringCount} lô cận hạn cần lưu ý`
+            },
+            {
+              title: "Nhân sự Chi nhánh",
+              value: `${activeEmployeesCount} / ${employeesList.length}`,
+              icon: <Users size={20} />,
+              trend: `${employeesList.length} tài khoản thuộc cơ sở`,
+              trendUp: activeEmployeesCount > 0,
+              subtitle: "Đang hoạt động trên hệ thống"
+            },
           ],
           actions: [
             {
@@ -203,10 +385,10 @@ export function DashboardHome() {
           subtitle: "Theo dõi nhập xuất, nhiệt độ bảo quản, hạn dùng và dự báo tồn kho AI.",
           badge: "Kho Trung Tâm GSP",
           stats: [
-            { title: "Thuốc cận hạn (< 30 ngày)", value: `${stats?.expiringCount || expiringList.length || 0} mục`, icon: <AlertTriangle size={20} />, trend: "Cần xử lý luân chuyển", trendUp: false, subtitle: "FEFO priority mode" },
-            { title: "Mặt hàng dưới định mức", value: `${stats?.lowStockCount || lowStockList.length || 0} mục`, icon: <Package size={20} />, trend: "Đề xuất lập PO tự động", trendUp: false, subtitle: "Nguy cơ đứt gãy cung ứng" },
-            { title: "Đơn nhập kho chờ xử lý", value: "3 đơn", icon: <TrendingUp size={20} />, trend: "2 NCC đã giao đến cổng", trendUp: true, subtitle: "Cần nghiệm thu GSP" },
-            { title: "Nhiệt độ & Độ ẩm kho", value: "22.4°C / 58%", icon: <Activity size={20} />, trend: "Chuẩn GSP WHO", trendUp: true, subtitle: "Cảm biến IoT Real-time" },
+            { title: "Thuốc cận hạn (< 30 ngày)", value: `${expiringCount} mục`, icon: <AlertTriangle size={20} />, trend: expiringCount > 0 ? "Cần xử lý luân chuyển" : "Không có lô cận hạn", trendUp: expiringCount === 0, subtitle: "FEFO priority mode" },
+            { title: "Mặt hàng dưới định mức", value: `${lowStockCount} mục`, icon: <Package size={20} />, trend: lowStockCount > 0 ? "Đề xuất lập PO tự động" : "Đủ định mức an toàn", trendUp: lowStockCount === 0, subtitle: "Cảnh báo tồn kho tối thiểu" },
+            { title: "Phiếu nhập kho chờ xử lý", value: `${pendingGRNs.length} phiếu`, icon: <TrendingUp size={20} />, trend: pendingGRNs.length > 0 ? "Cần nghiệm thu GSP" : "Đã xử lý toàn bộ", trendUp: pendingGRNs.length === 0, subtitle: "Dữ liệu từ Goods Receipt" },
+            { title: "Nhiệt độ & Độ ẩm kho", value: sensorReadingText, icon: <Activity size={20} />, trend: sensorMetrics ? (sensorInRange ? "Chuẩn GSP WHO" : "Cảnh báo vượt ngưỡng") : "Chờ dữ liệu cảm biến", trendUp: sensorInRange, subtitle: latestSensor?.station?.name || "Cảm biến IoT Real-time" },
           ],
           actions: [
             {
@@ -259,43 +441,40 @@ export function DashboardHome() {
           badge: "Ban Giám Đốc Chuỗi",
           stats: [
             {
-              title: "Doanh thu Toàn Chuỗi (Tháng)",
-              value: "3,450,210,000đ",
+              title: `Doanh thu Toàn Chuỗi (${periodLabel})`,
+              value: formatCurrencyVND(netRevenue),
               icon: <DollarSign size={22} />,
-              trend: "+20.4% so với tháng trước",
-              trendUp: true,
-              subtitle: "Mục tiêu tháng: 4.0 Tỷ (Đạt 86.2%)",
-              progress: 86.2,
+              trend: `${totalOrdersCount} đơn hàng hoàn tất`,
+              trendUp: netRevenue > 0,
+              subtitle: `Giá trị TB: ${formatCurrencyVND(avgOrderValue)}/đơn`,
               color: "from-blue-600 to-indigo-600"
             },
             {
               title: "Đơn Mua Hàng (PO) Chờ Duyệt",
-              value: "5 đơn PO",
+              value: `${pendingPOs.length} đơn PO`,
               icon: <FileCheck2 size={22} />,
-              trend: "Tổng trị giá: 840,000,000đ",
-              trendUp: false,
-              subtitle: "Cần Giám Đốc phê duyệt",
-              progress: 60,
+              trend: `Tổng trị giá: ${formatCurrencyVND(pendingPOValue)}`,
+              trendUp: pendingPOs.length === 0,
+              subtitle: pendingPOs.length > 0 ? "Cần Giám Đốc phê duyệt" : "Không có PO tồn đọng",
               color: "from-amber-600 to-orange-600"
             },
             {
-              title: "Hiệu Suất Vận Hành Chuỗi",
-              value: "96.8% Đạt chuẩn",
+              title: "Hệ thống Chi nhánh Hoạt động",
+              value: `${activeBranchesCount} / ${branchesList.length} Cơ sở`,
               icon: <Building2 size={22} />,
-              trend: "8 / 8 Chi nhánh hoạt động tốt",
-              trendUp: true,
-              subtitle: "An toàn vận hành toàn chuỗi",
-              progress: 96.8,
+              trend: `${activeEmployeesCount} nhân sự đang hoạt động`,
+              trendUp: activeBranchesCount > 0,
+              subtitle: "Tỷ lệ cơ sở vận hành trực tuyến",
+              progress: branchesList.length > 0 ? Math.round((activeBranchesCount / branchesList.length) * 100) : 0,
               color: "from-sky-600 to-blue-700"
             },
             {
-              title: "Dự Báo Nhu Cầu AI & Chuỗi Cung Ứng",
-              value: "99.2% Sẵn sàng",
+              title: "Cảnh báo Chuỗi Cung Ứng",
+              value: `${lowStockCount + expiringCount} cảnh báo`,
               icon: <Sparkles size={22} />,
-              trend: "0 rủi ro đứt gãy",
-              trendUp: true,
-              subtitle: "AI Insights hoạt động 24/7",
-              progress: 99.2,
+              trend: `${lowStockCount} thiếu hụt | ${expiringCount} cận hạn`,
+              trendUp: lowStockCount + expiringCount === 0,
+              subtitle: `${totalMedicinesCount} SKU đang giám sát`,
               color: "from-purple-600 to-pink-600"
             },
           ],
@@ -361,42 +540,39 @@ export function DashboardHome() {
           stats: [
             {
               title: "Nhân sự & Chi nhánh",
-              value: "48 / 50 Nhân sự",
+              value: `${activeEmployeesCount} / ${employeesList.length} Nhân sự`,
               icon: <Users size={22} />,
-              trend: "8 / 8 Chi nhánh hoạt động",
-              trendUp: true,
-              subtitle: "2 nhân sự nghỉ ca hôm nay",
-              progress: 96,
+              trend: `${activeBranchesCount} / ${branchesList.length} Chi nhánh hoạt động`,
+              trendUp: activeEmployeesCount > 0,
+              subtitle: "Số liệu trực tiếp từ HR & Branch",
+              progress: employeesList.length > 0 ? Math.round((activeEmployeesCount / employeesList.length) * 100) : 0,
               color: "from-blue-600 to-indigo-600"
             },
             {
-              title: "Tài khoản Hệ thống",
-              value: "1,428 Users",
+              title: `Doanh thu Hệ thống (${periodLabel})`,
+              value: formatCurrencyVND(netRevenue),
               icon: <ShieldCheck size={22} />,
-              trend: "+24 tài khoản mới tuần này",
-              trendUp: true,
-              subtitle: "100% tài khoản active",
-              progress: 98.4,
+              trend: `${totalOrdersCount} đơn hàng trong kỳ`,
+              trendUp: netRevenue > 0,
+              subtitle: `Trung bình ${formatCurrencyVND(avgOrderValue)}/đơn`,
               color: "from-sky-600 to-blue-700"
             },
             {
               title: "Danh mục Dược phẩm & NCC",
-              value: "1,250 Thuốc",
+              value: `${totalMedicinesCount.toLocaleString("vi-VN")} Thuốc`,
               icon: <Package size={22} />,
-              trend: "45 Nhà cung cấp liên kết",
-              trendUp: true,
-              subtitle: "Chuẩn GDP & Bộ Y Tế",
-              progress: 94,
+              trend: `${suppliersCount} Nhà cung cấp liên kết`,
+              trendUp: totalMedicinesCount > 0,
+              subtitle: `${lowStockCount} SKU dưới định mức an toàn`,
               color: "from-purple-600 to-pink-600"
             },
             {
-              title: "An ninh Hệ thống & Audit",
-              value: "99.9% Ổn định",
+              title: "Nhật ký Kiểm toán (Audit)",
+              value: `${auditTotal.toLocaleString("vi-VN")} Bản ghi`,
               icon: <History size={22} />,
-              trend: "0 Bất thường bảo mật",
+              trend: `${pendingPOs.length} PO đang chờ duyệt`,
               trendUp: true,
-              subtitle: "Lưu trữ Y tế 50 năm sẵn sàng",
-              progress: 99.9,
+              subtitle: "Lưu trữ & truy vết hệ thống",
               color: "from-rose-600 to-orange-600"
             },
           ],
@@ -428,44 +604,50 @@ export function DashboardHome() {
 
   const data = getDashboardData();
 
-  const issues = [
-    { id: 1, type: "low_stock", item: "Paracetamol 500mg (Hộp 100 viên)", branch: "Kho Tổng (Q.7)", current: 15, min: 100, unit: "Hộp", time: "2 giờ trước" },
-    { id: 2, type: "expiring", item: "Amoxicillin 250mg Kháng sinh", branch: "CN1 (Q.1) - Lô AMX-2024", expiryDate: "10/11/2026", time: "Hệ thống AI", days: 76 },
-    { id: 3, type: "low_stock", item: "Vitamin C 1000mg Sủi cam", branch: "CN3 (Bình Thạnh)", current: 8, min: 50, unit: "Tuýp", time: "5 giờ trước" },
-    { id: 4, type: "expiring", item: "Panadol Extra Đỏ Giảm Đau", branch: "CN2 (Q.2) - Lô PAN-881", expiryDate: "15/12/2026", time: "Hệ thống AI", days: 111 },
-  ];
+  // Danh sách thuốc sắp hết hàng lấy trực tiếp từ API (không dùng mock fallback)
+  const displayLowStock = lowStockList.slice(0, 6).map((item, index) => ({
+    id: item.id || item._id || String(index),
+    item: item.name || "Thuốc",
+    branch: item.branchName || "Kho trung tâm",
+    current: item.stock ?? item.stockQuantity ?? 0,
+    min: item.minStock ?? item.minStockThreshold ?? 50,
+    unit: item.unit || "Hộp",
+    status: (item.stock ?? item.stockQuantity ?? 0) === 0 ? "Hết hàng" : "Sắp hết",
+    badgeClass: (item.stock ?? item.stockQuantity ?? 0) === 0 ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"
+  }));
 
-  const displayLowStock = lowStockList.length > 0
-    ? lowStockList.slice(0, 6).map((item, index) => ({
-      id: item.id || String(index),
-      item: item.name || "Thuốc",
-      branch: item.branchName || "Kho trung tâm",
-      current: item.stock ?? item.stockQuantity ?? 0,
-      min: item.minStock ?? item.minStockThreshold ?? 50,
-      unit: item.unit || "Hộp",
-      status: (item.stock ?? 0) === 0 ? "Hết hàng" : "Sắp hết",
-      badgeClass: (item.stock ?? 0) === 0 ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"
-    }))
-    : issues.filter(i => i.type === 'low_stock').map(i => ({ ...i, badgeClass: "bg-amber-50 text-amber-700 border-amber-200", status: "Sắp hết" }));
+  // Danh sách lô thuốc cận hạn / hết hạn lấy trực tiếp từ API (không dùng mock fallback)
+  const displayExpiring = expiringList.slice(0, 6).map((item, index) => ({
+    id: item.id || item._id || String(index),
+    item: item.medicineName || item.name || "Thuốc",
+    branch: item.batchNo ? `Lô: ${item.batchNo} (${item.unit || 'ĐV'})` : "Lô thuốc",
+    expiryDate: item.expDate || item.expiryDate ? new Date(item.expDate || item.expiryDate).toLocaleDateString('vi-VN') : "Chưa rõ",
+    time: item.status === 'EXPIRED' ? 'Đã hết hạn' : 'Hệ thống AI',
+    badgeText: item.status === 'EXPIRED' ? 'Hết hạn' : 'Gần hết hạn',
+    badgeClass: item.status === 'EXPIRED' ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"
+  }));
 
-  const displayExpiring = expiringList.length > 0
-    ? expiringList.slice(0, 6).map((item, index) => ({
-      id: item.id || String(index),
-      item: item.medicineName || "Thuốc",
-      branch: item.batchNo ? `Lô: ${item.batchNo} (${item.unit || 'ĐV'})` : "Lô thuốc",
-      expiryDate: item.expDate || item.expiryDate ? new Date(item.expDate || item.expiryDate).toLocaleDateString('vi-VN') : "2026-11-20",
-      time: item.status === 'EXPIRED' ? 'Đã hết hạn' : 'Hệ thống AI',
-      badgeText: item.status === 'EXPIRED' ? 'Hết hạn' : 'Gần hết hạn',
-      badgeClass: item.status === 'EXPIRED' ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"
-    }))
-    : issues.filter(i => i.type === 'expiring').map(i => ({ ...i, badgeText: 'Gần hết hạn', badgeClass: "bg-amber-50 text-amber-700 border-amber-200" }));
+  // Tổng hợp doanh số và đơn hàng thực tế theo từng chi nhánh từ danh sách chi nhánh + đơn hàng trong kỳ
+  const branchSalesByCode = ordersList.reduce((acc: Record<string, { sales: number; orders: number }>, order: any) => {
+    const key = order.branchId || order.branchCode || "UNKNOWN";
+    if (!acc[key]) acc[key] = { sales: 0, orders: 0 };
+    acc[key].sales += Number(order.net ?? order.totalAmount ?? 0);
+    acc[key].orders += 1;
+    return acc;
+  }, {});
 
-  const branchesSummary = [
-    { name: "CN1 - Quận 1 (Trần Hưng Đạo)", sales: "18.4M", orders: 64, status: "Hoạt động", score: "99%" },
-    { name: "CN2 - Quận 2 (Thảo Điền)", sales: "24.1M", orders: 82, status: "Hoạt động", score: "98%" },
-    { name: "CN3 - Bình Thạnh (Điện Biên Phủ)", sales: "15.8M", orders: 51, status: "Hoạt động", score: "97%" },
-    { name: "CN4 - Quận 7 (Nguyễn Thị Thập)", sales: "31.2M", orders: 110, status: "Hoạt động", score: "100%" },
-  ];
+  const branchesSummary = branchesList.slice(0, 4).map((b: any) => {
+    const codeKey = b.branchCode || b._id || b.id;
+    const matched = branchSalesByCode[codeKey] || branchSalesByCode[b._id] || { sales: 0, orders: 0 };
+    return {
+      id: b._id || b.id || codeKey,
+      name: b.name || `Chi nhánh ${codeKey}`,
+      sales: formatCompactRevenue(matched.sales),
+      orders: matched.orders,
+      status: b.isActive !== false ? "Hoạt động" : "Tạm ngưng",
+      isActive: b.isActive !== false,
+    };
+  });
 
   return (
     <div className="space-y-8 pb-12 p-6 lg:p-8 bg-[#faf8ff] min-h-screen">
@@ -487,6 +669,12 @@ export function DashboardHome() {
               <span className="text-xs text-slate-400 font-medium hidden sm:inline">
                 Cập nhật lần cuối: {new Date().toLocaleTimeString('vi-VN')}
               </span>
+              {loading && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0057cd]">
+                  <Loader2 size={13} className="animate-spin" />
+                  Đang đồng bộ...
+                </span>
+              )}
             </div>
 
             <h1 className="text-2xl lg:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -659,7 +847,7 @@ export function DashboardHome() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="px-2.5 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-lg border border-amber-200">
-                  {lowStockList.length > 0 ? lowStockList.length : issues.filter(i => i.type === 'low_stock').length} mục
+                  {lowStockList.length} mục
                 </span>
                 <Link to="/warehouse/ai-forecast" className="text-xs font-bold text-[#0057cd] hover:underline flex items-center gap-1">
                   Đặt hàng <ExternalLink size={12} />
@@ -668,38 +856,46 @@ export function DashboardHome() {
             </div>
 
             <div className="overflow-y-auto flex-1 divide-y divide-slate-100 p-2">
-              {displayLowStock.map(alert => (
-                <div key={alert.id} className="p-4 hover:bg-slate-50/80 rounded-2xl transition-colors flex items-start gap-4">
-                  <div className="p-2.5 bg-amber-50 text-amber-600 rounded-2xl shrink-0 mt-0.5 border border-amber-100">
-                    <AlertTriangle size={18} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-start gap-2">
-                      <h4 className="font-bold text-slate-800 text-sm truncate">{alert.item}</h4>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${alert.badgeClass}`}>
-                        {alert.status}
-                      </span>
+              {displayLowStock.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                  <CheckCircle2 size={32} className="text-emerald-500 mb-2" />
+                  <p className="text-sm font-semibold text-slate-600">Tồn kho an toàn</p>
+                  <p className="text-xs mt-1">Hiện chưa có mặt hàng nào dưới ngưỡng tối thiểu.</p>
+                </div>
+              ) : (
+                displayLowStock.map(alert => (
+                  <div key={alert.id} className="p-4 hover:bg-slate-50/80 rounded-2xl transition-colors flex items-start gap-4">
+                    <div className="p-2.5 bg-amber-50 text-amber-600 rounded-2xl shrink-0 mt-0.5 border border-amber-100">
+                      <AlertTriangle size={18} />
                     </div>
-                    <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1">
-                      <Building2 size={11} className="text-slate-400" />
-                      {alert.branch}
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2 text-slate-600">
-                        <span className="bg-slate-100 font-semibold px-2 py-0.5 rounded-md text-[11px]">
-                          Tồn hiện tại: <b className="text-amber-600">{alert.current}</b> / Min: <b>{alert.min}</b> {alert.unit || 'đv'}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex justify-between items-start gap-2">
+                        <h4 className="font-bold text-slate-800 text-sm truncate">{alert.item}</h4>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${alert.badgeClass}`}>
+                          {alert.status}
                         </span>
                       </div>
-                      <Link
-                        to="/warehouse/ai-forecast"
-                        className="text-[11px] font-bold text-[#0057cd] hover:text-[#0041a8] flex items-center gap-1"
-                      >
-                        <PlusCircle size={12} /> Tạo PO nháp
-                      </Link>
+                      <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1">
+                        <Building2 size={11} className="text-slate-400" />
+                        {alert.branch}
+                      </div>
+                      <div className="mt-2.5 flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2 text-slate-600">
+                          <span className="bg-slate-100 font-semibold px-2 py-0.5 rounded-md text-[11px]">
+                            Tồn hiện tại: <b className="text-amber-600">{alert.current}</b> / Min: <b>{alert.min}</b> {alert.unit || 'đv'}
+                          </span>
+                        </div>
+                        <Link
+                          to="/warehouse/ai-forecast"
+                          className="text-[11px] font-bold text-[#0057cd] hover:text-[#0041a8] flex items-center gap-1"
+                        >
+                          <PlusCircle size={12} /> Tạo PO nháp
+                        </Link>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -717,7 +913,7 @@ export function DashboardHome() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="px-2.5 py-1 bg-rose-100 text-rose-800 text-xs font-bold rounded-lg border border-rose-200">
-                  {expiringList.length > 0 ? expiringList.length : issues.filter(i => i.type === 'expiring').length} lô
+                  {expiringList.length} lô
                 </span>
                 <Link to="/warehouse/lot-tracking" className="text-xs font-bold text-[#0057cd] hover:underline flex items-center gap-1">
                   Tra cứu <ExternalLink size={12} />
@@ -726,33 +922,41 @@ export function DashboardHome() {
             </div>
 
             <div className="overflow-y-auto flex-1 divide-y divide-slate-100 p-2">
-              {displayExpiring.map(alert => (
-                <div key={alert.id} className="p-4 hover:bg-slate-50/80 rounded-2xl transition-colors flex items-start gap-4">
-                  <div className="p-2.5 bg-rose-50 text-rose-600 rounded-2xl shrink-0 mt-0.5 border border-rose-100">
-                    <Clock size={18} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-start gap-2">
-                      <h4 className="font-bold text-slate-800 text-sm truncate">{alert.item}</h4>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${alert.badgeClass}`}>
-                        {alert.badgeText}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1">
-                      <Building2 size={11} className="text-slate-400" />
-                      {alert.branch}
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-between text-xs">
-                      <span className="text-slate-600 text-[11px] bg-slate-100 px-2 py-0.5 rounded-md font-semibold">
-                        Hạn dùng: <b className="text-rose-600">{alert.expiryDate}</b>
-                      </span>
-                      <span className="text-slate-400 italic text-[11px] flex items-center gap-1">
-                        <Sparkles size={11} className="text-purple-500" /> {alert.time}
-                      </span>
-                    </div>
-                  </div>
+              {displayExpiring.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                  <CheckCircle2 size={32} className="text-emerald-500 mb-2" />
+                  <p className="text-sm font-semibold text-slate-600">Hạn dùng ổn định</p>
+                  <p className="text-xs mt-1">Hiện chưa có lô thuốc nào sắp hết hạn hoặc quá hạn.</p>
                 </div>
-              ))}
+              ) : (
+                displayExpiring.map(alert => (
+                  <div key={alert.id} className="p-4 hover:bg-slate-50/80 rounded-2xl transition-colors flex items-start gap-4">
+                    <div className="p-2.5 bg-rose-50 text-rose-600 rounded-2xl shrink-0 mt-0.5 border border-rose-100">
+                      <Clock size={18} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex justify-between items-start gap-2">
+                        <h4 className="font-bold text-slate-800 text-sm truncate">{alert.item}</h4>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${alert.badgeClass}`}>
+                          {alert.badgeText}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1">
+                        <Building2 size={11} className="text-slate-400" />
+                        {alert.branch}
+                      </div>
+                      <div className="mt-2.5 flex items-center justify-between text-xs">
+                        <span className="text-slate-600 text-[11px] bg-slate-100 px-2 py-0.5 rounded-md font-semibold">
+                          Hạn dùng: <b className="text-rose-600">{alert.expiryDate}</b>
+                        </span>
+                        <span className="text-slate-400 italic text-[11px] flex items-center gap-1">
+                          <Sparkles size={11} className="text-purple-500" /> {alert.time}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -773,30 +977,36 @@ export function DashboardHome() {
               to={role === "director" || role === "head_branch" ? "/director/reports" : "/admin/branches"}
               className="text-xs font-bold text-[#0057cd] hover:underline flex items-center gap-1 self-start sm:self-auto"
             >
-              {role === "director" || role === "head_branch" ? "Xem báo cáo doanh số toàn chuỗi" : "Quản lý toàn bộ 8 chi nhánh"} <ChevronRight size={14} />
+              {role === "director" || role === "head_branch" ? "Xem báo cáo doanh số toàn chuỗi" : `Quản lý toàn bộ ${branchesList.length} chi nhánh`} <ChevronRight size={14} />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {branchesSummary.map((b, idx) => (
-              <div key={idx} className="p-4 rounded-2xl border border-slate-100 bg-slate-50/60 hover:bg-white hover:border-slate-300 hover:shadow-md transition-all">
-                <div className="flex items-start justify-between mb-3">
-                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#0057cd] flex items-center justify-center font-black text-xs">
-                    0{idx + 1}
+          {branchesSummary.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-2xl">
+              Chưa có dữ liệu chi nhánh từ hệ thống.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {branchesSummary.map((b, idx) => (
+                <div key={b.id || idx} className="p-4 rounded-2xl border border-slate-100 bg-slate-50/60 hover:bg-white hover:border-slate-300 hover:shadow-md transition-all">
+                  <div className="flex items-start justify-between mb-3">
+                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#0057cd] flex items-center justify-center font-black text-xs">
+                      0{idx + 1}
+                    </div>
+                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${b.isActive ? "text-sky-700 bg-sky-50 border-sky-200" : "text-slate-500 bg-slate-100 border-slate-200"}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${b.isActive ? "bg-sky-500" : "bg-slate-400"}`} />
+                      {b.status}
+                    </span>
                   </div>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                    {b.status}
-                  </span>
+                  <h4 className="font-bold text-slate-800 text-xs line-clamp-1 mb-2">{b.name}</h4>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200/60">
+                    <span className="text-slate-500 font-medium">Doanh số: <b className="text-slate-900">{b.sales}</b></span>
+                    <span className="text-slate-500 font-medium">Đơn: <b className="text-[#0057cd]">{b.orders}</b></span>
+                  </div>
                 </div>
-                <h4 className="font-bold text-slate-800 text-xs line-clamp-1 mb-2">{b.name}</h4>
-                <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200/60">
-                  <span className="text-slate-500 font-medium">Doanh số: <b className="text-slate-900">{b.sales}</b></span>
-                  <span className="text-slate-500 font-medium">Đơn: <b className="text-[#0057cd]">{b.orders}</b></span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

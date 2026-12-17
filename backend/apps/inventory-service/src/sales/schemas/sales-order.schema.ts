@@ -187,6 +187,7 @@ export class SalesOrder extends Document {
 export const SalesOrderSchema = SchemaFactory.createForClass(SalesOrder);
 
 // Tối ưu hóa Index MongoDB cho SalesOrder
+SalesOrderSchema.index({ createdAt: 1 });
 SalesOrderSchema.index({ branchId: 1, createdAt: -1 });
 SalesOrderSchema.index({ nationalSyncStatus: 1, createdAt: -1 });
 SalesOrderSchema.index({ storageTier: 1, createdAt: -1 });

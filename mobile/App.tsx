@@ -5,6 +5,7 @@ import { NavigationBar } from 'expo-navigation-bar';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { AuthProvider } from './src/context/AuthContext';
+import { ThemeProvider } from './src/context/ThemeContextType';
 import { NotificationProvider } from './src/context/NotificationContext';
 import { NavigationContainer } from '@react-navigation/native';
 import AppNavigator from './src/navigation/AppNavigator';
@@ -181,15 +182,17 @@ const App: React.FC = () => {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <AuthProvider>
-          <NotificationProvider>
-            <NavigationContainer linking={linking}>
-              <StatusBar style="dark" />
-              {Platform.OS === 'android' && <NavigationBar style="dark" />}
-              <AppNavigator />
-            </NavigationContainer>
-          </NotificationProvider>
-        </AuthProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <NotificationProvider>
+              <NavigationContainer linking={linking}>
+                <StatusBar style="dark" />
+                {Platform.OS === 'android' && <NavigationBar style="dark" />}
+                <AppNavigator />
+              </NavigationContainer>
+            </NotificationProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </SafeAreaProvider>
       <FireEmergencyModal />
       <Toast config={toastConfig} topOffset={Platform.OS === 'ios' ? 52 : 36} />

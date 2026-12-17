@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2, Search, MapPin, Users, Package, AlertTriangle, Clock, X, ChevronRight, Activity, RotateCcw, Building2, Bell, CheckCircle2, UserPlus, Key, Mail, Lock, Copy, Check, Eye, EyeOff } from "lucide-react";
 import { branchService } from "../../services/admin/branch.service";
 import { employeeService, Employee } from "../../services/admin/employee.service";
+import { validateEmail, validatePhoneVN, validateBranchContactVN } from "../../utils/validation";
 import { appDialog, appToast } from "../../utils/feedback";
 interface Branch {
    _id?: string;
@@ -551,7 +552,7 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
    // Trạng thái cấp tài khoản quản lý mới
    const [newManagerName, setNewManagerName] = useState("");
    const [newManagerEmail, setNewManagerEmail] = useState("");
-   const [newManagerPassword, setNewManagerPassword] = useState("123456");
+   const [newManagerPassword, setNewManagerPassword] = useState("abccamon");
    const [newManagerPhone, setNewManagerPhone] = useState("");
    const [showNewPassword, setShowNewPassword] = useState(false);
 
@@ -586,10 +587,22 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
             appToast.warning("Vui lòng nhập họ và tên Quản lý mới!");
             return;
          }
-         if (!newManagerEmail.trim() || !newManagerEmail.includes("@")) {
-            appToast.warning("Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
+         const emailCheck = validateEmail(newManagerEmail);
+         if (!emailCheck.valid) {
+            appToast.warning(emailCheck.error || "Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
             return;
          }
+         const managerPhoneCheck = validatePhoneVN(newManagerPhone, false);
+         if (!managerPhoneCheck.valid) {
+            appToast.warning(managerPhoneCheck.error || "Số điện thoại quản lý không hợp lệ (10 số VN)!");
+            return;
+         }
+         const contactCheck = validateBranchContactVN(contact, false);
+         if (!contactCheck.valid) {
+            appToast.warning(contactCheck.error || "Số điện thoại liên hệ chi nhánh không hợp lệ!");
+            return;
+         }
+         const finalContact = contactCheck.normalized || managerPhoneCheck.normalized || undefined;
          if (!newManagerPassword || newManagerPassword.length < 6) {
             appToast.warning("Mật khẩu quản lý phải có ít nhất 6 ký tự!");
             return;
@@ -597,16 +610,16 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
          onCreate({
             name,
             address,
-            contact: newManagerPhone.trim() || contact.trim() || undefined,
+            contact: finalContact,
             status,
             gppNumber: gppNumber.trim() || undefined,
             gppExpiryDate: gppExpiryDate || undefined,
             image: image.trim() || undefined,
             newManager: {
                fullName: newManagerName.trim(),
-               email: newManagerEmail.trim().toLowerCase(),
+               email: emailCheck.normalized,
                password: newManagerPassword.trim(),
-               phone: newManagerPhone.trim() || undefined,
+               phone: managerPhoneCheck.normalized || undefined,
             },
          });
       } else {
@@ -614,8 +627,9 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
             appToast.warning("Vui lòng chọn hoặc nhập họ tên Quản lý!");
             return;
          }
-         if (!contact.trim()) {
-            appToast.warning("Vui lòng nhập số điện thoại liên hệ chi nhánh!");
+         const phoneCheck = validateBranchContactVN(contact, true);
+         if (!phoneCheck.valid) {
+            appToast.warning(phoneCheck.error || "Vui lòng nhập số điện thoại liên hệ chi nhánh hợp lệ!");
             return;
          }
          onCreate({
@@ -623,7 +637,7 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
             address,
             manager,
             managerId: managerId || undefined,
-            contact: contact.trim(),
+            contact: phoneCheck.normalized,
             status,
             gppNumber: gppNumber.trim() || undefined,
             gppExpiryDate: gppExpiryDate || undefined,
@@ -1137,7 +1151,7 @@ function CreatedAccountModal({
 Chi nhánh: ${account.branchName || ''} (${account.branchCode || ''})
 Họ và tên: ${account.fullName}
 Email đăng nhập: ${account.email}
-Mật khẩu: ${account.password || '123456'}
+Mật khẩu: ${account.password || 'abccamon'}
 Đăng nhập tại: ${window.location.origin}/login`;
 
       navigator.clipboard.writeText(text);
@@ -1178,7 +1192,7 @@ Mật khẩu: ${account.password || '123456'}
                   <div className="h-px bg-slate-200/60" />
                   <div>
                      <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Mật khẩu đăng nhập</span>
-                     <p className="text-sm font-mono font-bold text-emerald-600 select-all">{account.password || '123456'}</p>
+                     <p className="text-sm font-mono font-bold text-emerald-600 select-all">{account.password || 'abccamon'}</p>
                   </div>
                </div>
 

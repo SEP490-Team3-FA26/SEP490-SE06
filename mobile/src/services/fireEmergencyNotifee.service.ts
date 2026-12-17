@@ -53,7 +53,8 @@ export interface FireAlertPayload {
 // Safe Lazy Loader cho Notifee (Tránh crash trong Jest hoặc môi trường không có NativeModule)
 let notifeeInstance: any = null;
 function getNotifee(): any {
-  if (Platform.OS !== 'android') return null;
+  // Bảo vệ khi chạy trong môi trường Jest mock thiếu Platform
+  if (!Platform || Platform.OS !== 'android') return null;
   if (!NativeModules || (!NativeModules.NotifeeApiModule && !(NativeModules as any).Notifee)) {
     return null;
   }

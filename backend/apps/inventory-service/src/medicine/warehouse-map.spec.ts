@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { MedicineService } from './medicine.service';
 import {
@@ -25,6 +26,16 @@ function createChain(result: any) {
 }
 
 describe('Warehouse Location Helper & MedicineService Map APIs', () => {
+  let loggerErrorSpy: jest.SpyInstance;
+
+  // Tắt log ERROR đỏ của NestJS Logger khi chạy các test case cố tình truyền dữ liệu sai
+  beforeAll(() => {
+    loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterAll(() => {
+    loggerErrorSpy?.mockRestore();
+  });
   // =========================================================================
   // 1. NHÓM GIÁ TRỊ CHUẨN (Normal Values)
   // =========================================================================

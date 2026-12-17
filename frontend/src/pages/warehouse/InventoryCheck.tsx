@@ -384,7 +384,6 @@ export function InventoryCheck() {
                 value={selectedWarehouseId}
                 onChange={(e) => {
                   setSelectedWarehouseId(e.target.value);
-                  setSelectedMedicine("");
                   setSelectedBatchId("");
                   setItemsList([]);
                 }}
@@ -473,7 +472,7 @@ export function InventoryCheck() {
                   <Layers size={14} /> Chọn Thuốc & Lô Hàng Cần Kiểm Kê
                 </h4>
                 {batchError && (
-                  <button type="button" onClick={fetchMedicinesList} className="text-xs font-semibold text-rose-700 underline">
+                  <button type="button" onClick={() => fetchMedicinesList()} className="text-xs font-semibold text-rose-700 underline">
                     Không tải được danh sách lô. Thử lại
                   </button>
                 )}

@@ -5,7 +5,7 @@ async function main() {
   const { InferenceClient } = await import("@huggingface/inference");
 
   const imagePath =
-    process.argv[2] || "backend/apps/ai-service/static/dataSamplePresition/mock_rx_01_respiratory.png";
+    process.argv[2] || "backend/apps/ai-service/dataset/dataSamplePresition/mock_rx_01_respiratory.png";
   const imageBase64 = fs.readFileSync(imagePath).toString("base64");
   const client = new InferenceClient(process.env.HF_TOKEN);
   let out = "";

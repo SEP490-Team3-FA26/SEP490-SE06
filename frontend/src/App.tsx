@@ -70,6 +70,7 @@ import { HQApproval } from "./pages/admin/HQApproval";
 import { PriceManagement } from "./pages/admin/PriceManagement";
 import { SupplierCreditManagement } from "./pages/admin/SupplierCreditManagement";
 import { AuditLogs } from "./pages/admin/AuditLogs";
+import { AiTokenDashboard } from "./pages/admin/AiTokenDashboard";
 import { SupplyChainDashboard } from "./pages/admin/SupplyChainDashboard";
 import { DataRetentionTraceability } from "./pages/admin/DataRetentionTraceability";
 import { RFQManagement } from "./pages/admin/RFQManagement";
@@ -240,6 +241,7 @@ export default function App() {
               <Route path="supplier-credit" element={<SupplierCreditManagement />} />
               <Route path="reports" element={<Reports />} />
               <Route path="audit-logs" element={<AuditLogs />} />
+              <Route path="ai-tokens" element={<AiTokenDashboard />} />
               <Route path="data-retention" element={<DataRetentionTraceability />} />
               <Route path="supply-chain" element={<SupplyChainDashboard />} />
               <Route path="ai-insights" element={<AIInsights />} />
@@ -281,6 +283,7 @@ export default function App() {
               <Route path="goods-receipt/scan" element={<GoodsReceiptInspectionPage />} />
               <Route path="mobile-ai-inspection" element={<MobileAIInspection />} />
               <Route path="audit-logs" element={<AuditLogs />} />
+              <Route path="ai-tokens" element={<AiTokenDashboard />} />
               <Route path="ai-insights" element={<AIInsights />} />
               <Route path="ai-forecast" element={<AIForecast />} />
               <Route path="rfq" element={<RFQManagement />} />

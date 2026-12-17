@@ -147,9 +147,21 @@ async def get_embedding(text: str) -> list[float]:
                 timeout=20.0,
             )
             response.raise_for_status()
+            res_json = response.json()
+            billed_tokens = (res_json.get("meta") or {}).get("billed_units", {}).get("input_tokens", 0)
+            if billed_tokens:
+                from services.token_usage_service import record_token_usage
+                record_token_usage(
+                    provider="cohere",
+                    model=EMBEDDING_MODEL,
+                    prompt_tokens=int(billed_tokens),
+                    completion_tokens=0,
+                    total_tokens=int(billed_tokens),
+                    operation="embedding",
+                )
             vector = [
                 float(value)
-                for value in response.json()["embeddings"]["float"][0]
+                for value in res_json["embeddings"]["float"][0]
             ]
     except RAGServiceUnavailable:
         raise
@@ -275,6 +287,48 @@ def extract_search_intent_fallback(query: str) -> dict:
     }
 
 
+# Nhóm thuốc chuyên khoa kê đơn nặng hoặc sai đường dùng không được tự ý gợi ý cho triệu chứng OTC thông thường
+# Chỉ cho phép xuất hiện khi từ khóa bệnh lý tương ứng thực sự có trong câu hỏi của người dùng
+SENSITIVE_SPECIALTY_RULES = [
+    (["tránh thai", "ngừa thai", "khẩn cấp"], ["tránh thai", "ngừa thai"]),
+    (["âm đạo", "viêm âm đạo", "đặt âm đạo", "phụ khoa"], ["âm đạo", "phụ khoa", "huyết trắng"]),
+    (["trầm cảm", "tâm thần", "rối loạn lo âu", "loạn thần"], ["trầm cảm", "tâm thần", "lo âu", "mất ngủ nặng"]),
+    (["đái dầm", "tiểu đêm"], ["đái dầm", "tiểu đêm"]),
+    (["rối loạn cương", "cương dương", "sinh lý nam"], ["cương dương", "sinh lý"]),
+    (["động kinh", "co giật"], ["động kinh", "co giật"]),
+    (["ung thư", "hóa trị", "khối u"], ["ung thư", "khối u"]),
+    (["tăng huyết áp", "huyết áp", "tim mạch"], ["huyết áp", "tim mạch"]),
+    (["tiểu đường", "đái tháo đường", "đường huyết"], ["tiểu đường", "đái tháo đường", "đường huyết"]),
+    (["chống đông máu", "huyết khối"], ["chống đông", "huyết khối"]),
+]
+
+
+def is_inappropriate_otc_hit(query: str, drug: dict) -> bool:
+    """
+    Lọc các kết quả Qdrant không phù hợp cho tư vấn triệu chứng bán lẻ (OTC):
+    - Loại thuốc chuyên khoa kê đơn nặng / sai đường dùng (tránh thai, đặt âm đạo, trầm cảm, tiểu đường...)
+      khi câu hỏi của bệnh nhân không hề đề cập đến nhóm bệnh lý đó.
+    - Loại các bản ghi thiếu chỉ định thực tế hoặc tên quá mơ hồ.
+    """
+    q_lower = (query or "").lower()
+    name = str(drug.get("name") or "").strip()
+    indications = str(drug.get("indications") or "").strip()
+    category = str(drug.get("category") or "").strip()
+
+    if not name or len(name) < 4:
+        return True
+    if not indications or indications.upper() == "N/A":
+        return True
+
+    combined = f"{name} {category} {indications}".lower()
+    for drug_kws, query_allow_kws in SENSITIVE_SPECIALTY_RULES:
+        if any(dk in combined for dk in drug_kws):
+            if not any(qk in q_lower for qk in query_allow_kws):
+                return True
+
+    return False
+
+
 async def retrieve_medical_context(query: str, top_k: int = 8, branch_id: str | None = None) -> str:
     """
     Tìm kiếm ngữ cảnh y tế & danh sách thuốc thực tế từ MongoDB/Qdrant:
@@ -311,18 +365,21 @@ async def retrieve_medical_context(query: str, top_k: int = 8, branch_id: str | 
                 results = qdrant.search(
                     collection_name=QDRANT_COLLECTION,
                     query_vector=query_vector,
-                    limit=top_k,
+                    limit=max(top_k * 3, 24),
                     score_threshold=0.35,
                     with_payload=True,
                 )
                 for hit in results:
                     drug = hit.payload or {}
-                    name = drug.get("name", "N/A")
+                    if is_inappropriate_otc_hit(query, drug):
+                        continue
+                    name = str(drug.get("name", "N/A")).replace("\xa0", " ").strip()
                     if name in seen_names:
                         continue
                     seen_names.add(name)
 
-                    med_id = str(drug.get("medicine_id") or drug.get("id") or "")
+                    # Khóa liên kết MongoDB trong Qdrant payload là 'mongo_id'
+                    med_id = str(drug.get("mongo_id") or drug.get("medicine_id") or drug.get("id") or "")
                     if branch_id and branch_stock_map:
                         branch_stock = branch_stock_map.get(med_id, 0)
                         if branch_stock > 0:
@@ -341,8 +398,11 @@ async def retrieve_medical_context(query: str, top_k: int = 8, branch_id: str | 
                         f"- Chống chỉ định: {drug.get('contraindications', 'N/A')}\n"
                         f"- Tương tác thuốc: {drug.get('drug_interactions', 'N/A')}"
                     )
-        except Exception:
-            pass
+                    if len(context_parts) >= top_k:
+                        break
+        except Exception as exc:
+            # Ghi log lỗi Qdrant để dễ chẩn đoán thay vì nuốt lỗi im lặng
+            print(f"⚠️ [Qdrant] Lỗi truy vấn vector: {exc}")
 
     # Bước 3: Truy vấn thông minh trực tiếp từ MongoDB Atlas (Single Source of Truth)
     try:
@@ -487,8 +547,26 @@ async def retrieve_medical_context(query: str, top_k: int = 8, branch_id: str | 
                     f"- Chống chỉ định: {item['contra']}"
                 )
 
+            # Dành slot ưu tiên cho các thuốc chấm điểm từ MongoDB (có tồn kho chi nhánh) bên cạnh kết quả vector Qdrant
             if mongo_parts:
-                context_parts = mongo_parts
+                seen_lower = {n.casefold() for n in seen_names}
+                dedup_mongo_parts = []
+                for item, part in zip(top_medicines, mongo_parts):
+                    item_name = str(item.get("name") or "").strip()
+                    if item_name and item_name.casefold() not in seen_lower:
+                        seen_lower.add(item_name.casefold())
+                        dedup_mongo_parts.append(part)
+
+                if dedup_mongo_parts:
+                    reserved_mongo_slots = min(len(dedup_mongo_parts), max(2, top_k // 2))
+                    qdrant_slots = max(0, top_k - reserved_mongo_slots)
+                    merged_parts = list(context_parts[:qdrant_slots]) + dedup_mongo_parts[:reserved_mongo_slots]
+                    # Bù thêm từ phần còn lại nếu chưa đủ top_k
+                    if len(merged_parts) < top_k:
+                        merged_parts.extend(context_parts[qdrant_slots:])
+                    if len(merged_parts) < top_k:
+                        merged_parts.extend(dedup_mongo_parts[reserved_mongo_slots:])
+                    context_parts = merged_parts[:top_k]
     except Exception as exc:
         print(f"[Warning] [RAG] Smart retrieval error: {exc}")
 

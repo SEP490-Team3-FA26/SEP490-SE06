@@ -1,0 +1,79 @@
+<mxfile host="Electron">
+  <diagram name="AI-Service-Package-Diagram" id="ai-service-pkg-diagram">
+    <mxGraphModel dx="1200" dy="820" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1120" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Tiêu đề sơ đồ -->
+        <mxCell id="2" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;fontStyle=1;strokeColor=none;fillColor=none;fontColor=#1E3A8A;whiteSpace=wrap;" value="&lt;b&gt;WDP301 — AI Service Package Diagram (Python FastAPI)&lt;/b&gt;" vertex="1">
+          <mxGeometry height="36" width="1040" x="40" y="16" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 1: Config & Entry -->
+        <mxCell id="pkg_config" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=120;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#fff2cc;strokeColor=#d6b656;fontColor=#333333;fontSize=11;" value="&lt;b&gt;config &amp;amp; entry/&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;main.py&lt;/b&gt; (FastAPI App, CORS, Startup Hooks)&lt;br/&gt;• &lt;b&gt;Dockerfile&lt;/b&gt; &amp;amp; &lt;b&gt;requirements.txt&lt;/b&gt;&lt;br/&gt;• &lt;b&gt;.env&lt;/b&gt; (GROQ, DEEPSEEK, GEMINI, COHERE, QDRANT)" vertex="1">
+          <mxGeometry height="145" width="380" x="50" y="70" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 1: Routers & Endpoints -->
+        <mxCell id="pkg_routers" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=170;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#f8cecc;strokeColor=#b85450;fontColor=#333333;fontSize=11;" value="&lt;b&gt;routers/ (FastAPI Endpoints)&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;prescription.py&lt;/b&gt;:&lt;br/&gt;&amp;nbsp;&amp;nbsp;- POST /api/ai/transcribe &amp;amp; /api/prescription&lt;br/&gt;&amp;nbsp;&amp;nbsp;- POST /api/ai/symptom-consult &amp;amp; /api/ai/chat&lt;br/&gt;&amp;nbsp;&amp;nbsp;- POST /api/ai/scan-prescription(-v2), /interactions&lt;br/&gt;&amp;nbsp;&amp;nbsp;- POST /api/ai/receipts/.../inspection, GET /medicines&lt;br/&gt;• &lt;b&gt;forecast.py&lt;/b&gt; (/api/ai/forecast):&lt;br/&gt;&amp;nbsp;&amp;nbsp;- POST /, /predict, /train | GET /hardware-status" vertex="1">
+          <mxGeometry height="175" width="530" x="540" y="70" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 2: Services (AI Processing Core) -->
+        <mxCell id="pkg_services" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=210;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontColor=#333333;fontSize=11;" value="&lt;b&gt;services/ (AI Processing Core)&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;stt_service.py&lt;/b&gt; (Groq Whisper-v3 + Gemini Audio STT)&lt;br/&gt;• &lt;b&gt;rag_service.py&lt;/b&gt; (Cohere Embed + Qdrant + MongoDB Hybrid RAG)&lt;br/&gt;• &lt;b&gt;llm_service.py&lt;/b&gt; (DeepSeek / Groq / Gemini Clinical Reasoning)&lt;br/&gt;• &lt;b&gt;gemini_vision_service.py &amp;amp; ocr_service.py&lt;/b&gt; (Scan &amp;amp; Box Count)&lt;br/&gt;• &lt;b&gt;forecaster.py &amp;amp; pharma_forecaster_nn.py&lt;/b&gt; (PyTorch LSTM 3-Month)&lt;br/&gt;• &lt;b&gt;db_service.py, medicine_matcher.py, cache_service.py&lt;/b&gt;" vertex="1">
+          <mxGeometry height="185" width="540" x="50" y="295" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 2: Models & Scripts -->
+        <mxCell id="pkg_models_scripts" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=150;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontColor=#333333;fontSize=11;" value="&lt;b&gt;models/ &amp;amp; scripts/&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;models/pharma_forecast_model.pt (.pth)&lt;/b&gt;&lt;br/&gt;• &lt;b&gt;models/forecast_metadata.json&lt;/b&gt;&lt;br/&gt;• &lt;b&gt;scripts/index_from_mongo.py&lt;/b&gt; (Qdrant Indexing)&lt;br/&gt;• &lt;b&gt;scripts/train_forecast_gpu.py&lt;/b&gt; (GPU LSTM Training)&lt;br/&gt;• &lt;b&gt;scripts/qdrant_helper.py&lt;/b&gt;" vertex="1">
+          <mxGeometry height="165" width="400" x="670" y="305" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 3: External AI Providers -->
+        <mxCell id="pkg_external_ai" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=170;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#333333;fontSize=11;" value="&lt;b&gt;External AI Providers&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;Groq Cloud&lt;/b&gt; (Whisper Large-v3 STT &amp;amp; LLM)&lt;br/&gt;• &lt;b&gt;DeepSeek API&lt;/b&gt; (deepseek-flash / deepseek-chat)&lt;br/&gt;• &lt;b&gt;Google Gemini&lt;/b&gt; (Vision OCR &amp;amp; Multimodal Audio)&lt;br/&gt;• &lt;b&gt;Cohere&lt;/b&gt; (embed-multilingual-light-v3.0, 384-dim)" vertex="1">
+          <mxGeometry height="145" width="480" x="50" y="545" as="geometry" />
+        </mxCell>
+
+        <!-- Tầng 3: Data Stores -->
+        <mxCell id="pkg_datastores" parent="1" style="shape=folder;fontStyle=1;spacingTop=10;tabWidth=140;tabHeight=22;tabPosition=left;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=14;spacingRight=12;spacingBottom=10;fillColor=#d5e8d4;strokeColor=#82b366;fontColor=#333333;fontSize=11;" value="&lt;b&gt;Data Stores&lt;/b&gt;&lt;hr/&gt;• &lt;b&gt;Qdrant Vector DB&lt;/b&gt; (collection: medical_knowledge, Cosine)&lt;br/&gt;• &lt;b&gt;MongoDB Atlas&lt;/b&gt; (medicines, batches, stock, chat_sessions)&lt;br/&gt;• &lt;b&gt;static/uploads/&lt;/b&gt; (Prescription &amp;amp; Inspection Images)" vertex="1">
+          <mxGeometry height="145" width="480" x="590" y="545" as="geometry" />
+        </mxCell>
+
+        <!-- Mũi tên liên kết UML -->
+        <mxCell id="edge_setup_routers" edge="1" parent="1" source="pkg_config" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;" target="pkg_routers" value="«setup»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="edge_bootstrap_scripts" edge="1" parent="1" source="pkg_config" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" target="pkg_models_scripts" value="«startup init»">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="240" y="262" />
+              <mxPoint x="770" y="262" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="edge_routers_services" edge="1" parent="1" source="pkg_routers" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;exitX=0.25;exitY=1;entryX=0.75;entryY=0;" target="pkg_services" value="«call»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="edge_services_models" edge="1" parent="1" source="pkg_services" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;" target="pkg_models_scripts" value="«load»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="edge_services_ai" edge="1" parent="1" source="pkg_services" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;exitX=0.35;exitY=1;entryX=0.5;entryY=0;" target="pkg_external_ai" value="«infer / embed»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="edge_services_db" edge="1" parent="1" source="pkg_services" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;exitX=0.8;exitY=1;entryX=0.25;entryY=0;" target="pkg_datastores" value="«query / vector search»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="edge_scripts_db" edge="1" parent="1" source="pkg_models_scripts" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;fontSize=10;labelBackgroundColor=#ffffff;strokeColor=#475569;exitX=0.65;exitY=1;entryX=0.75;entryY=0;" target="pkg_datastores" value="«index»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

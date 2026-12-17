@@ -30,6 +30,7 @@ import {
   getUnitFactor,
   getUnitPrice,
   isPackageOnlyUnit,
+  resolveBaseUnitLabel,
 } from "../../../utils/medicineUnits";
 
 // Helper to decode JWT token to extract branchId and user info
@@ -1079,7 +1080,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
       const medId = med.id || med._id;
       const unitOptions = buildUnitOptions(med);
       const selectedUnitObj = res.matchedUnit || getDefaultUnitOption(med);
-      const baseUnit = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+      const baseUnit = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
       const targetUnitName = (selectedUnitObj.unitName || med.unit || '').trim();
 
       let isStockExceeded = false;
@@ -1120,18 +1121,20 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
           const nextCart = [...prev];
           nextCart[existingIndex] = {
             ...existing,
+            stock: totalStock,
             quantity: nextQty,
           };
           updatedCartSnapshot = nextCart;
           return nextCart;
         } else {
-          // Thêm mới một dòng sản phẩm vào giỏ hàng
+          // Thêm mới một dòng sản phẩm vào giỏ hàng (đồng bộ chuẩn tồn kho chi nhánh totalStock)
           wasAccumulated = false;
           newQty = 1;
 
           const newItem = {
             ...med,
             id: medId,
+            stock: totalStock,
             baseUnit,
             unitOptions,
             selectedUnit: selectedUnitObj.unitName,
@@ -1148,6 +1151,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
             dosageInstructions: buildRetailDosageInstruction({
               unitName: selectedUnitObj.unitName,
               dosageForm: med.dosage_form,
+              medicineName: med.name,
               baseUnitName: baseUnit,
             }),
           };
@@ -1318,7 +1322,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
     const medId = med.id || med._id;
     const unitOptions = buildUnitOptions(med);
     const defaultUnit = getDefaultUnitOption(med);
-    const baseUnit = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+    const baseUnit = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
     const targetUnitName = (defaultUnit.unitName || med.unit || '').trim();
 
     let isStockExceeded = false;
@@ -1369,6 +1373,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         const dosageInstructions = buildRetailDosageInstruction({
           unitName: defaultUnit.unitName,
           dosageForm: med.dosage_form,
+          medicineName: med.name,
           dosePerTime,
           timesPerDay,
           durationDays,
@@ -1501,6 +1506,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: buildRetailDosageInstruction({
           unitName: opt.unitName,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: it.dosePerTime || 1,
           timesPerDay: it.timesPerDay || 2,
           durationDays: it.durationDays || 7,
@@ -1531,6 +1537,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         updated.dosageInstructions = buildRetailDosageInstruction({
           unitName: updated.selectedUnit || updated.unit,
           dosageForm: updated.dosage_form,
+          medicineName: updated.name,
           dosePerTime: dPerTime,
           timesPerDay: tPerDay,
           durationDays: dDays,
@@ -1561,6 +1568,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: presetText || buildRetailDosageInstruction({
           unitName: it.selectedUnit || it.unit,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: dPerTime,
           timesPerDay: tPerDay,
           durationDays: days,
@@ -1738,6 +1746,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: buildRetailDosageInstruction({
           unitName: it.selectedUnit || it.unit,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: it.dosePerTime || 1,
           timesPerDay: it.timesPerDay || 2,
           durationDays: newDays,
@@ -2193,7 +2202,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
                 const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                 const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                const baseUnitName = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+                const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
 
                 return (
                   <button
@@ -2455,7 +2464,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 const boxCap = it.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
                 const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                 const openedUnits = it.openedBoxUnits !== undefined ? it.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                const baseUnitName = it.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+                const baseUnitName = it.baseUnit || resolveBaseUnitLabel(it, getBaseUnitOption(unitOptions));
 
                 const factor = getUnitFactor({ unitName: it.selectedUnit || it.unit, exchangeValue: it.exchangeValue });
                 const requiredBaseQty = it.quantity * factor;

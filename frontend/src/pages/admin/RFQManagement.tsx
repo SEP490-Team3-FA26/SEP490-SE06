@@ -149,10 +149,11 @@ export function RFQManagement() {
   const [selectedSupplierIds, setSelectedSupplierIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // States bộ lọc & tìm kiếm danh mục dược phẩm đồng bộ bên kho
+  // States bộ lọc & tìm kiếm danh mục dược phẩm đồng bộ bên kho tổng (CENTRAL_WH)
   const [medSearchQuery, setMedSearchQuery] = useState<string>('');
   const [selectedMedCategory, setSelectedMedCategory] = useState<string>('all');
   const [medStockFilter, setMedStockFilter] = useState<'all' | 'out_of_stock' | 'low_stock'>('all');
+  const [catalogDisplayLimit, setCatalogDisplayLimit] = useState<number>(50);
 
   // Manual Add Quote State (hỗ trợ MOQ & Đơn giá theo bậc số lượng)
   const [quoteSupplierId, setQuoteSupplierId] = useState<string>('');
@@ -185,7 +186,7 @@ export function RFQManagement() {
       const [rfqList, suppList, medList] = await Promise.all([
         rfqService.getRfqs().catch(() => []),
         supplierService.getSuppliers().catch(() => []),
-        medicineService.getMedicinesDropdown().catch(() => ({ data: [] })),
+        medicineService.getMedicinesDropdown('CENTRAL_WH').catch(() => ({ data: [] })),
       ]);
       const validRfqs = Array.isArray(rfqList) ? rfqList : Array.isArray((rfqList as any)?.data) ? (rfqList as any).data : [];
       const validSupps = Array.isArray(suppList) ? suppList : Array.isArray((suppList as any)?.data) ? (suppList as any).data : [];
@@ -363,33 +364,46 @@ export function RFQManagement() {
     return Array.from(set).sort();
   }, [medicines]);
 
+  // Ngưỡng tồn kho tối thiểu đồng bộ theo màn Kho Tổng (safetyStock / minStock mặc định 50)
+  const getMinThreshold = (m: any) =>
+    Number(m?.minStock ?? m?.safetyStock ?? m?.reorderPoint ?? 50);
+
   // Bộ lọc danh mục dược phẩm đồng bộ như bên kho
   const filteredCatalogMedicines = useMemo(() => {
     if (!Array.isArray(medicines)) return [];
     return medicines.filter((m) => {
       if (!m) return false;
       const q = medSearchQuery.toLowerCase().trim();
+      const medId = String(m._id || m.id || '');
+      const skuVal = String(m.sku || m.barcode || (medId ? medId.slice(-6).toUpperCase() : ''));
       const nameMatch = (m.name || '').toLowerCase().includes(q);
-      const skuMatch = (m.sku || m.barcode || '').toLowerCase().includes(q);
-      const ingredientMatch = (m.ingredient || m.activeIngredient || '').toLowerCase().includes(q);
-      const matchSearch = !q || nameMatch || skuMatch || ingredientMatch;
+      const skuMatch = skuVal.toLowerCase().includes(q) || medId.toLowerCase().includes(q);
+      const ingredientVal = m.active_ingredient || m.ingredient || m.activeIngredient || '';
+      const ingredientMatch = ingredientVal.toLowerCase().includes(q);
+      const regMatch = String(m.registration_number || m.national_drug_code || m.registrationNumber || '').toLowerCase().includes(q);
+      const matchSearch = !q || nameMatch || skuMatch || ingredientMatch || regMatch;
 
       const matchCategory = selectedMedCategory === 'all' || (m.category || '').trim() === selectedMedCategory;
 
       const stock = Number(m.stock || 0);
-      const reorderPoint = Number(m.reorderPoint || m.minStock || 30);
+      const minThreshold = getMinThreshold(m);
       let matchStock = true;
       if (medStockFilter === 'out_of_stock') {
         matchStock = stock <= 0;
       } else if (medStockFilter === 'low_stock') {
-        matchStock = stock <= reorderPoint;
+        matchStock = stock > 0 && stock <= minThreshold;
       }
 
       return matchSearch && matchCategory && matchStock;
     });
   }, [medicines, medSearchQuery, selectedMedCategory, medStockFilter]);
 
-  // Mở modal tạo RFQ
+  // Đặt lại số dòng hiển thị về 50 mỗi khi thay đổi từ khóa hoặc bộ lọc
+  useEffect(() => {
+    setCatalogDisplayLimit(50);
+  }, [medSearchQuery, selectedMedCategory, medStockFilter]);
+
+  // Mở modal tạo RFQ và làm tươi tồn kho Kho Tổng (CENTRAL_WH) theo thời gian thực
   const openCreateModal = () => {
     setFormTitle(`Yêu cầu báo giá dược phẩm - ${new Date().toLocaleDateString('vi-VN')}`);
     setFormDeadline(new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
@@ -399,9 +413,26 @@ export function RFQManagement() {
     setMedSearchQuery('');
     setSelectedMedCategory('all');
     setMedStockFilter('all');
+    setCatalogDisplayLimit(50);
     setSelectedMedicineIds([]);
     setSelectedSupplierIds([]);
     setShowCreateModal(true);
+
+    medicineService
+      .getMedicinesDropdown('CENTRAL_WH', true)
+      .then((medList) => {
+        const validMeds = Array.isArray(medList)
+          ? medList
+          : Array.isArray((medList as any)?.data)
+          ? (medList as any).data
+          : Array.isArray((medList as any)?.medicines)
+          ? (medList as any).medicines
+          : [];
+        if (validMeds.length > 0) {
+          setMedicines(validMeds);
+        }
+      })
+      .catch(() => {});
   };
 
   // Thêm thuốc từ danh mục kho vào danh sách chào giá (Tự động lấy Giá trần chuẩn GPP / BYT)
@@ -414,14 +445,15 @@ export function RFQManagement() {
     // Chỉ lấy giá kê khai chính thức GPP/BYT, không dùng giá bán lẻ của cửa hàng
     const declared = med.declaredPrice || med.declared_price || med.gppCeilingPrice;
     const gppCeilingPrice = declared && Number(declared) > 0 ? Number(declared) : undefined;
-    const nationalDrugCode = med.national_drug_code || med.registration_number || '';
+    const nationalDrugCode = med.national_drug_code || med.registration_number || med.registrationNumber || '';
+    const resolvedSku = med.sku || med.barcode || (medId ? String(medId).slice(-6).toUpperCase() : '');
 
     setSelectedMedicineIds((prev) => [
       ...prev,
       {
         medicineId: medId,
         medicineName: med.name,
-        sku: med.sku || med.barcode || '',
+        sku: resolvedSku,
         unit: med.unit || (med.units?.[0]?.unitName) || 'Hộp',
         currentStock: stock,
         quantityRequested: defaultQty,
@@ -432,12 +464,12 @@ export function RFQManagement() {
     ]);
   };
 
-  // Chọn hàng loạt các thuốc đang thiếu hụt (Hết hàng hoặc Tồn < ROP) vào RFQ kèm Giá trần GPP
+  // Chọn hàng loạt các thuốc đang thiếu hụt (Hết hàng hoặc Tồn <= Ngưỡng an toàn) vào RFQ kèm Giá trần GPP
   const handleAddAllShortageMedicines = () => {
     const shortageMeds = medicines.filter((m) => {
       const stock = Number(m.stock || 0);
-      const reorderPoint = Number(m.reorderPoint || m.minStock || 30);
-      return stock <= reorderPoint;
+      const minThreshold = getMinThreshold(m);
+      return stock <= minThreshold;
     });
 
     if (shortageMeds.length === 0) {
@@ -448,15 +480,17 @@ export function RFQManagement() {
     const newItems = shortageMeds
       .filter((m) => !selectedMedicineIds.some((it) => it.medicineId === (m._id || m.id)))
       .map((m) => {
+        const mId = String(m._id || m.id || '');
         const stock = Number(m.stock || 0);
         // Chỉ lấy giá kê khai chính thức GPP/BYT, không fallback sang giá bán lẻ
         const declared = m.declaredPrice || m.declared_price || m.gppCeilingPrice;
         const gppPrice = declared && Number(declared) > 0 ? Number(declared) : undefined;
-        const ndc = m.national_drug_code || m.registration_number || '';
+        const ndc = m.national_drug_code || m.registration_number || m.registrationNumber || '';
+        const resolvedSku = m.sku || m.barcode || (mId ? mId.slice(-6).toUpperCase() : '');
         return {
-          medicineId: m._id || m.id,
+          medicineId: mId,
           medicineName: m.name,
-          sku: m.sku || m.barcode || '',
+          sku: resolvedSku,
           unit: m.unit || (m.units?.[0]?.unitName) || 'Hộp',
           currentStock: stock,
           quantityRequested: stock <= 0 ? 100 : 50,
@@ -1196,26 +1230,28 @@ export function RFQManagement() {
                             </td>
                           </tr>
                         ) : (
-                          (filteredCatalogMedicines || []).slice(0, 50).map((med) => {
-                            const medId = med._id || med.id;
+                          (filteredCatalogMedicines || []).slice(0, catalogDisplayLimit).map((med) => {
+                            const medId = String(med._id || med.id || '');
                             const isSelected = selectedMedicineIds.some((it) => it.medicineId === medId);
                             const stock = Number(med.stock || 0);
-                            const reorderPoint = Number(med.reorderPoint || med.minStock || 30);
+                            const minThreshold = getMinThreshold(med);
                             const declared = med.declaredPrice || med.declared_price || med.gppCeilingPrice;
                             const gppPrice = declared && Number(declared) > 0 ? Number(declared) : undefined;
+                            const ingredientDisplay = med.active_ingredient || med.ingredient || med.activeIngredient;
+                            const skuDisplay = med.sku || med.barcode || (medId ? medId.slice(-6).toUpperCase() : 'N/A');
 
                             return (
                               <tr key={medId} className={`hover:bg-blue-50/40 transition-colors ${isSelected ? 'bg-blue-50/20' : ''}`}>
                                 <td className="py-2 px-3">
                                   <span className="font-bold text-slate-900 block">{med.name}</span>
-                                  {(med.ingredient || med.activeIngredient) && (
-                                    <span className="text-[10px] text-slate-400 block line-clamp-1">
-                                      {med.ingredient || med.activeIngredient}
+                                  {ingredientDisplay && (
+                                    <span className="text-[10px] text-slate-500 block line-clamp-1">
+                                      Hoạt chất: {ingredientDisplay}
                                     </span>
                                   )}
                                 </td>
                                 <td className="py-2 px-3">
-                                  <span className="font-mono text-[10px] text-slate-500 block">{med.sku || med.barcode || 'N/A'}</span>
+                                  <span className="font-mono text-[10px] text-slate-600 block">{skuDisplay}</span>
                                   <span className="text-[10px] text-blue-600 block line-clamp-1">{med.category || 'Chung'}</span>
                                 </td>
                                 <td className="py-2 px-3 text-center font-medium text-slate-700">
@@ -1226,7 +1262,7 @@ export function RFQManagement() {
                                     <span className="bg-red-50 text-red-700 border border-red-200 px-1.5 py-0.5 rounded text-[10px] font-bold">
                                       Hết hàng (0)
                                     </span>
-                                  ) : stock <= reorderPoint ? (
+                                  ) : stock <= minThreshold ? (
                                     <span className="bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded text-[10px] font-bold">
                                       Tồn thấp ({stock})
                                     </span>
@@ -1244,6 +1280,15 @@ export function RFQManagement() {
                                       </span>
                                       <span className="text-[9px] text-teal-700 bg-teal-50 border border-teal-200 px-1 py-0.2 rounded font-mono font-bold inline-block">
                                         Trần GPP
+                                      </span>
+                                    </>
+                                  ) : Number(med.price || 0) > 0 ? (
+                                    <>
+                                      <span className="text-[10px] text-slate-400 italic block">
+                                        Chưa có trần BYT
+                                      </span>
+                                      <span className="text-[10px] font-semibold text-slate-600 block">
+                                        Giá bán: {Number(med.price).toLocaleString('vi-VN')} đ
                                       </span>
                                     </>
                                   ) : (
@@ -1274,6 +1319,20 @@ export function RFQManagement() {
                       </tbody>
                     </table>
                   </div>
+                  {filteredCatalogMedicines.length > catalogDisplayLimit && (
+                    <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600">
+                      <span>
+                        Đang hiển thị {Math.min(catalogDisplayLimit, filteredCatalogMedicines.length)} / {filteredCatalogMedicines.length} mặt hàng
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCatalogDisplayLimit((prev) => prev + 50)}
+                        className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 font-bold border border-blue-200 rounded transition-colors"
+                      >
+                        Xem thêm (+50)
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* DANH SÁCH CÁC MẶT HÀNG ĐÃ CHỌN ĐỂ YÊU CẦU BÁO GIÁ */}

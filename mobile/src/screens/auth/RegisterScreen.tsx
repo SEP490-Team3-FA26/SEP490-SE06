@@ -22,6 +22,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { validateEmail, validatePhoneVN } from '../../utils/validation';
 import { AnimatedTouchable } from '../../components/ui/AnimatedTouchable';
 import { HeaderBar } from '../../components/ui/HeaderBar';
 import { FlatCard, FlatInput, FlatButton, FlatBadge } from '../../components/flat';
@@ -65,6 +66,18 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
       return;
     }
 
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      showToast.error('Email không hợp lệ', emailCheck.error || 'Vui lòng nhập đúng định dạng email.');
+      return;
+    }
+
+    const phoneCheck = validatePhoneVN(phone, false);
+    if (!phoneCheck.valid) {
+      showToast.error('Số điện thoại không hợp lệ', phoneCheck.error || 'Số điện thoại phải gồm 10 chữ số Việt Nam.');
+      return;
+    }
+
     if (password !== confirmPassword) {
       showToast.error('Mật khẩu không khớp', 'Mật khẩu xác nhận không trùng khớp.');
       return;
@@ -87,8 +100,8 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     setLoading(true);
     const result = await register({
       name: name.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
+      email: emailCheck.normalized,
+      phone: phoneCheck.normalized,
       password,
       agreePrivacy: true,
       privacyPolicyVersion: 'v1.0',

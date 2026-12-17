@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Mail, Phone, Lock, Eye, EyeOff, PackageSearch, Store, Pill, ShieldCheck, CheckCircle2, Users, AlertCircle, Loader2, LogOut, LayoutDashboard, Store as StoreIcon, Briefcase, Building2, Code2, Sparkles, UserCheck } from "lucide-react";
 import { authService } from "../../services/auth/auth.service";
 import { requestNotificationPermission } from "../../utils/notificationPermission";
+import { validateLoginIdentifier } from "../../utils/validation";
 
 export function Login() {
   const navigate = useNavigate();
@@ -17,7 +18,7 @@ export function Login() {
 
   const [role, setRole] = useState(isDevParam ? "admin" : "user");
   const [email, setEmail] = useState(isDevParam ? "admin@vinapharmacy.com" : "");
-  const [password, setPassword] = useState(isDevParam ? "123456" : "");
+  const [password, setPassword] = useState(isDevParam ? "abccamon" : "");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
@@ -29,7 +30,7 @@ export function Login() {
       setIsDevMode(true);
       if (!email) {
         setEmail("admin@vinapharmacy.com");
-        setPassword("123456");
+        setPassword("abccamon");
       }
     }
   }, [isDevParam]);
@@ -41,7 +42,7 @@ export function Login() {
     if (dev && isDevAllowed) {
       setRole("admin");
       setEmail("admin@vinapharmacy.com");
-      setPassword("123456");
+      setPassword("abccamon");
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set('dev', 'true');
@@ -133,7 +134,7 @@ export function Login() {
     }
     setRole(selectedRole.id);
     setEmail(selectedRole.email);
-    setPassword(selectedRole.password || "123456");
+    setPassword(selectedRole.password || "abccamon");
     setError("");
   };
 
@@ -181,11 +182,23 @@ export function Login() {
       return;
     }
 
+    // Kiểm tra định dạng Email hoặc Số điện thoại và mật khẩu trước khi gọi API
+    const idCheck = validateLoginIdentifier(email);
+    if (!idCheck.valid) {
+      setError(idCheck.error || "Vui lòng nhập đúng định dạng Email hoặc Số điện thoại.");
+      return;
+    }
+
+    if (!password || password.length < 6) {
+      setError("Mật khẩu phải có ít nhất 6 ký tự.");
+      return;
+    }
+
     setLoading(true);
     setError("");
 
     try {
-      const data = await authService.login(email, password);
+      const data = await authService.login(idCheck.normalized, password);
 
       // Request notification permission (don't block login)
       requestNotificationPermission().catch(err => {

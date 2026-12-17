@@ -25,6 +25,7 @@ import { Loader2,
 } from "lucide-react";
 import { employeeService, Employee, StaffTransferRequest } from "../../services/admin/employee.service";
 import { BranchLocationModal } from "../../components/branch/BranchLocationModal";
+import { validateEmail } from "../../utils/validation";
 
 function getBranchIdFromToken() {
   const token = localStorage.getItem("token");
@@ -147,19 +148,37 @@ export function BranchEmployees() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setModalError(null);
+
+    if (!formData.fullName.trim()) {
+      setModalError("Vui lòng nhập họ và tên nhân viên.");
+      return;
+    }
+
+    if (!editingEmployee) {
+      const emailCheck = validateEmail(formData.email);
+      if (!emailCheck.valid) {
+        setModalError(emailCheck.error || "Định dạng email không hợp lệ.");
+        return;
+      }
+      if (formData.password && formData.password.length < 6) {
+        setModalError("Mật khẩu phải có ít nhất 6 ký tự.");
+        return;
+      }
+    }
+
     try {
       if (editingEmployee) {
         await employeeService.updateEmployee(editingEmployee._id, {
-          fullName: formData.fullName,
+          fullName: formData.fullName.trim(),
           role: formData.role,
           branchId: currentBranchId,
         });
         setSuccessMessage("Cập nhật thông tin nhân viên thành công!");
       } else {
         await employeeService.createEmployee({
-          email: formData.email,
+          email: formData.email.trim().toLowerCase(),
           password: formData.password || undefined,
-          fullName: formData.fullName,
+          fullName: formData.fullName.trim(),
           role: formData.role,
           branchId: currentBranchId,
         });

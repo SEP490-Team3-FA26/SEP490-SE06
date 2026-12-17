@@ -23,6 +23,7 @@ import { AnimatedTouchable } from '../../components/ui/AnimatedTouchable';
 import { GradientButton } from '../../components/ui/GradientButton';
 import { showToast } from '../../components/ui/toastHelper';
 import { USER_ROLE_LABELS } from '../../types/pharmacy.types';
+import { validatePhoneVN } from '../../utils/validation';
 import { ApiService } from '../../services/api.service';
 import { AttendanceCheckInModal } from '../../components/attendance/AttendanceCheckInModal';
 import { StaffPayslipModal } from '../../components/payroll/StaffPayslipModal';
@@ -144,8 +145,14 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       return;
     }
 
+    const phoneCheck = validatePhoneVN(phone, false);
+    if (!phoneCheck.valid) {
+      showToast.error('Số điện thoại không hợp lệ', phoneCheck.error || 'Số điện thoại phải gồm 10 chữ số Việt Nam.');
+      return;
+    }
+
     setLoadingUpdate(true);
-    const ok = await updateProfile({ name: name.trim(), phone: phone.trim(), address: address.trim() });
+    const ok = await updateProfile({ name: name.trim(), phone: phoneCheck.normalized, address: address.trim() });
     setLoadingUpdate(false);
 
     if (ok) {

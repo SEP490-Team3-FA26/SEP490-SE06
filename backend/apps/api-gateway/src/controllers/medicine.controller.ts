@@ -353,9 +353,14 @@ export class MedicineController implements OnModuleInit {
     summary: "Lấy danh sách tối giản của các loại thuốc phục vụ cho dropdown",
   })
   @ApiQuery({ name: "branchId", required: false, type: String })
-  async getMedicinesDropdown(@Query("branchId") branchId?: string) {
+  @ApiQuery({ name: "refresh", required: false, type: String })
+  async getMedicinesDropdown(
+    @Query("branchId") branchId?: string,
+    @Query("refresh") refresh?: string,
+  ) {
     const cacheKey = `medicines:dropdown:${branchId || "all"}`;
-    if (this.cacheManager) {
+    const skipCache = refresh === "true";
+    if (this.cacheManager && !skipCache) {
       try {
         const cached = await this.cacheManager.get(cacheKey);
         if (cached) return cached;

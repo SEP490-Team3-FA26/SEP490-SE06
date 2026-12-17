@@ -1,0 +1,96 @@
+/**
+ * Bộ tiện ích kiểm định (Validation) và chuẩn hóa dữ liệu Email, Số điện thoại Việt Nam
+ * dùng chung cho các màn hình Xác thực và Hồ sơ trên Mobile.
+ */
+
+export const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+export const PHONE_VN_REGEX = /^(03|05|07|08|09)\d{8}$/;
+
+export interface ValidationResult {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+}
+
+/**
+ * Chuẩn hóa số điện thoại Việt Nam về định dạng 10 số bắt đầu bằng 0.
+ */
+export function normalizePhoneVN(raw: string): string {
+  const cleaned = String(raw || '').replace(/[\s.-]/g, '').trim();
+  if (cleaned.startsWith('+84') && cleaned.length === 12) {
+    return '0' + cleaned.slice(3);
+  }
+  if (cleaned.startsWith('84') && cleaned.length === 11) {
+    return '0' + cleaned.slice(2);
+  }
+  return cleaned;
+}
+
+/**
+ * Kiểm định định dạng Email theo chuẩn RFC.
+ */
+export function validateEmail(raw: string): ValidationResult {
+  const trimmed = String(raw || '').trim().toLowerCase();
+  if (!trimmed) {
+    return { valid: false, normalized: '', error: 'Vui lòng nhập địa chỉ email.' };
+  }
+  if (trimmed.length > 254) {
+    return { valid: false, normalized: trimmed, error: 'Email không được vượt quá 254 ký tự.' };
+  }
+  if (trimmed.includes('..')) {
+    return { valid: false, normalized: trimmed, error: 'Email không được chứa hai dấu chấm liên tiếp.' };
+  }
+  const [, domain] = trimmed.split('@');
+  if (domain && (domain.startsWith('.') || domain.startsWith('-') || domain.endsWith('-') || domain.endsWith('.'))) {
+    return { valid: false, normalized: trimmed, error: 'Tên miền email không hợp lệ.' };
+  }
+  if (!EMAIL_REGEX.test(trimmed)) {
+    return { valid: false, normalized: trimmed, error: 'Định dạng email không hợp lệ (ví dụ: ten@domain.com).' };
+  }
+  return { valid: true, normalized: trimmed };
+}
+
+/**
+ * Kiểm định Số điện thoại di động Việt Nam (10 chữ số, đầu mạng 03, 05, 07, 08, 09).
+ */
+export function validatePhoneVN(raw: string, required = true): ValidationResult {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    if (!required) {
+      return { valid: true, normalized: '' };
+    }
+    return { valid: false, normalized: '', error: 'Vui lòng nhập số điện thoại.' };
+  }
+  const normalized = normalizePhoneVN(trimmed);
+  if (!/^\d+$/.test(normalized)) {
+    return { valid: false, normalized, error: 'Số điện thoại chỉ được chứa chữ số.' };
+  }
+  if (normalized.length !== 10) {
+    return { valid: false, normalized, error: 'Số điện thoại phải gồm đúng 10 chữ số.' };
+  }
+  if (!PHONE_VN_REGEX.test(normalized)) {
+    return { valid: false, normalized, error: 'Đầu số điện thoại Việt Nam không hợp lệ (phải là 03, 05, 07, 08 hoặc 09).' };
+  }
+  return { valid: true, normalized };
+}
+
+/**
+ * Kiểm định ô nhập gộp "Email hoặc Số điện thoại" tại màn hình Đăng nhập.
+ */
+export function validateLoginIdentifier(raw: string): ValidationResult {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return { valid: false, normalized: '', error: 'Vui lòng nhập Email hoặc Số điện thoại.' };
+  }
+  if (trimmed.includes('@')) {
+    return validateEmail(trimmed);
+  }
+  if (/^[0-9+\s.-]+$/.test(trimmed)) {
+    return validatePhoneVN(trimmed, true);
+  }
+  return {
+    valid: false,
+    normalized: trimmed,
+    error: 'Vui lòng nhập đúng định dạng Email hoặc Số điện thoại (10 số).',
+  };
+}

@@ -54,34 +54,7 @@ export class ApiService {
       this.currentToken = '';
     }
 
-    // Tự động cấp phiên làm việc kho dev/test nếu chưa đăng nhập để không chặn luồng kiểm kho
-    try {
-      let res = await fetch(`${this.baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: 'warehouse@vinapharmacy.com', password: '123456' }),
-      }).catch(() => null);
-
-      // Nếu baseUrl thất bại hoặc không phải cloud, tự động fallback đăng nhập sang Cloud Server
-      if ((!res || !res.ok) && this.baseUrl !== 'https://abcpharmacy.store') {
-        res = await fetch('https://abcpharmacy.store/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ email: 'warehouse@vinapharmacy.com', password: '123456' }),
-        }).catch(() => null);
-      }
-
-      if (res && res.ok) {
-        const data = await res.json();
-        const autoToken = data.access_token || data.token;
-        if (autoToken) {
-          this.setToken(autoToken);
-          return autoToken;
-        }
-      }
-    } catch (e) {
-      console.warn('Auto auth warehouse fallback failed:', e);
-    }
+    // Không tự động đăng nhập bằng mật khẩu cứng; trả về chuỗi rỗng nếu chưa có phiên
     return '';
   }
 

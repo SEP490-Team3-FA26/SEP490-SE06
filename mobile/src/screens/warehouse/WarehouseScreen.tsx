@@ -18,6 +18,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { Image as ExpoImage } from 'expo-image';
 import { ApiService } from '../../services/api.service';
 import { HeaderBar } from '../../components/ui/HeaderBar';
 import { GradientCard } from '../../components/ui/GradientCard';
@@ -1577,14 +1578,15 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                     onPress={() => setExpandedMedId(isExpanded ? null : med.id)}
                     style={styles.medHeaderRow}
                   >
-                    <Image
+                    <ExpoImage
                       source={{
                         uri:
                           med.image ||
                           'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=500&auto=format&fit=crop&q=80',
                       }}
                       style={styles.inventoryThumb}
-                      resizeMode="cover"
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
                     />
                     <View style={{ flex: 1, marginLeft: 12 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>

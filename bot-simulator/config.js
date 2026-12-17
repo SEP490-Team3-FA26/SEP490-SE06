@@ -20,23 +20,23 @@ const config = {
   credentials: {
     admin: {
       email: process.env.ADMIN_EMAIL || 'admin@vinapharmacy.com',
-      password: process.env.ADMIN_PASSWORD || '123456',
+      password: process.env.ADMIN_PASSWORD || 'abccamon',
     },
     warehouse: {
       email: process.env.WAREHOUSE_EMAIL || 'warehouse@vinapharmacy.com',
-      password: process.env.WAREHOUSE_PASSWORD || '123456',
+      password: process.env.WAREHOUSE_PASSWORD || 'abccamon',
     },
     manager: {
       email: process.env.MANAGER_EMAIL || 'manager@vinapharmacy.com',
-      password: process.env.MANAGER_PASSWORD || '123456',
+      password: process.env.MANAGER_PASSWORD || 'abccamon',
     },
     pharmacist: {
       email: process.env.PHARMACIST_EMAIL || 'pharmacist@vinapharmacy.com',
-      password: process.env.PHARMACIST_PASSWORD || '123456',
+      password: process.env.PHARMACIST_PASSWORD || 'abccamon',
     },
     customer: {
       email: process.env.CUSTOMER_EMAIL || 'user@vinapharmacy.com',
-      password: process.env.CUSTOMER_PASSWORD || '123456',
+      password: process.env.CUSTOMER_PASSWORD || 'abccamon',
     },
   },
 

@@ -7,6 +7,7 @@ from services.llm_service import (
     generate_prescription,
     generate_chat_consultation,
     normalize_transcript_for_retrieval,
+    check_safety_guardrails,
     extract_vision_keywords_for_rag,
     summarize_chat_history,
 )
@@ -348,6 +349,21 @@ async def recommend_prescription(
                 "processing_time_sec": round(time.time() - start_time, 2)
             }
         
+        # Step 1.5: Kiểm tra an toàn đầu vào (tạp âm, prompt injection, cấp cứu Red-Flag)
+        guardrail = check_safety_guardrails(transcribed_text)
+        if guardrail and guardrail.get("blocked"):
+            return {
+                "success": True,
+                "transcribed_text": transcribed_text,
+                "rag_query": "",
+                "prescription": guardrail["prescription"],
+                "inventory_status": {"available": [], "unavailable": []},
+                "branch_id": branch_id,
+                "rag_context_used": False,
+                "guardrail_triggered": guardrail["reason"],
+                "processing_time_sec": round(time.time() - start_time, 2)
+            }
+
         # Step 2: Chuẩn hóa lỗi STT trước khi truy vấn vector DB.
         rag_query = await normalize_transcript_for_retrieval(transcribed_text)
 
@@ -387,12 +403,31 @@ class SymptomRequest(BaseModel):
 @router.post("/api/ai/symptom-consult")
 async def symptom_consult(req: SymptomRequest):
     start_time = time.time()
+    cleaned_symptoms = (req.symptoms or "").strip()
+    if not cleaned_symptoms:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập mô tả triệu chứng hợp lệ.")
+    if len(cleaned_symptoms) > 2000:
+        raise HTTPException(status_code=400, detail="Nội dung triệu chứng vượt quá giới hạn 2000 ký tự.")
+
     try:
+        # Kiểm tra an toàn đầu vào (cấp cứu Red-Flag, prompt injection, tạp âm)
+        guardrail = check_safety_guardrails(cleaned_symptoms)
+        if guardrail and guardrail.get("blocked"):
+            return {
+                "success": True,
+                "prescription": guardrail["prescription"],
+                "inventory_status": {"available": [], "unavailable": []},
+                "branch_id": req.branch_id,
+                "rag_context_used": False,
+                "guardrail_triggered": guardrail["reason"],
+                "processing_time_sec": round(time.time() - start_time, 2)
+            }
+
         # Step 1: RAG - Lấy context y tế từ Qdrant / MongoDB ưu tiên kho chi nhánh
-        context = await retrieve_medical_context(req.symptoms, branch_id=req.branch_id)
+        context = await retrieve_medical_context(cleaned_symptoms, branch_id=req.branch_id)
         
         # Step 2: LLM - Kê đơn
-        prescription = await generate_prescription(req.symptoms, context)
+        prescription = await generate_prescription(cleaned_symptoms, context)
         
         # Step 3: DB Validation - Kiểm tra tồn kho vật lý tại chi nhánh & tìm thuốc thay thế
         drug_names = [drug.get("name") for drug in prescription.get("recommended_drugs", []) if drug.get("name")]
@@ -406,6 +441,8 @@ async def symptom_consult(req: SymptomRequest):
             "rag_context_used": bool(context),
             "processing_time_sec": round(time.time() - start_time, 2)
         }
+    except HTTPException:
+        raise
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
@@ -656,6 +693,27 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
     """
     start_time = time.time()
     try:
+        # Kiểm tra an toàn đầu vào (Red-Flag cấp cứu, Prompt Injection) đồng nhất với endpoint kê đơn
+        if req.message:
+            guardrail = check_safety_guardrails(req.message)
+            if guardrail and (not req.image_base64 or guardrail.get("reason") != "EMPTY_OR_NOISE"):
+                warning_msg = guardrail["prescription"]["warnings"]
+                return {
+                    "success": True,
+                    "message": warning_msg,
+                    "reply": warning_msg,
+                    "drugs": [],
+                    "warnings": warning_msg,
+                    "follow_up_question": "",
+                    "disclaimer": "Lưu ý: Thông tin chỉ mang tính tham khảo. Vui lòng liên hệ bác sĩ hoặc cơ sở y tế gần nhất khi cần cấp cứu.",
+                    "image_url": "",
+                    "vision_summary": "",
+                    "rag_context_used": False,
+                    "vision_used": False,
+                    "guardrail_triggered": guardrail.get("reason"),
+                    "processing_time_sec": round(time.time() - start_time, 2),
+                }
+
         # Bước 0: Nếu có ảnh gửi kèm, trích xuất tên thuốc / hoạt chất / triệu chứng từ ảnh trước
         vision_context = ""
         if req.image_base64:
@@ -2166,10 +2224,10 @@ class ScanSampleRequest(BaseModel):
 @router.get("/api/ai/sample-prescriptions")
 async def get_sample_prescriptions():
     """
-    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu static/dataSamplePresition
+    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu dataset/dataSamplePresition
     """
     sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "static", "dataSamplePresition"
+        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
     )
     if not os.path.exists(sample_dir):
         return {"success": True, "samples": []}
@@ -2209,7 +2267,7 @@ async def scan_sample_prescription(req: ScanSampleRequest):
     Quét trực tiếp một ảnh đơn thuốc mẫu sẵn có trong hệ thống
     """
     sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "static", "dataSamplePresition"
+        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
     )
     file_path = os.path.join(sample_dir, req.filename)
 

@@ -115,6 +115,7 @@ export const calculateRetailQuantity = ({
 export const buildRetailDosageInstruction = ({
   unitName,
   dosageForm,
+  medicineName,
   dosePerTime = 1,
   timesPerDay = 2,
   durationDays = 7,
@@ -122,6 +123,7 @@ export const buildRetailDosageInstruction = ({
 }: {
   unitName?: string;
   dosageForm?: string;
+  medicineName?: string;
   dosePerTime?: number;
   timesPerDay?: number;
   durationDays?: number;
@@ -129,9 +131,13 @@ export const buildRetailDosageInstruction = ({
 }): string => {
   const unit = normalize(unitName);
   const form = normalize(dosageForm);
+  const medName = normalize(medicineName);
   const days = Number(durationDays) || 1;
   const times = Number(timesPerDay) || 2;
 
+  if (/cao dán|miếng dán|patch/.test(`${form} ${medName} ${unit}`)) {
+    return `Dán ngoài da vùng đau nhức, ${times} lần/ngày - Dùng trong ${days} ngày`;
+  }
   if (unit === 'tuýp' || unit === 'tuyp' || unit === 'tube' || /kem|cream|gel|mỡ|mo|ointment|bôi/.test(form)) {
     return `Bôi một lượng vừa đủ, ${times} lần/ngày - Dùng trong ${days} ngày`;
   }
@@ -139,4 +145,26 @@ export const buildRetailDosageInstruction = ({
     return `Dùng theo hướng dẫn trên nhãn/đơn thuốc - Dự kiến trong ${days} ngày`;
   }
   return `Uống ${Number(dosePerTime) || 1} ${baseUnitName}/lần, ${times} lần/ngày sau ăn - Dùng trong ${days} ngày`;
+};
+
+// Suy luận tên đơn vị cơ sở nhỏ nhất khi danh mục chỉ cấu hình quy cách hộp lớn
+export const resolveBaseUnitLabel = (
+  medicine: any,
+  baseUnit?: MedicineUnitOption | null,
+): string => {
+  const unit = baseUnit || getBaseUnitOption(medicine);
+  const factor = getUnitFactor(unit);
+  const rawName = String(unit?.unitName || '').trim();
+  if (factor === 1 && rawName) {
+    return rawName;
+  }
+  const matchInParens = rawName.match(/\(\s*\d+\s+([^\d)]+)\s*\)/i);
+  if (matchInParens && matchInParens[1]) {
+    return matchInParens[1].trim();
+  }
+  const medText = normalize(`${medicine?.dosage_form || ''} ${medicine?.name || ''}`);
+  if (/cao dán|miếng dán|patch/.test(medText)) {
+    return 'Miếng';
+  }
+  return 'đơn vị lẻ';
 };

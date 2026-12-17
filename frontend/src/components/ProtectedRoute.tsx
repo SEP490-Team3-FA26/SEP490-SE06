@@ -75,6 +75,8 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
         return <Navigate to="/branch" replace />;
       case "pharmacist":
         return <Navigate to="/pharmacist" replace />;
+      case "moh_inspector":
+        return <Navigate to="/inspector" replace />;
       case "user":
         return <Navigate to="/customer" replace />;
       default:

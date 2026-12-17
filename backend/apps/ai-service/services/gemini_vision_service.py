@@ -165,6 +165,17 @@ async def _call_openrouter_gemini_vision(images: List[Tuple[bytes, str]], api_ke
                                 clean_msg = re.sub(r"^```[a-zA-Z]*\n?", "", clean_msg)
                                 clean_msg = re.sub(r"\n?```$", "", clean_msg).strip()
                             if clean_msg:
+                                from services.token_usage_service import record_token_usage
+                                usage = data.get("usage") or {}
+                                record_token_usage(
+                                    provider="openrouter",
+                                    model=model,
+                                    prompt_tokens=usage.get("prompt_tokens", 0),
+                                    completion_tokens=usage.get("completion_tokens", 0),
+                                    total_tokens=usage.get("total_tokens"),
+                                    operation="ocr_vision",
+                                    allow_zero_tokens=True,
+                                )
                                 parsed = json.loads(clean_msg)
                                 parsed["prompt_version"] = f"v2.1 (OpenRouter {model})"
                                 return parsed
@@ -194,12 +205,10 @@ async def _call_openrouter_gemini_vision(images: List[Tuple[bytes, str]], api_ke
     return {}
 
 async def _call_google_direct_api(images: List[Tuple[bytes, str]], api_key: str) -> Dict[str, Any]:
-    # Danh sách model Google AI Studio hiện hành (Ưu tiên gemini-3.5-flash & gemini-3.7-flash hoạt động ổn định, kèm fallback 3.8 và lite)
+    # Ưu tiên model Gemini đang hoạt động ổn định trên key hiện tại (tránh 404/timeout)
     models_to_try = [
-        "gemini-3.5-flash",
-        "gemini-3.7-flash",
-        "gemini-3.8-flash",
-        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
         "gemini-flash-latest",
     ]
     parts = [{"text": GEMINI_SYSTEM_PROMPT}]
@@ -225,7 +234,8 @@ async def _call_google_direct_api(images: List[Tuple[bytes, str]], api_key: str)
             try:
                 res = await client.post(url, json=payload, headers=headers)
                 if res.status_code == 200:
-                    candidates = res.json().get("candidates", [])
+                    res_json = res.json()
+                    candidates = res_json.get("candidates", [])
                     if candidates:
                         text_content = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
                         clean_text = text_content.strip()
@@ -233,10 +243,30 @@ async def _call_google_direct_api(images: List[Tuple[bytes, str]], api_key: str)
                             clean_text = re.sub(r"^```[a-zA-Z]*\n?", "", clean_text)
                             clean_text = re.sub(r"\n?```$", "", clean_text).strip()
                         if clean_text:
+                            from services.token_usage_service import record_token_usage
+                            meta = res_json.get("usageMetadata") or {}
+                            record_token_usage(
+                                provider="gemini",
+                                model=model,
+                                prompt_tokens=meta.get("promptTokenCount", 0),
+                                completion_tokens=meta.get("candidatesTokenCount", 0),
+                                total_tokens=meta.get("totalTokenCount"),
+                                operation="ocr_vision",
+                                allow_zero_tokens=True,
+                            )
                             parsed = json.loads(clean_text)
                             parsed["prompt_version"] = f"v2.1 (Google {model})"
                             return parsed
                 else:
+                    from services.token_usage_service import record_token_usage
+                    record_token_usage(
+                        provider="gemini",
+                        model=model,
+                        operation="ocr_vision",
+                        status="error",
+                        error_code=res.status_code,
+                        error_type=f"HTTP {res.status_code}",
+                    )
                     print(f"Google Direct {model} status {res.status_code}: {res.text[:150]}")
             except Exception as e:
                 print(f"Google Direct {model} error: {e}")
@@ -302,7 +332,7 @@ async def inspect_medicine_package_with_vision(
 
     # 1. Ưu tiên gọi Google AI Studio Direct API (nhanh, miễn phí)
     if google_key and len(google_key) > 10:
-        google_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+        google_models = ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
         payload = {
             "contents": [
                 {
@@ -320,11 +350,23 @@ async def inspect_medicine_package_with_vision(
                     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={google_key}"
                     res = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
                     if res.status_code == 200:
-                        candidates = res.json().get("candidates", [])
+                        res_json = res.json()
+                        candidates = res_json.get("candidates", [])
                         if candidates:
                             raw_txt = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
                             parsed = _clean_json(raw_txt)
                             if parsed:
+                                from services.token_usage_service import record_token_usage
+                                meta = res_json.get("usageMetadata") or {}
+                                record_token_usage(
+                                    provider="gemini",
+                                    model=model,
+                                    prompt_tokens=meta.get("promptTokenCount", 0),
+                                    completion_tokens=meta.get("candidatesTokenCount", 0),
+                                    total_tokens=meta.get("totalTokenCount"),
+                                    operation="ocr_package_inspection",
+                                    allow_zero_tokens=True,
+                                )
                                 return parsed
                 except Exception:
                     continue

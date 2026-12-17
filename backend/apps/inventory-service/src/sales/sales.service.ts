@@ -19,6 +19,7 @@ import {
   getUnitFactor,
   getUnitOptions,
   isPackageOnlyUnit,
+  resolveBaseUnitLabel,
   resolveUnitPrice,
 } from './unit-pricing';
 
@@ -250,6 +251,7 @@ export class SalesService implements OnModuleInit {
       const selectedUnit = getSelectedUnit(medicine, item.unit);
       const unitOptions = getUnitOptions(medicine);
       const baseUnit = [...unitOptions].sort((a, b) => getUnitFactor(a) - getUnitFactor(b))[0] || selectedUnit;
+      const baseUnitLabel = resolveBaseUnitLabel(medicine, baseUnit);
       const exchangeValue = getUnitFactor(selectedUnit);
 
       // Danh sách các định dạng ID hợp lệ của thuốc
@@ -261,14 +263,26 @@ export class SalesService implements OnModuleInit {
         medIds.push(new Types.ObjectId(medIdStr));
       }
 
+      const rawBranchId = String(data.branchId || '').trim();
+      const isCentralWarehouse = !rawBranchId || rawBranchId.toUpperCase() === 'CENTRAL_WH' || rawBranchId === 'KHO_TONG';
+      const branchMatchNum = rawBranchId.match(/\d+/);
+      const canonicalBranchId = isCentralWarehouse
+        ? 'CENTRAL_WH'
+        : branchMatchNum
+        ? `BR-${String(parseInt(branchMatchNum[0], 10)).padStart(3, '0')}`
+        : rawBranchId.toUpperCase();
+      const branchCandidates = Array.from(new Set([canonicalBranchId, rawBranchId].filter(Boolean)));
+      const retailBranchFilter = branchCandidates.length === 1 ? canonicalBranchId : { $in: branchCandidates };
+
       let batches: any[] = [];
       let isBranchInventoryUsed = false;
+      let branchMarkedOutOfStock = false;
 
       // KIẾN TRÚC PHÂN TÁCH KHO VẬT LÝ:
       // Nếu bán tại chi nhánh cụ thể (không phải Kho Tổng), truy vấn trực tiếp vào collection riêng `branch_inventories`
-      if (data.branchId && data.branchId !== 'CENTRAL_WH') {
+      if (!isCentralWarehouse) {
         batches = await this.branchInvModel.find({
-          branchId: data.branchId,
+          branchId: retailBranchFilter,
           medicineId: { $in: medIds },
           status: 'ACTIVE',
           expDate: { $gte: today },
@@ -277,21 +291,29 @@ export class SalesService implements OnModuleInit {
 
         if (batches.length > 0) {
           isBranchInventoryUsed = true;
+        } else if (typeof this.balanceModel?.findOne === 'function') {
+          const bal = await this.balanceModel.findOne({
+            branchId: retailBranchFilter,
+            medicineId: { $in: medIds },
+          }).lean().exec();
+          if (bal && Number(bal.totalStock || 0) <= 0) {
+            branchMarkedOutOfStock = true;
+          }
         }
       }
 
-      // Fallback: Nếu không tìm thấy trong branch_inventories hoặc là Kho Tổng (CENTRAL_WH / đơn ONLINE)
-      if (batches.length === 0) {
-        const branchCondition = (data.branchId && data.branchId !== 'CENTRAL_WH')
-          ? { branchId: data.branchId }
+      // Fallback: Chỉ lấy Kho Tổng (CENTRAL_WH) hoặc chi nhánh legacy chưa tách sang branch_inventories
+      if (batches.length === 0 && !branchMarkedOutOfStock) {
+        const branchCondition = !isCentralWarehouse
+          ? { branchId: retailBranchFilter }
           : {
-              $or: [
-                { branchId: 'CENTRAL_WH' },
-                { branchId: null },
-                { branchId: '' },
-                { branchId: { $exists: false } }
-              ]
-            };
+            $or: [
+              { branchId: 'CENTRAL_WH' },
+              { branchId: null },
+              { branchId: '' },
+              { branchId: { $exists: false } }
+            ]
+          };
 
         batches = await this.batchModel.find({
           medicineId: { $in: medIds },
@@ -304,7 +326,7 @@ export class SalesService implements OnModuleInit {
 
       // Nếu vẫn không có lô hàng nào hợp lệ tại chi nhánh hoặc Kho Tổng
       if (batches.length === 0) {
-        const warehouseName = (data.branchId && data.branchId !== 'CENTRAL_WH') ? `Chi nhánh ${data.branchId}` : 'Kho Tổng (CENTRAL_WH)';
+        const warehouseName = !isCentralWarehouse ? `Chi nhánh ${canonicalBranchId}` : 'Kho Tổng (CENTRAL_WH)';
         throw new RpcException({
           message: `${warehouseName} không có tồn kho khả dụng cho thuốc "${medicine.name}". Vui lòng kiểm tra lại tồn kho hoặc nhập thêm hàng.`
         });
@@ -327,8 +349,9 @@ export class SalesService implements OnModuleInit {
       const baseDeductQty = Math.max(1, requestedQuantity * exchangeValue);
 
       if (totalAvailable < baseDeductQty) {
+        const sellingUnitLabel = selectedUnit.unitName || medicine.unit || 'đơn vị';
         throw new RpcException({
-          message: `Thuốc "${medicine.name}" không đủ tồn kho khả dụng (Yêu cầu quy đổi: ${baseDeductQty} ${medicine.unit || 'đơn vị'}, Khả dụng: ${totalAvailable})`
+          message: `Thuốc "${medicine.name}" không đủ tồn kho khả dụng (Yêu cầu: ${requestedQuantity} ${sellingUnitLabel} = ${baseDeductQty} ${baseUnitLabel}, Khả dụng: ${totalAvailable} ${baseUnitLabel})`
         });
       }
 
@@ -368,13 +391,13 @@ export class SalesService implements OnModuleInit {
         const atomicFilter: any = isBranchInventoryUsed
           ? { _id: batch._id, status: 'ACTIVE', expDate: { $gte: today }, stock: { $gte: deductQty } }
           : {
-              _id: batch._id,
-              status: 'ACTIVE',
-              expDate: { $gte: today },
-              $expr: {
-                $gte: [{ $subtract: ['$stock', { $ifNull: ['$reservedQty', 0] }] }, deductQty],
-              },
-            };
+            _id: batch._id,
+            status: 'ACTIVE',
+            expDate: { $gte: today },
+            $expr: {
+              $gte: [{ $subtract: ['$stock', { $ifNull: ['$reservedQty', 0] }] }, deductQty],
+            },
+          };
         const updatedBatch = await inventoryModel.findOneAndUpdate(
           atomicFilter,
           { $inc: { stock: -deductQty } },
@@ -473,11 +496,11 @@ export class SalesService implements OnModuleInit {
 
       await this.medicineModel.updateOne(
         { _id: medicine._id },
-        { 
-          $set: { 
+        {
+          $set: {
             stock: updatedTotalStock,
             status: updatedTotalStock > 0 ? 'In Stock' : 'Out of Stock',
-            openedBoxUnits: currentOpened 
+            openedBoxUnits: currentOpened
           }
         }
       ).exec();
@@ -1081,9 +1104,9 @@ export class SalesService implements OnModuleInit {
     };
   }
 
-  async getRevenueReportData(branchId: string, period: string, dateStr: string) {
-    this.logger.log(`Generating revenue report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}`);
-    
+  async getRevenueReportData(branchId: string, period: string, dateStr: string, summaryOnly = false) {
+    this.logger.log(`Generating revenue report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}, SummaryOnly: ${summaryOnly}`);
+
     let targetDate = new Date();
     if (dateStr) {
       const parsed = new Date(dateStr);
@@ -1116,7 +1139,7 @@ export class SalesService implements OnModuleInit {
       startDate = new Date(year, quarter * 3, 1, 0, 0, 0, 0);
       endDate = new Date(year, (quarter + 1) * 3, 0, 23, 59, 59, 999);
     } else {
-      throw new RpcException({ message: 'Period không hợp lệ. Hỗ trợ: day, week, month, quarter' });
+      throw new RpcException({ message: 'Period không hợp lệ. Hỗ trợ: day, week, month, quarter', statusCode: 400 });
     }
 
     const query: any = {
@@ -1127,7 +1150,17 @@ export class SalesService implements OnModuleInit {
       query.branchId = branchId;
     }
 
-    const orders = await this.saleModel.find(query).sort({ createdAt: 1 }).exec();
+    // Chỉ chọn các trường cần thiết và dùng .lean() để tránh tải toàn bộ document nặng lên RAM
+    const selectFields = summaryOnly
+      ? 'totalAmount paymentMethod returns exchanges'
+      : 'orderCode patientName patientPhone type paymentMethod soldBy createdAt branchId totalAmount returns exchanges';
+
+    const orders = await this.saleModel
+      .find(query)
+      .select(selectFields)
+      .sort({ createdAt: 1 })
+      .lean()
+      .exec();
 
     let totalGrossRevenue = 0;
     let totalReturnedAmount = 0;
@@ -1141,7 +1174,7 @@ export class SalesService implements OnModuleInit {
 
     const details = orders.map(order => {
       const gross = order.totalAmount || 0;
-      
+
       const returned = (order.returns || []).reduce((sum, r) => {
         return sum + (r.items || []).reduce((s: number, it: any) => s + ((it.quantity || 0) * (it.price || 0)), 0);
       }, 0) + (order.exchanges || []).reduce((sum, e) => {
@@ -1165,6 +1198,9 @@ export class SalesService implements OnModuleInit {
         paymentMethodBreakdown[method].amount += net;
       }
 
+      // Khi gọi summaryOnly (Dashboard Summary) thì bỏ qua tạo object chi tiết từng đơn
+      if (summaryOnly) return null;
+
       return {
         orderId: order._id.toString(),
         orderCode: order.orderCode,
@@ -1182,6 +1218,12 @@ export class SalesService implements OnModuleInit {
       };
     });
 
+    // Giới hạn tối đa 500 đơn chi tiết qua Kafka để đảm bảo payload luôn < 1MB
+    const MAX_KAFKA_REPORT_ORDERS = 500;
+    const boundedOrders = summaryOnly
+      ? []
+      : details.slice(-MAX_KAFKA_REPORT_ORDERS);
+
     return {
       period,
       startDate: startDate.toISOString(),
@@ -1195,13 +1237,13 @@ export class SalesService implements OnModuleInit {
         netRevenue,
         paymentMethodBreakdown
       },
-      orders: details
+      orders: boundedOrders
     };
   }
 
   async getProfitReportData(branchId: string, period: string, dateStr: string) {
     this.logger.log(`Generating profit report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}`);
-    
+
     let targetDate = new Date();
     if (dateStr) {
       const parsed = new Date(dateStr);
@@ -1260,7 +1302,7 @@ export class SalesService implements OnModuleInit {
 
     const details = orders.map(order => {
       const gross = order.totalAmount || 0;
-      
+
       const returned = (order.returns || []).reduce((sum, r) => {
         return sum + (r.items || []).reduce((s: number, it: any) => s + ((it.quantity || 0) * (it.price || 0)), 0);
       }, 0) + (order.exchanges || []).reduce((sum, e) => {
@@ -1283,7 +1325,7 @@ export class SalesService implements OnModuleInit {
         }, 0);
         orderCogs += originalItemCogs * retainedRatio;
       }
-      
+
       // Giả lập giá vốn 65% cho mặt hàng đổi mới
       orderCogs += exchangedOut * 0.65;
 
@@ -1344,11 +1386,11 @@ export class SalesService implements OnModuleInit {
 
   async getInventoryPerformance(branchId: string, startDateStr: string, endDateStr: string) {
     this.logger.log(`Generating inventory performance report. Branch: ${branchId}`);
-    
+
     let startDate = new Date();
     startDate.setDate(startDate.getDate() - 30); // Default to last 30 days
     if (startDateStr) startDate = new Date(startDateStr);
-    
+
     let endDate = new Date();
     if (endDateStr) endDate = new Date(endDateStr);
 
@@ -1364,7 +1406,8 @@ export class SalesService implements OnModuleInit {
     const topSelling = await this.saleModel.aggregate([
       { $match: query },
       { $unwind: "$items" },
-      { $group: {
+      {
+        $group: {
           _id: "$items.medicineId",
           name: { $first: "$items.name" },
           totalQuantity: { $sum: "$items.quantity" },
@@ -1378,12 +1421,12 @@ export class SalesService implements OnModuleInit {
     // 2. Slow Moving Products (Dead Stock)
     // Find medicines that have stock > 0 but were NOT in any sales order in the given period
     const activeMedicineIds = await this.saleModel.distinct("items.medicineId", query);
-    
+
     const slowMovingQuery: any = {
       stock: { $gt: 0 },
       _id: { $nin: activeMedicineIds }
     };
-    
+
     const slowMovingMedicines = await this.medicineModel
       .find(slowMovingQuery)
       .sort({ stock: -1 })

@@ -201,4 +201,45 @@ describe('MedicineController - Warehouse Map Security & Validation (ATK-03 & ATK
       expect(mockInventoryClient.emit).not.toHaveBeenCalled();
     });
   });
+
+  describe('Dropdown & Làm tươi tồn kho Kho Tổng (getMedicinesDropdown)', () => {
+    it('[Normal Values] trả dữ liệu từ Redis cache nếu đã có cho CENTRAL_WH', async () => {
+      const cachedList = [{ id: 'm1', name: 'Paracetamol', stock: 120 }];
+      mockCacheManager.get.mockResolvedValueOnce(cachedList);
+
+      const res = await controller.getMedicinesDropdown('CENTRAL_WH');
+      expect(res).toEqual(cachedList);
+      expect(mockCacheManager.get).toHaveBeenCalledWith('medicines:dropdown:CENTRAL_WH');
+      expect(mockInventoryClient.send).not.toHaveBeenCalled();
+    });
+
+    it('[Boundary Values] refresh="true" bỏ qua Redis cache cũ và nạp dữ liệu mới từ Kafka', async () => {
+      const freshList = [{ id: 'm1', name: 'Paracetamol', stock: 95 }];
+      mockInventoryClient.send.mockReturnValueOnce(of(freshList));
+
+      const res = await controller.getMedicinesDropdown('CENTRAL_WH', 'true');
+      expect(res).toEqual(freshList);
+      expect(mockCacheManager.get).not.toHaveBeenCalled();
+      expect(mockInventoryClient.send).toHaveBeenCalledWith('inventory.medicine.dropdown_list', {
+        branchId: 'CENTRAL_WH',
+      });
+      expect(mockCacheManager.set).toHaveBeenCalledWith(
+        'medicines:dropdown:CENTRAL_WH',
+        freshList,
+        300000,
+      );
+    });
+
+    it('[Abnormal Values] tự động fallback sang Kafka nếu Redis cacheManager.get bị lỗi', async () => {
+      const freshList = [{ id: 'm2', name: 'Vitamin C', stock: 10 }];
+      mockCacheManager.get.mockRejectedValueOnce(new Error('Redis disconnected'));
+      mockInventoryClient.send.mockReturnValueOnce(of(freshList));
+
+      const res = await controller.getMedicinesDropdown('CENTRAL_WH');
+      expect(res).toEqual(freshList);
+      expect(mockInventoryClient.send).toHaveBeenCalledWith('inventory.medicine.dropdown_list', {
+        branchId: 'CENTRAL_WH',
+      });
+    });
+  });
 });

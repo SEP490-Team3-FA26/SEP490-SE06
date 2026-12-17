@@ -3,7 +3,7 @@ import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { Loader2, Search, ShoppingCart, Star, Heart, Info, Check,
   ChevronLeft, ChevronRight, XCircle, Activity,
   ShieldAlert, Filter, X, ChevronDown, ChevronUp,
-  RotateCcw, Sparkles, SlidersHorizontal, ArrowUpDown } from "lucide-react";
+  RotateCcw, Sparkles, SlidersHorizontal, ArrowUpDown, AlertCircle } from "lucide-react";
 import { MedicineCard } from "../../components/MedicineCard";
 import { ShopFilterSidebar } from "../../components/ShopFilterSidebar";
 import { Pagination } from "../../components/Pagination";

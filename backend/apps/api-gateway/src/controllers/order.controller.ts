@@ -299,9 +299,25 @@ export class OrderController implements OnModuleInit {
 
   @Get()
   @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Danh sách đơn hàng' })
-  async listOrders() {
-    return await sendKafkaMessage(this.orderClient, 'orders.list', {});
+  @ApiOperation({ summary: 'Danh sách đơn hàng (Phân trang chống tràn tải Kafka)' })
+  async listOrders(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('branchId') branchId?: string,
+    @Query('paymentStatus') paymentStatus?: string,
+  ) {
+    // Chuẩn hóa tham số phân trang trước khi gửi qua Kafka
+    const parsedPage = page !== undefined ? Number(page) : 1;
+    const parsedLimit = limit !== undefined ? Number(limit) : 20;
+    return await sendKafkaMessage(this.orderClient, 'orders.list', {
+      page: Number.isFinite(parsedPage) && parsedPage > 0 ? Math.floor(parsedPage) : 1,
+      limit:
+        Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? Math.min(Math.floor(parsedLimit), 100)
+          : 20,
+      ...(branchId ? { branchId: branchId.trim() } : {}),
+      ...(paymentStatus ? { paymentStatus: paymentStatus.trim() } : {}),
+    });
   }
 
   @Get('my-orders')

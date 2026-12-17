@@ -28,12 +28,17 @@ export class OrdersServiceController {
   }
 
   @MessagePattern('orders.list')
-  async listOrders() {
+  async listOrders(
+    @Payload() data?: { page?: number; limit?: number; branchId?: string; paymentStatus?: string },
+  ) {
     try {
-      return await this.ordersServiceService.listOrders();
+      return await this.ordersServiceService.listOrders(data);
     } catch (error) {
       if (error instanceof RpcException) throw error;
-      throw new RpcException(error.message || 'Lỗi hệ thống khi lấy danh sách đơn hàng');
+      throw new RpcException({
+        message: error.message || 'Lỗi hệ thống khi lấy danh sách đơn hàng',
+        statusCode: 500,
+      });
     }
   }
 

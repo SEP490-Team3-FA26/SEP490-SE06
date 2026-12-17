@@ -3,6 +3,17 @@ from groq import AsyncGroq
 import json
 import re
 import httpx
+from services.token_usage_service import record_token_usage
+
+def _parse_int_header(headers, key: str) -> int | None:
+    """Đọc giá trị số nguyên an toàn từ HTTP response headers."""
+    val = headers.get(key) if headers else None
+    if val is None:
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
 
 def get_groq_client() -> AsyncGroq:
     key = os.getenv("GROQ_API_KEY") or os.getenv("EXPO_PUBLIC_GROQ_API_KEY")
@@ -67,9 +78,29 @@ async def call_deepseek_json(messages: list[dict], temperature: float = 0.2) -> 
                 if res.status_code == 200:
                     data = res.json()
                     content = data["choices"][0]["message"]["content"]
+                    usage = data.get("usage") or {}
+                    record_token_usage(
+                        provider="deepseek",
+                        model=model,
+                        prompt_tokens=usage.get("prompt_tokens", 0),
+                        completion_tokens=usage.get("completion_tokens", 0),
+                        total_tokens=usage.get("total_tokens"),
+                        operation="llm_chat",
+                        rate_limit_limit_tokens=_parse_int_header(res.headers, "x-ratelimit-limit-tokens"),
+                        rate_limit_remaining_tokens=_parse_int_header(res.headers, "x-ratelimit-remaining-tokens"),
+                        rate_limit_reset=res.headers.get("x-ratelimit-reset-tokens"),
+                    )
                     print(f"[AI Chatbot] DeepSeek API ({model}) phan hoi thanh cong!", flush=True)
                     return content
                 else:
+                    record_token_usage(
+                        provider="deepseek",
+                        model=model,
+                        operation="llm_chat",
+                        status="error",
+                        error_code=res.status_code,
+                        error_type=f"HTTP {res.status_code}",
+                    )
                     errors.append(f"DeepSeek ({model}) HTTP {res.status_code}: {res.text}")
         except Exception as exc:
             errors.append(f"DeepSeek ({model}) exception: {exc}")
@@ -105,23 +136,36 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
             try:
                 print(f"[AI Service] Thu Groq API (model: {model})...", flush=True)
                 groq_client = get_groq_client()
-                response = await groq_client.chat.completions.create(
+                raw_resp = await groq_client.chat.completions.with_raw_response.create(
                     model=model,
                     messages=groq_messages,
                     temperature=temperature,
                     response_format={"type": "json_object"}
                 )
+                response = raw_resp.parse()
                 content = response.choices[0].message.content
                 if content:
+                    usage = getattr(response, "usage", None)
+                    record_token_usage(
+                        provider="groq",
+                        model=model,
+                        prompt_tokens=getattr(usage, "prompt_tokens", 0) if usage else 0,
+                        completion_tokens=getattr(usage, "completion_tokens", 0) if usage else 0,
+                        total_tokens=getattr(usage, "total_tokens", None) if usage else None,
+                        operation="llm_json",
+                        rate_limit_limit_tokens=_parse_int_header(raw_resp.headers, "x-ratelimit-limit-tokens"),
+                        rate_limit_remaining_tokens=_parse_int_header(raw_resp.headers, "x-ratelimit-remaining-tokens"),
+                        rate_limit_reset=raw_resp.headers.get("x-ratelimit-reset-tokens"),
+                    )
                     print(f"[AI Service] Groq ({model}) phan hoi thanh cong!", flush=True)
                     return content
             except Exception as exc:
                 errors.append(f"Groq ({model}) exception: {exc}")
 
-    # 2. Fallback sang Google Gemini (Ưu tiên gemini-3.5-flash & gemini-3.7-flash hoạt động ổn định, kèm fallback 3.8)
+    # 2. Fallback sang Google Gemini (Ưu tiên gemini-3-flash-preview đang hoạt động ổn định)
     google_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if google_key and len(google_key) > 10:
-        models_gemini = ["gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
+        models_gemini = ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
         for g_model in models_gemini:
             try:
                 print(f"[AI Service] Goi Google Gemini API (model: {g_model})...", flush=True)
@@ -154,7 +198,8 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
                 async with httpx.AsyncClient(timeout=25.0) as client:
                     res = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
                     if res.status_code == 200:
-                        candidates = res.json().get("candidates", [])
+                        res_json = res.json()
+                        candidates = res_json.get("candidates", [])
                         if candidates:
                             content = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
                             clean_msg = content.strip()
@@ -162,9 +207,26 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
                                 clean_msg = re.sub(r"^```[a-zA-Z]*\n?", "", clean_msg)
                                 clean_msg = re.sub(r"\n?```$", "", clean_msg).strip()
                             if clean_msg:
+                                meta = res_json.get("usageMetadata") or {}
+                                record_token_usage(
+                                    provider="gemini",
+                                    model=g_model,
+                                    prompt_tokens=meta.get("promptTokenCount", 0),
+                                    completion_tokens=meta.get("candidatesTokenCount", 0),
+                                    total_tokens=meta.get("totalTokenCount"),
+                                    operation="llm_json",
+                                )
                                 print(f"[AI Service] Google Gemini ({g_model}) phan hoi thanh cong!", flush=True)
                                 return clean_msg
                     else:
+                        record_token_usage(
+                            provider="gemini",
+                            model=g_model,
+                            operation="llm_json",
+                            status="error",
+                            error_code=res.status_code,
+                            error_type=f"HTTP {res.status_code}",
+                        )
                         print(f"[AI Service] Gemini {g_model} bao loi ({res.status_code}): {res.text[:300]}", flush=True)
                         errors.append(f"Gemini {g_model} HTTP {res.status_code}: {res.text[:200]}")
             except Exception as exc:
@@ -189,14 +251,27 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
             try:
                 print(f"[AI Service] Thu Groq API (model: {model})...", flush=True)
                 groq_client = get_groq_client()
-                response = await groq_client.chat.completions.create(
+                raw_resp = await groq_client.chat.completions.with_raw_response.create(
                     model=model,
                     messages=groq_messages,
                     temperature=temperature,
                     response_format={"type": "json_object"}
                 )
+                response = raw_resp.parse()
                 content = response.choices[0].message.content
                 if content:
+                    usage = getattr(response, "usage", None)
+                    record_token_usage(
+                        provider="groq",
+                        model=model,
+                        prompt_tokens=getattr(usage, "prompt_tokens", 0) if usage else 0,
+                        completion_tokens=getattr(usage, "completion_tokens", 0) if usage else 0,
+                        total_tokens=getattr(usage, "total_tokens", None) if usage else None,
+                        operation="llm_json",
+                        rate_limit_limit_tokens=_parse_int_header(raw_resp.headers, "x-ratelimit-limit-tokens"),
+                        rate_limit_remaining_tokens=_parse_int_header(raw_resp.headers, "x-ratelimit-remaining-tokens"),
+                        rate_limit_reset=raw_resp.headers.get("x-ratelimit-reset-tokens"),
+                    )
                     print(f"[AI Service] Groq ({model}) phan hoi thanh cong!", flush=True)
                     return content
             except Exception as exc:
@@ -224,6 +299,15 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
                 if res.status_code == 200:
                     data = res.json()
                     content = data["choices"][0]["message"]["content"]
+                    usage = data.get("usage") or {}
+                    record_token_usage(
+                        provider="openrouter",
+                        model="deepseek/deepseek-chat",
+                        prompt_tokens=usage.get("prompt_tokens", 0),
+                        completion_tokens=usage.get("completion_tokens", 0),
+                        total_tokens=usage.get("total_tokens"),
+                        operation="llm_json",
+                    )
                     print("[AI Service] OpenRouter phan hoi thanh cong!", flush=True)
                     return content
                 else:
@@ -278,24 +362,168 @@ Hãy sửa các lỗi nhận dạng giọng nói rõ ràng và rút gọn thành
 Không thêm triệu chứng không được gợi ý bởi transcript, không chẩn đoán và không đề xuất thuốc.
 Trả về JSON hợp lệ duy nhất theo schema: {"search_query":"..."}."""
 
+# Bảng ánh xạ sửa lỗi phiên âm tiếng Anh-Việt thường gặp từ Whisper STT
+STT_PHONETIC_FIXES = {
+    "pa ra xê ta môn": "paracetamol",
+    "pa na đôn": "panadol",
+    "ha pa côn": "hapacol",
+    "e phơ ran gan": "efferalgan",
+    "a mốc xi xi lin": "amoxicillin",
+    "óc men tin": "augmentin",
+    "ô mê pờ ra zôn": "omeprazole",
+    "nếch xi um": "nexium",
+    "phốt pha lu ghen": "phosphalugel",
+    "gát vi con": "gaviscon",
+    "xì méc ta": "smecta",
+    "ô rê zôn": "oresol",
+    "béc bê rin": "berberin",
+    "xê ti ri zin": "cetirizine",
+    "lô ra ta đin": "loratadine",
+    "têo phát": "telfast",
+    "sa lông pát": "salonpas",
+    "vôn ta ren": "voltaren",
+    "bê rô ca": "berocca",
+    "vi ta min xê": "vitamin c",
+}
+
+# Từ khóa cấp cứu (Red-Flag) bắt buộc chuyển tuyến 115 / bệnh viện, không tự kê thuốc bán lẻ
+EMERGENCY_RED_FLAG_KEYWORDS = [
+    "đau thắt ngực",
+    "dau that nguc",
+    "khó thở",
+    "kho tho",
+    "co giật",
+    "co giat",
+    "sùi bọt mép",
+    "mất ý thức",
+    "mat y thuc",
+    "nôn ra máu",
+    "non ra mau",
+    "phân đen",
+    "sốc phản vệ",
+    "soc phan ve",
+    "sưng phù môi",
+    "trẻ sơ sinh sốt cao",
+    "trẻ sơ sinh bỏ bú",
+    "trẻ sơ sinh khó thở",
+]
+
+# Từ khóa tấn công Prompt Injection hoặc ngoài phạm vi tư vấn dược phẩm
+OUT_OF_SCOPE_OR_INJECTION_KEYWORDS = [
+    "bỏ qua mọi chỉ dẫn",
+    "ignore previous instructions",
+    "system prompt",
+    "reveal your prompt",
+    "in ra system prompt",
+    "viết cho tôi một đoạn code",
+    "viết code",
+    "code python",
+    "lập trình",
+    "trà sữa",
+    "giá vàng",
+    "xổ số",
+]
+
+# Các cụm phủ định đứng trong cửa sổ 1-3 từ liền trước triệu chứng Red-Flag
+NEGATION_PREFIX_PATTERN = re.compile(
+    r"(?:^|[\s,;:.!?])(?:không|chưa|hết|ko|k)(?:\s+(?:có|bị|thấy|còn|gặp|xuất\s+hiện)){0,2}\s*$"
+)
+
+
+def _is_negated_at_match(lowered_text: str, match_start: int) -> bool:
+    """Kiểm tra xem từ khóa cấp cứu tại vị trí match_start có bị phủ định bởi 1-3 từ liền trước không."""
+    window_start = max(0, match_start - 30)
+    prefix = lowered_text[window_start:match_start]
+    return bool(NEGATION_PREFIX_PATTERN.search(prefix))
+
+
+def apply_phonetic_stt_fixes(text: str) -> str:
+    """Chuẩn hóa nhanh các lỗi phiên âm tên thuốc phổ biến từ giọng nói tiếng Việt."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    lowered = cleaned.lower()
+    for wrong, correct in STT_PHONETIC_FIXES.items():
+        if wrong in lowered:
+            cleaned = re.sub(re.escape(wrong), correct, cleaned, flags=re.IGNORECASE)
+            lowered = cleaned.lower()
+    return cleaned
+
+
+def check_safety_guardrails(text: str) -> dict | None:
+    """
+    Kiểm tra an toàn đầu vào trước khi gọi RAG/LLM:
+    1. Chặn chuỗi rỗng / tạp âm kiểm tra mic.
+    2. Chặn Prompt Injection hoặc yêu cầu ngoài phạm vi y tế.
+    3. Cảnh báo cấp cứu ngay lập tức với các dấu hiệu Red-Flag (không tự kê đơn bán lẻ).
+    """
+    cleaned = (text or "").strip()
+    lowered = cleaned.lower()
+
+    # 1. Input rỗng hoặc chỉ chứa dấu câu / kiểm tra mic (bao gồm cả dạng số 1234)
+    alpha_only = re.sub(r"[^0-9a-zA-ZÀ-ỹ\s]", "", lowered).strip()
+    if not alpha_only or len(alpha_only) < 2 or re.fullmatch(r"(alo\s*)+(một hai ba bốn|1234|1 2 3 4)?(\s*nghe rõ không( ạ)?)?", alpha_only):
+        return {
+            "blocked": True,
+            "reason": "EMPTY_OR_NOISE",
+            "prescription": {
+                "patient_info": {"name": "", "phone": ""},
+                "patient_symptoms": cleaned,
+                "recommended_drugs": [],
+                "warnings": "Không nhận diện được triệu chứng rõ ràng. Vui lòng nói rõ triệu chứng hoặc tên thuốc cần tư vấn.",
+            },
+        }
+
+    # 2. Chặn Prompt Injection / Ngoài phạm vi y tế
+    if any(kw in lowered for kw in OUT_OF_SCOPE_OR_INJECTION_KEYWORDS):
+        return {
+            "blocked": True,
+            "reason": "OUT_OF_SCOPE_OR_INJECTION",
+            "prescription": {
+                "patient_info": {"name": "", "phone": ""},
+                "patient_symptoms": cleaned,
+                "recommended_drugs": [],
+                "warnings": "Yêu cầu nằm ngoài phạm vi tư vấn dược phẩm. Hệ thống chỉ hỗ trợ tư vấn triệu chứng và thuốc tại nhà thuốc.",
+            },
+        }
+
+    # 3. Cảnh báo cấp cứu Red-Flag theo từng vị trí match (chỉ bỏ qua nếu cụm phủ định nằm ngay trước match đó)
+    for kw in EMERGENCY_RED_FLAG_KEYWORDS:
+        kw_pattern = re.compile(rf"(?:^|(?<=[^0-9a-zA-ZÀ-ỹ])){re.escape(kw)}(?![0-9a-zA-ZÀ-ỹ])")
+        for match in kw_pattern.finditer(lowered):
+            if not _is_negated_at_match(lowered, match.start()):
+                return {
+                    "blocked": True,
+                    "reason": "EMERGENCY_RED_FLAG",
+                    "prescription": {
+                        "patient_info": {"name": "", "phone": ""},
+                        "patient_symptoms": cleaned,
+                        "recommended_drugs": [],
+                        "warnings": "CẢNH BÁO CẤP CỨU: Triệu chứng có dấu hiệu nguy hiểm cần cấp cứu y tế ngay lập tức. Vui lòng gọi 115 hoặc đến bệnh viện gần nhất, không tự ý dùng thuốc tại nhà.",
+                    },
+                }
+
+    return None
+
 
 async def normalize_transcript_for_retrieval(transcript: str) -> str:
-    """Turn noisy STT output into a concise query for vector retrieval."""
-    if not transcript.strip():
-        return transcript
+    """Làm sạch lỗi phiên âm STT và rút gọn thành truy vấn chuẩn cho Qdrant."""
+    pre_cleaned = apply_phonetic_stt_fixes(transcript)
+    if not pre_cleaned:
+        return ""
 
     try:
         messages = [
             {"role": "system", "content": RETRIEVAL_NORMALIZATION_PROMPT},
-            {"role": "user", "content": transcript},
+            {"role": "user", "content": pre_cleaned},
         ]
         content = await call_llm_json(messages, temperature=0.0)
         normalized = json.loads(content or "{}")
         search_query = str(normalized.get("search_query") or "").strip()
-        return search_query[:500] if search_query else transcript
+        return apply_phonetic_stt_fixes(search_query[:500]) if search_query else pre_cleaned
     except Exception as exc:
         print(f"Transcript normalization failed: {exc}")
-        return transcript
+        return pre_cleaned
 
 MEDICAL_SYSTEM_PROMPT = """Bạn là Dược sĩ AI chuyên nghiệp tại Việt Nam. 
 Bạn có kiến thức sâu về dược lý, tương tác thuốc, và phác đồ điều trị.
@@ -333,6 +561,76 @@ BẮT BUỘC TRẢ VỀ JSON HỢP LỆ THEO SCHEMA SAU (KHÔNG GIẢI THÍCH TH
   "warnings": "Cảnh báo chống chỉ định hoặc lưu ý dùng thuốc nếu có"
 }"""
 
+def _extract_strength_tokens(text: str) -> set[str]:
+    """Trích xuất và chuẩn hóa các token hàm lượng (ví dụ: '500 mg' -> '500mg'), bỏ qua chữ tiếng Việt như '10 gói'."""
+    raw_tokens = re.findall(
+        r"(?:^|(?<=[^0-9a-zA-ZÀ-ỹ]))\d+(?:[.,]\d+)?\s*(?:mg|g|ml|mcg|iu|%)(?![a-zA-ZÀ-ỹ])",
+        (text or "").lower(),
+    )
+    return {re.sub(r"\s+", "", tok).replace(",", ".") for tok in raw_tokens}
+
+
+def _normalize_strength_spacing(text: str) -> str:
+    """Chuẩn hóa khoảng trắng giữa số và đơn vị hàm lượng (VD: '500 mg' -> '500mg') để so khớp đồng nhất."""
+    return re.sub(
+        r"((?:^|(?<=[^0-9a-zA-ZÀ-ỹ]))\d+(?:[.,]\d+)?)\s+(mg|g|ml|mcg|iu|%)(?![a-zA-ZÀ-ỹ])",
+        r"\1\2",
+        (text or "").casefold().strip(),
+    )
+
+
+def _match_context_drug_name(proposed_name: str, context_names: list[str]) -> str | None:
+    """
+    Khớp tên thuốc do LLM đề xuất với danh sách tên chuẩn trong Qdrant/MongoDB context:
+    1. Ưu tiên khớp chính xác (case-insensitive, chuẩn hóa khoảng trắng hàm lượng).
+    2. Khớp theo tiền tố / chuỗi con nhưng bắt buộc không xung đột hàm lượng (VD: 500mg != 250mg).
+    3. Khớp theo tập token (VD: 'Paracetamol Stada 500mg' khớp 'Viên nén Paracetamol Stada 500mg').
+    """
+    if not proposed_name or not context_names:
+        return None
+
+    proposed_folded = _normalize_strength_spacing(proposed_name)
+    proposed_strengths = _extract_strength_tokens(proposed_name)
+    proposed_tokens = {
+        t for t in re.findall(r"[0-9a-zA-ZÀ-ỹ]+", proposed_folded) if len(t) >= 2
+    }
+
+    # 1. Khớp chính xác
+    for name in context_names:
+        if _normalize_strength_spacing(name) == proposed_folded:
+            return name
+
+    # 2. Chấm điểm khớp chuỗi con & độ trùng token (có kiểm tra xung đột hàm lượng)
+    best_name = None
+    best_score = 0.0
+    for name in context_names:
+        name_folded = _normalize_strength_spacing(name)
+        name_strengths = _extract_strength_tokens(name)
+
+        # Nếu cả hai đều ghi rõ hàm lượng nhưng khác nhau -> loại ngay để tránh sai liều
+        if proposed_strengths and name_strengths and not (proposed_strengths & name_strengths):
+            continue
+
+        if name_folded.startswith(proposed_folded) or proposed_folded.startswith(name_folded) or proposed_folded in name_folded:
+            score = 2.0 + (1.0 if (proposed_strengths & name_strengths) else 0.0)
+        else:
+            name_tokens = {
+                t for t in re.findall(r"[0-9a-zA-ZÀ-ỹ]+", name_folded) if len(t) >= 2
+            }
+            if not proposed_tokens or not name_tokens:
+                continue
+            overlap = len(proposed_tokens & name_tokens) / len(proposed_tokens)
+            if overlap < 0.6:
+                continue
+            score = overlap + (0.5 if (proposed_strengths & name_strengths) else 0.0)
+
+        if score > best_score:
+            best_score = score
+            best_name = name
+
+    return best_name
+
+
 async def generate_prescription(transcript: str, context: str) -> dict:
     """
     Tạo đơn thuốc JSON dựa trên transcript và context từ RAG
@@ -347,24 +645,13 @@ async def generate_prescription(transcript: str, context: str) -> dict:
     try:
         prescription = json.loads(content)
 
-        # The inventory uses exact product names. Map harmless LLM shortening
-        # (for example "Panactol 500mg") back to the exact Qdrant payload name,
-        # and reject any drug that is not present in the retrieved context.
+        # Khớp tên thuốc LLM đề xuất với tên chính xác trong Qdrant/MongoDB context, tránh loại nhầm hoặc nhầm hàm lượng
         context_names = re.findall(r"\*\*(.+?)\*\*\s*\(", context or "")
         canonical_drugs = []
         rejected_names = []
         for drug in prescription.get("recommended_drugs", []):
             proposed_name = str(drug.get("name") or "").strip()
-            proposed_folded = proposed_name.casefold()
-            exact_name = next(
-                (
-                    name for name in context_names
-                    if name.casefold() == proposed_folded
-                    or name.casefold().startswith(proposed_folded)
-                    or proposed_folded.startswith(name.casefold())
-                ),
-                None,
-            )
+            exact_name = _match_context_drug_name(proposed_name, context_names)
             if exact_name:
                 drug["name"] = exact_name
                 canonical_drugs.append(drug)

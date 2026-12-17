@@ -36,3 +36,5 @@ build_if_changed wdp301-ai:latest ./backend/apps/ai-service ./backend/apps/ai-se
   backend/apps/ai-service
 build_if_changed wdp301-bot-simulator:latest ./bot-simulator ./bot-simulator/Dockerfile \
   bot-simulator
+build_if_changed wdp301-minio:latest ./docker/minio ./docker/minio/Dockerfile \
+  docker/minio

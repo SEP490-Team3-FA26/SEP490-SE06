@@ -718,8 +718,46 @@ export class OrdersServiceService implements OnModuleInit {
     }
   }
 
-  async listOrders() {
-    return this.orderModel.find().sort({ createdAt: -1 }).exec();
+  async listOrders(query?: {
+    page?: number;
+    limit?: number;
+    branchId?: string;
+    paymentStatus?: string;
+  }) {
+    // Chuẩn hóa phân trang: mặc định page=1, limit=20, trần tối đa 100 để chặn tràn tải Kafka 1MB
+    const rawPage = Number(query?.page);
+    const rawLimit = Number(query?.limit);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(Math.floor(rawLimit), 100) : 20;
+    const skip = (page - 1) * limit;
+
+    const filter: Record<string, any> = {};
+    if (query?.branchId && String(query.branchId).trim() !== '') {
+      filter.branchId = String(query.branchId).trim();
+    }
+    if (query?.paymentStatus && String(query.paymentStatus).trim() !== '') {
+      filter.paymentStatus = String(query.paymentStatus).trim();
+    }
+
+    const [data, total] = await Promise.all([
+      this.orderModel
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.orderModel.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    };
   }
 
   async getMyOrders(userId?: string, fullName?: string, phone?: string) {
@@ -758,7 +796,8 @@ export class OrdersServiceService implements OnModuleInit {
     const query = { $or: orConditions };
 
     this.logger.log(`[getMyOrders] Truy vấn đơn hàng cho userId=${cleanUserId}, fullName=${cleanName}, phone=${cleanPhone}`);
-    const results = await this.orderModel.find(query).sort({ createdAt: -1 }).lean().exec();
+    // Giới hạn tối đa 100 bản ghi gần nhất để tránh tràn kích thước gói tin Kafka
+    const results = await this.orderModel.find(query).sort({ createdAt: -1 }).limit(100).lean().exec();
 
     // Truy vấn thêm đơn bán lẻ tại quầy (POS) từ collection salesorders theo số điện thoại
     let salesOrders: any[] = [];
@@ -767,6 +806,7 @@ export class OrdersServiceService implements OnModuleInit {
         salesOrders = await this.orderModel.db.collection('salesorders')
           .find({ patientPhone: cleanPhone })
           .sort({ createdAt: -1 })
+          .limit(100)
           .toArray();
       } catch (err: any) {
         this.logger.warn(`Không thể truy vấn salesorders cho khách hàng: ${err.message}`);

@@ -12,7 +12,6 @@ View your app in AI Studio: https://ai.studio/apps/c8c1283f-3ce6-4561-8e2e-ca620
 
 **Prerequisites:**  Node.js
 
-
 1. Install dependencies:
    `npm install`
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key

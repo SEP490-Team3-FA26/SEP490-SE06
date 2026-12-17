@@ -18,6 +18,7 @@ import { HeaderBar } from '../../components/ui/HeaderBar';
 
 import { FlatCard, FlatInput, FlatButton, FlatBadge } from '../../components/flat';
 import { showToast } from '../../components/ui/toastHelper';
+import { validateEmail } from '../../utils/validation';
 
 export const ForgotPasswordScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { forgotPassword, resetPassword } = useAuth();
@@ -31,13 +32,14 @@ export const ForgotPasswordScreen: React.FC<{ navigation: any }> = ({ navigation
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
   const handleSendOtp = async () => {
-    if (!email.trim()) {
-      showToast.error('Lỗi', 'Vui lòng nhập email đăng ký.');
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      showToast.error('Lỗi', emailCheck.error || 'Vui lòng nhập email hợp lệ.');
       return;
     }
 
     setLoading(true);
-    const success = await forgotPassword(email.trim().toLowerCase());
+    const success = await forgotPassword(emailCheck.normalized);
     setLoading(false);
 
     if (success) {

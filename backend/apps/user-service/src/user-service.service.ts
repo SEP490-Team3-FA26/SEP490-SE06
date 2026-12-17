@@ -84,6 +84,8 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     this.inventoryClient.subscribeToResponseOf('inventory.medicine.get_by_ids');
     this.inventoryClient.subscribeToResponseOf('inventory.po.summary_by_branch');
     this.inventoryClient.subscribeToResponseOf('inventory.sale.rfm_aggregate_12m');
+    this.inventoryClient.subscribeToResponseOf('inventory.batch.stats_by_branch');
+    this.inventoryClient.subscribeToResponseOf('inventory.sale.revenue_by_staff');
     if (this.orderClient) {
       this.orderClient.subscribeToResponseOf('orders.summary_by_branch');
       this.orderClient.subscribeToResponseOf('orders.rfm.aggregate_12m');
@@ -118,7 +120,11 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     }
     await subscribeToKafkaTopics(
       this.inventoryClient,
-      ['inventory.medicine.get_by_id', 'inventory.medicine.get_by_ids'],
+      [
+        'inventory.medicine.get_by_id',
+        'inventory.medicine.get_by_ids',
+        'inventory.batch.stats_by_branch',
+      ],
       60,
       3000,
     );

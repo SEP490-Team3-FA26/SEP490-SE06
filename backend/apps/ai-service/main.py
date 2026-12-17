@@ -6,20 +6,22 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from routers import prescription, forecast
-from scripts.index_from_mongo import main as index_db
-from qdrant_client import QdrantClient
 import os
-from dotenv import load_dotenv, find_dotenv
+from dotenv import load_dotenv
 
-# Try to find .env in current or parent directories (like backend/.env)
-env_path = find_dotenv()
-if env_path:
-    load_dotenv(env_path)
+# Nạp biến môi trường từ backend/.env trước khi import routers/services
+_backend_env = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+if os.path.exists(_backend_env):
+    load_dotenv(_backend_env)
 else:
     load_dotenv()
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from routers import prescription, forecast, token_usage
+from services.token_usage_service import ensure_token_usage_indexes, set_request_actor
+from scripts.index_from_mongo import main as index_db
+from qdrant_client import QdrantClient
 
 app = FastAPI(
     title="AI Prescription & Demand Forecast Service",
@@ -105,15 +107,37 @@ app.add_middleware(
 
 from fastapi.staticfiles import StaticFiles
 
+from urllib.parse import unquote
+
+
+@app.middleware("http")
+async def attach_ai_actor_context(request: Request, call_next):
+    """Gắn thông tin người dùng từ API Gateway vào ContextVar để ghi log tiêu thụ token."""
+    raw_name = request.headers.get("x-user-name") or ""
+    set_request_actor(
+        user_id=request.headers.get("x-user-id"),
+        user_name=unquote(raw_name) if raw_name else None,
+        user_role=request.headers.get("x-user-role"),
+        branch_id=request.headers.get("x-branch-id"),
+        endpoint=request.url.path,
+    )
+    return await call_next(request)
+
+
+@app.on_event("startup")
+def init_token_usage_indexes_on_startup():
+    """Khởi tạo index cho collection log token lúc startup."""
+    ensure_token_usage_indexes()
+
+
 app.include_router(prescription.router)
 app.include_router(forecast.router)
+app.include_router(token_usage.router)
 
-# Mount static directories for sample prescriptions and uploads
+# Tạo thư mục static mặc định nếu chưa tồn tại để luôn mount /static an toàn trong container mới
 static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "static"))
-if os.path.exists(static_dir):
-    app.mount("/static", StaticFiles(directory=static_dir), name="static")
-else:
-    print(f"Warning: static directory {static_dir} not found!")
+os.makedirs(static_dir, exist_ok=True)
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 @app.get("/")
 def read_root():
