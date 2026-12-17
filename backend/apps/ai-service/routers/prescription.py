@@ -6,6 +6,7 @@ from services.llm_service import (
     check_drug_interactions,
     generate_prescription,
     generate_chat_consultation,
+    enforce_chat_policy_guardrails,
     normalize_transcript_for_retrieval,
     check_safety_guardrails,
     extract_vision_keywords_for_rag,
@@ -17,7 +18,11 @@ from services.rag_service import (
     get_embedding,
     get_qdrant_client,
 )
-from services.db_service import validate_drugs_in_inventory
+from services.db_service import (
+    validate_drugs_in_inventory,
+    get_user_recent_orders,
+    format_recent_orders_context,
+)
 import time
 import os
 from secrets import compare_digest
@@ -509,12 +514,28 @@ def enrich_drugs_with_inventory(recommended_drugs: list[dict]) -> list[dict]:
 
             is_supp = str(classification).upper() in ["SUPPLEMENT", "COMMON_SUPPLEMENT", "THỰC PHẨM CHỨC NĂNG"]
 
+            # Ưu tiên lấy liều dùng & cách dùng chuẩn từ kho tri thức thuốc (thong_tin_chi_tiet / default_dosage)
+            verified_dosage = (
+                details.get("Liều dùng")
+                or details.get("Liều dùng và cách dùng")
+                or medicine_doc.get("default_dosage")
+                or item.get("dosage")
+                or "Theo hướng dẫn trên bao bì sản phẩm"
+            )
+            verified_usage = (
+                details.get("Cách dùng")
+                or details.get("Hướng dẫn sử dụng")
+                or medicine_doc.get("usage")
+                or item.get("usage")
+                or "Theo hướng dẫn trên bao bì sản phẩm"
+            )
+
             enriched.append({
                 "medicine_id": str(medicine_doc.get("_id")),
                 "name": medicine_doc.get("name") or drug_name,
                 "active_ingredient": item.get("active_ingredient") or medicine_doc.get("active_ingredient") or "",
-                "dosage": item.get("dosage") or "Theo hướng dẫn của bác sĩ/dược sĩ",
-                "usage": item.get("usage") or "Uống sau ăn",
+                "dosage": verified_dosage,
+                "usage": verified_usage,
                 "price": price,
                 "stock": stock,
                 "unit": medicine_doc.get("unit") or "Hộp",
@@ -608,6 +629,7 @@ class ChatMessage(BaseModel):
     content: str
 
 class ChatRequest(BaseModel):
+    user_id: str | None = None
     message: str = ""
     history: list[ChatMessage] = []
     age_group: str | None = None
@@ -740,6 +762,10 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
 
         context = await retrieve_medical_context(rag_query) if rag_query else ""
 
+        # Bước 1.5: Tra cứu lịch sử đơn hàng gần đây của khách (phục vụ hỏi lại "cái hộp hôm trước mua")
+        recent_orders = get_user_recent_orders(req.user_id, limit=5) if req.user_id else []
+        order_history_context = format_recent_orders_context(recent_orders)
+
         # Lấy Rolling Summary nếu user đã đăng nhập và có session_id
         conversation_summary = ""
         if req.user_id and req.session_id:
@@ -753,7 +779,7 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
             except Exception as e:
                 print(f"[AI Service] Không đọc được summary session {req.session_id}: {e}", flush=True)
 
-        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision và hồ sơ y tế chuyên sâu)
+        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision, lịch sử đơn cũ, rolling summary và hồ sơ y tế chuyên sâu)
         history_dicts = [{"role": h.role, "content": h.content} for h in req.history]
         chat_res = await generate_chat_consultation(
             message=req.message or "Tư vấn hình ảnh đính kèm",
@@ -769,6 +795,7 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
             medical_notes=req.medical_notes,
             image_base64=req.image_base64,
             vision_context=vision_context,
+            order_history_context=order_history_context,
             conversation_summary=conversation_summary,
         )
 
@@ -781,12 +808,21 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
             enriched_drugs, req, chat_res.get("warnings") or ""
         )
 
-        reply_text = chat_res.get("message") or "Dược sĩ AI đã tiếp nhận thông tin từ bạn."
-        follow_up = chat_res.get("follow_up_question") or ""
-        disclaimer_text = chat_res.get("disclaimer") or "Lưu ý y tế: Thông tin tư vấn chỉ mang tính tham khảo y khoa."
+        # Bước 5: Chốt chặn 3 luồng nghiệp vụ (Từ chối triệu chứng / Chặn thuốc Rx / Hỗ trợ chốt đơn OTC)
+        intent_type = chat_res.get("intent_type") or "GENERAL_INFO"
+        raw_reply = chat_res.get("message") or "Trợ lý AI đã tiếp nhận thông tin từ anh/chị."
+        safe_drugs, final_checkout_action, safe_reply = enforce_chat_policy_guardrails(
+            intent_type=intent_type,
+            reply_text=raw_reply,
+            filtered_drugs=filtered_drugs,
+            raw_checkout_action=chat_res.get("checkout_action"),
+        )
+
+        follow_up_q = "" if str(intent_type).upper() in ("SYMPTOM_REPORT", "MEDICAL_ADVICE", "RX_REQUEST") else (chat_res.get("follow_up_question") or "")
+        disclaimer_text = chat_res.get("disclaimer") or "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ."
         safe_image_url = _strip_base64_image(req.image_url)
 
-        # Bước 5: Lưu trực tiếp 2 tin nhắn (user + bot) vào MongoDB nếu đã đăng nhập
+        # Bước 6: Lưu trực tiếp 2 tin nhắn (user + bot) vào MongoDB nếu đã đăng nhập
         if req.user_id and req.session_id:
             try:
                 now_ms = int(time.time() * 1000)
@@ -807,10 +843,10 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
                     "session_id": req.session_id,
                     "user_id": req.user_id,
                     "sender": "bot",
-                    "text": reply_text,
-                    "drugs": filtered_drugs,
+                    "text": safe_reply,
+                    "drugs": safe_drugs,
                     "warnings": final_warnings or "",
-                    "follow_up_question": follow_up,
+                    "follow_up_question": follow_up_q,
                     "disclaimer": disclaimer_text,
                     "timestamp": time_str,
                     "created_at": now_ms + 1,
@@ -832,7 +868,7 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
 
                 set_fields: dict[str, Any] = {
                     "updated_at": now_ms + 1,
-                    "last_message_preview": reply_text[:100],
+                    "last_message_preview": safe_reply[:100],
                 }
                 if auto_title:
                     set_fields["title"] = auto_title
@@ -856,11 +892,13 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
 
         return {
             "success": True,
-            "message": reply_text,
-            "reply": reply_text,
-            "drugs": filtered_drugs,
+            "intent_type": intent_type,
+            "message": safe_reply,
+            "reply": safe_reply,
+            "drugs": safe_drugs,
+            "checkout_action": final_checkout_action,
             "warnings": final_warnings,
-            "follow_up_question": follow_up,
+            "follow_up_question": follow_up_q,
             "disclaimer": disclaimer_text,
             "image_url": safe_image_url,
             "vision_summary": vision_context or "",

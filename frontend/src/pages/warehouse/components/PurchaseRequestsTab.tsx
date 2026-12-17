@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from "react";
-import { Search, X, Package, Loader2, Calendar, Eye, ShoppingCart, SendHorizonal } from "lucide-react";
+import { Search, X, Package, Loader2, Calendar, Eye, ShoppingCart, SendHorizonal, Download } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { StatusBadge, PO_STATUS, PR_STATUS } from "./WarehouseConstants";
 import { purchaseRequisitionService } from "../../../services/purchase/purchaseRequisition.service";
 import { purchaseOrderService } from "../../../services/purchase/purchaseOrder.service";
+import { exportPrReport } from "../../../utils/exportPrReport";
 
 export function PurchaseRequestsTab({
   suppliers,
@@ -176,6 +177,19 @@ export function PurchaseRequestsTab({
                           <SendHorizonal size={15} />
                         </button>
                       )}
+                      <button
+                        onClick={() => {
+                          exportPrReport(pr, {
+                            isPurchaseOrder: showingPurchaseOrders,
+                            supplierName: showingPurchaseOrders ? getSupplierName(pr.supplierId) : undefined,
+                          });
+                          onMsg({ type: "success", text: `Đã xuất báo cáo thành công!` });
+                        }}
+                        title="Xuất báo cáo"
+                        className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                      >
+                        <Download size={15} />
+                      </button>
                       <button onClick={() => setDetailPr(pr)} title="Xem chi tiết"
                         className="p-1.5 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg">
                         <Eye size={15} />
@@ -202,7 +216,22 @@ export function PurchaseRequestsTab({
                   </h3>
                   <p className="text-xs mt-0.5"><StatusBadge map={showingPurchaseOrders ? PO_STATUS : PR_STATUS} status={detailPr.status} /></p>
                 </div>
-                <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      exportPrReport(detailPr, {
+                        isPurchaseOrder: showingPurchaseOrders,
+                        supplierName: showingPurchaseOrders ? getSupplierName(detailPr.supplierId) : undefined,
+                      });
+                      onMsg({ type: "success", text: `Đã xuất báo cáo thành công!` });
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-colors"
+                    title="Xuất báo cáo"
+                  >
+                    <Download size={14} /> Xuất báo cáo
+                  </button>
+                  <button onClick={() => setDetailPr(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"><X size={18} /></button>
+                </div>
               </div>
               <div className="p-5 space-y-3 overflow-y-auto flex-1">
                 <div className="grid grid-cols-2 gap-3 text-sm bg-slate-50 p-3 rounded-xl border border-slate-200">

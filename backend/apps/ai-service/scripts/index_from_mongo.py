@@ -331,17 +331,7 @@ def main(recreate: bool = False, limit_records: Optional[int] = None):
         qdrant.delete_collection(collection_name)
         exists = False
 
-    if not exists:
-        print(f"📦 Đang khởi tạo collection mới '{collection_name}' (Cosine 384 dimensions)...")
-        qdrant.create_collection(
-            collection_name=collection_name,
-            vectors_config=VectorParams(size=384, distance=Distance.COSINE)
-        )
-    else:
-        print(f"🔄 Collection '{collection_name}' đã tồn tại -> Chạy chế độ Cập Nhật An Toàn (Idempotent Upsert, Zero-Downtime)")
-
-    # Đảm bảo tạo Payload Index cho các trường lọc chính
-    ensure_collection_indexes(qdrant, collection_name)
+f
 
     print("Bắt đầu quá trình đồng bộ thuốc từ MongoDB sang Qdrant theo lô...")
     # Cohere Embed v2 chấp nhận tối đa 96 text trong 1 request

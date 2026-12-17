@@ -15,7 +15,7 @@ interface ChatInputProps {
 export const ChatInput: React.FC<ChatInputProps> = ({
   onSend,
   disabled = false,
-  placeholder = "Mô tả triệu chứng hoặc gửi ảnh đơn thuốc, vỉ thuốc...",
+  placeholder = "Nhập hoặc nói tên thuốc không kê đơn cần mua, hoặc nhắc đơn cũ...",
 }) => {
   const [text, setText] = useState("");
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
