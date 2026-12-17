@@ -307,3 +307,120 @@ async def validate_drugs_in_inventory(drug_names: list[str], branch_id: str = No
         print(f"DB Validation Error: {e}")
         return {"error": str(e)}
 
+
+def get_orders_collection():
+    """
+    Kết nối tới collection 'orders' trong MongoDB (ưu tiên MONGODB_ORDERS_URI).
+    Dùng để tra cứu nhanh lịch sử đơn hàng gần đây của khách hàng trong luồng AI Assistant.
+    """
+    uri = (
+        os.getenv("MONGODB_ORDERS_URI")
+        or os.getenv("MONGODB_URI")
+        or os.getenv("MONGODB_CONNECTION_STRING")
+    )
+    if not uri:
+        return None
+    try:
+        client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=5000)
+        db_name = None
+        try:
+            default_db = client.get_default_database()
+            if default_db is not None and default_db.name and default_db.name.upper() != "ADMIN":
+                db_name = default_db.name
+        except Exception:
+            pass
+
+        if not db_name:
+            parsed = urlparse(uri)
+            if parsed.path and parsed.path.strip("/"):
+                path_name = parsed.path.strip("/").split("?")[0]
+                if path_name and path_name.upper() != "ADMIN":
+                    db_name = path_name
+
+        if not db_name or db_name.upper() in ["WDP201", "ADMIN"]:
+            db_name = "wdp301_orders"
+
+        return client[db_name]["orders"]
+    except Exception as e:
+        print(f"Lỗi kết nối collection orders: {e}")
+        return None
+
+
+def get_user_recent_orders(user_id: str | None, limit: int = 5) -> list[dict]:
+    """
+    Lấy tối đa `limit` đơn hàng gần nhất của người dùng (kèm danh sách sản phẩm đã mua).
+    Tuân thủ giới hạn .limit() để tránh quá tải bộ nhớ và giữ context gọn nhẹ.
+    """
+    if not user_id or not str(user_id).strip():
+        return []
+
+    safe_limit = max(1, min(int(limit or 5), 20))
+    col = get_orders_collection()
+    if col is None:
+        return []
+
+    try:
+        cursor = (
+            col.find(
+                {"userId": str(user_id).strip()},
+                {
+                    "orderCode": 1,
+                    "createdAt": 1,
+                    "paymentStatus": 1,
+                    "items": 1,
+                    "totalAmount": 1,
+                },
+            )
+            .sort("createdAt", -1)
+            .limit(safe_limit)
+        )
+        orders: list[dict] = []
+        for doc in cursor:
+            raw_items = doc.get("items") or []
+            clean_items = []
+            for it in raw_items:
+                if not isinstance(it, dict):
+                    continue
+                clean_items.append({
+                    "medicineId": str(it.get("medicineId") or ""),
+                    "name": str(it.get("name") or "").strip(),
+                    "quantity": int(it.get("quantity") or 1),
+                    "price": int(it.get("price") or 0),
+                    "unit": str(it.get("unit") or "Hộp"),
+                })
+            if clean_items:
+                orders.append({
+                    "orderCode": doc.get("orderCode"),
+                    "createdAt": str(doc.get("createdAt") or ""),
+                    "paymentStatus": str(doc.get("paymentStatus") or ""),
+                    "totalAmount": int(doc.get("totalAmount") or 0),
+                    "items": clean_items,
+                })
+        return orders
+    except Exception as e:
+        print(f"Lỗi truy vấn lịch sử đơn hàng của user {user_id}: {e}")
+        return []
+
+
+def format_recent_orders_context(orders: list[dict]) -> str:
+    """
+    Định dạng danh sách đơn hàng gần nhất thành văn bản ngắn gọn để đưa vào System Prompt.
+    """
+    if not orders:
+        return "Không có lịch sử đơn hàng trước đó (hoặc khách chưa đăng nhập)."
+
+    lines: list[str] = []
+    for idx, ord_doc in enumerate(orders, start=1):
+        code = ord_doc.get("orderCode") or "N/A"
+        created = (ord_doc.get("createdAt") or "")[:10]
+        items_desc = ", ".join(
+            f"{it['quantity']} {it['unit']} {it['name']} (giá {it['price']:,}đ)"
+            for it in ord_doc.get("items", [])
+            if it.get("name")
+        )
+        if items_desc:
+            lines.append(f"{idx}. Đơn #{code} (ngày {created}): {items_desc}")
+
+    return "\n".join(lines) if lines else "Không có lịch sử đơn hàng trước đó."
+
+

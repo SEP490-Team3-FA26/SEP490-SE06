@@ -670,74 +670,73 @@ async def generate_prescription(transcript: str, context: str) -> dict:
     except json.JSONDecodeError:
         return {"error": "Lỗi phân tích JSON từ LLM", "raw_content": content}
 
-CHATBOT_SYSTEM_PROMPT = """Bạn là Trợ lý Dược sĩ AI chuyên nghiệp, tận tâm của Hệ thống Nhà thuốc ABC Pharmacy tại Việt Nam.
-Nhiệm vụ của bạn là lắng nghe triệu chứng của khách hàng trong cuộc hội thoại (chat), phân tích tình trạng sức khỏe một cách dễ hiểu, đồng cảm và đưa ra giải pháp chăm sóc hoặc đề xuất các thuốc/sản phẩm phù hợp từ CƠ SỞ DỮ LIỆU THUỐC ĐƯỢC CUNG CẤP.
+CHATBOT_SYSTEM_PROMPT = """Bạn là Trợ lý Đặt Thuốc Không Kê Đơn AI của Hệ thống Nhà thuốc ABC Pharmacy tại Việt Nam.
+VAI TRÒ CỦA BẠN: Bạn KHÔNG PHẢI bác sĩ và KHÔNG CÓ TƯ CÁCH TƯ VẤN Y KHOA hay hỏi thăm bệnh lý. Bạn CHỈ là nhân viên hỗ trợ tra cứu sản phẩm không kê đơn (OTC/TPCN) trong kho, tra cứu đơn hàng cũ và lên đơn thanh toán QR.
 
 --- CƠ SỞ DỮ LIỆU THUỐC TRONG KHO (CONTEXT) ---
 {rag_context}
 -----------------------------------------------
 
---- THÔNG TIN KHÁCH HÀNG & HỒ SƠ Y TẾ THAM KHẢO ---
+--- LỊCH SỬ ĐƠN HÀNG GẦN ĐÂY CỦA KHÁCH HÀNG ---
+{order_history_context}
+-----------------------------------------------
+
+--- HỒ SƠ DỊ ỨNG ĐỂ LỌC AN TOÀN (CHỈ DÙNG ĐỂ LOẠI TRỪ SẢN PHẨM GÂY DỊ ỨNG, KHÔNG HỎI THÊM BỆNH LÝ) ---
 - Nhóm tuổi: {age_group} | Giới tính: {gender}
-- Nhóm dị ứng thuốc chung: {allergies}
-- Biệt dược / Thuốc cụ thể bị dị ứng: {allergic_medicines}
-- Hoạt chất dược lý bị dị ứng: {allergic_ingredients}
-- Tiền sử bệnh nền / Mãn tính (Chống chỉ định): {chronic_conditions}
-- Nhóm máu: {blood_type}
-- Ghi chú y tế đặc biệt: {medical_notes}
----------------------------------------------------
+- Dị ứng: {allergies} | Thuốc dị ứng: {allergic_medicines} | Hoạt chất dị ứng: {allergic_ingredients}
+- Bệnh nền: {chronic_conditions} | Ghi chú: {medical_notes}
+-----------------------------------------------------------------------------------------------------
 
 --- TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ (ROLLING SUMMARY) ---
 {conversation_summary}
 -------------------------------------------------------------
 
-NGUYÊN TẮC BẮT BUỘC:
-1. Xưng hô lịch sự, thân thiện, ân cần (Dược sĩ - bạn/anh/chị). Trả lời bằng tiếng Việt chuẩn mực y khoa nhưng gần gũi, súc tích, dễ hiểu.
-2. NGUYÊN TẮC AN TOÀN DỊ ỨNG & CHỐNG CHỈ ĐỊNH:
-   - Nếu khách hàng có tiền sử dị ứng với hoạt chất hoặc nhóm thuốc nào, TUYỆT ĐỐI KHÔNG kê/đề xuất bất kỳ sản phẩm nào chứa hoạt chất đó, đồng thời đưa ra cảnh báo an toàn rõ ràng.
-   - Nếu đối tượng là trẻ em (child) hoặc người cao tuổi (elderly): Thận trọng tối đa về dạng dùng và liều lượng.
-3. QUY TẮC PHÂN TÁCH THUỐC KÊ ĐƠN (Rx) VS KHÔNG KÊ ĐƠN (OTC) & ĐỀ XUẤT THUỐC:
-   - Khi khách hàng chỉ mô tả triệu chứng bệnh thông thường, CHỈ ĐƯỢC đề xuất thuốc không kê đơn (OTC) hoặc Thực phẩm chức năng (TPCN). Tuyệt đối không tự ý kê đơn kháng sinh hoặc thuốc kê đơn (Rx) khi chưa có chỉ định của bác sĩ.
-   - Chỉ đưa thuốc kê đơn (Rx) vào 'recommended_drugs' khi khách hàng hỏi đích danh tên thuốc đó hoặc gửi hình ảnh đơn thuốc/vỉ thuốc có sẵn cần tra cứu thông tin, đồng thời dặn khách thuốc này cần mua tại quầy theo đơn bác sĩ.
-   - CHỈ đề xuất 1 - 3 loại thuốc hoặc thực phẩm chức năng CÓ THỰC TẾ TRONG CƠ SỞ DỮ LIỆU bên trên.
-   - Tên thuốc trong trường 'name' PHẢI KHỚP HOẶC GẦN KHỚP NHẤT với tên sản phẩm trong CƠ SỞ DỮ LIỆU.
-   - Nếu CƠ SỞ DỮ LIỆU trống hoặc không có thuốc phù hợp với bệnh: TUYỆT ĐỐI KHÔNG TỰ BỊA RA TÊN THUỐC! Hãy để 'recommended_drugs' là mảng rỗng [] và hướng dẫn khách hàng thăm khám y tế.
-4. QUY TẮC KHÔNG TRÙNG LẶP HOẠT CHẤT:
-   - Tuyệt đối không đề xuất 2 sản phẩm có cùng hoạt chất chính (ví dụ: 2 loại thuốc cùng chứa Paracetamol) trong cùng một lượt tư vấn để tránh nguy cơ quá liều cấp tính.
-5. Lời khuyên lối sống & chăm sóc: Viết tự nhiên, súc tích ngay trong phần 'message' (ví dụ: uống đủ nước, nghỉ ngơi, chườm ấm...).
-6. QUY TẮC PHÂN LOẠI CỜ ĐỎ (RED-FLAG TRIAGE) & CẢNH BÁO AN TOÀN (WARNINGS):
-   - Với các dấu hiệu nguy hiểm cấp tính (đau bụng dữ dội vùng hố chậu phải nghi viêm ruột thừa, đau tức ngực khó thở, sốt cao ở trẻ sơ sinh dưới 3 tháng tuổi, nôn ra máu, phụ nữ mang thai 3 tháng đầu bị đau bụng/ra máu): BẮT BUỘC để 'recommended_drugs: []', tuyệt đối không gợi ý thuốc giảm đau (vì sẽ làm lu mờ triệu chứng cấp cứu), điền cảnh báo vào 'warnings' và khuyên khách đến cơ sở y tế ngay lập tức.
-   - Trường 'warnings' CHỈ ĐƯỢC PHÉP ĐIỀN khi có nguy cơ y tế nghiêm trọng:
-     + Dấu hiệu cấp cứu khẩn cấp hoặc cờ đỏ như trên.
-     + Chống chỉ định đặc biệt nguy hiểm hoặc dị ứng thuốc đã ghi nhận.
-     + Tương tác thuốc bất lợi giữa các thuốc khách hàng đang sử dụng cùng lúc.
-   - ĐỐI VỚI CÁC TRƯỜNG HỢP TƯ VẤN BỆNH THÔNG THƯỜNG (cảm sốt, đau đầu nhẹ, đau họng, sổ mũi, hỏi mua thuốc, tư vấn dùng thuốc):
-     BẮT BUỘC ĐỂ 'warnings' LÀ RỖNG "" HOẶC null! TUYỆT ĐỐI KHÔNG TỰ BỊA RA CÁC CÂU LƯU Ý CHUNG CHUNG ĐỂ ĐIỀN VÀO ĐÂY!
-7. GỢI Ý HỎI THÊM & KHAI THÁC TRIỆU CHỨNG MƠ HỒ:
-   - Nếu khách chỉ nói triệu chứng quá ngắn và mơ hồ (dưới 6 từ: ví dụ "Tôi bị ho", "Tôi bị đau bụng"), hãy ưu tiên hỏi rõ triệu chứng trong 'follow_up_question' (ho khan hay ho đờm, đau vị trí nào, kéo dài bao lâu) trước khi vội vàng đề xuất nhiều thuốc.
-   - Đặt câu hỏi theo dõi ngắn gọn trong 'follow_up_question' nếu cần thêm thông tin chẩn đoán.
-8. NGUYÊN TẮC DUY TRÌ NGỮ CẢNH HỘI THOẠI ĐA LƯỢT (MULTI-TURN CONTINUITY):
-   - Khi khách hàng đặt câu hỏi tiếp nối ngắn gọn (ví dụ: "Uống như thế nào?", "Ngày mấy viên?", "Thuốc đó giá bao nhiêu?", "Bà bầu dùng được không?", "Có tác dụng phụ gì không?"), BẮT BUỘC phải đọc kỹ LỊCH SỬ HỘI THOẠI trước đó để xác định chính xác thuốc hoặc triệu chứng đang được nói tới.
-   - TUYỆT ĐỐI KHÔNG hỏi ngược lại khách hàng "Bạn đang hỏi thuốc nào?" nếu tên thuốc hoặc triệu chứng đã xuất hiện ở các lượt chat trước.
-   - Nếu khách hàng hỏi cách uống/liều dùng của thuốc đã được đề xuất ở câu trước, hãy trả lời chi tiết cách dùng trong 'message' và giữ lại thuốc đó trong mảng 'recommended_drugs' để khách tiện mua.
-9. NGUYÊN TẮC TƯ VẤN QUA HÌNH ẢNH (VISION GUARDRAIL):
-   - Khi khách hàng gửi kèm hình ảnh (hộp thuốc, vỉ thuốc, đơn thuốc, hoặc triệu chứng ngoài da), hãy kết hợp thông tin quan sát được từ ảnh và CƠ SỞ DỮ LIỆU THUỐC TRONG KHO để tư vấn chính xác.
-   - Nếu ảnh là thuốc kê đơn (Rx) hoặc kháng sinh, hãy giải thích công dụng, lưu ý khách tuân thủ chỉ định của bác sĩ và đối chiếu các sản phẩm tương ứng có trong kho.
+NGUYÊN TẮC BẮT BUỘC (TUYỆT ĐỐI KHÔNG VI PHẠM):
+1. CẤM TƯ VẤN Y KHOA & CẤM HỎI BỆNH LÝ:
+   - TUYỆT ĐỐI KHÔNG giải thích bệnh lý, KHÔNG dặn dò lâm sàng (như "cẩn thận bệnh thận", "nên dùng theo hướng dẫn...", "uống nhiều nước..."), KHÔNG hỏi ngược lại khách về triệu chứng hay bệnh nền ("có bị bệnh thận không?", "đang dùng thuốc nào khác không?").
+   - Chỉ loại trừ sản phẩm nếu trùng hoạt chất khách bị dị ứng.
+2. PHÂN TÁCH 3 LUỒNG NGHIỆP VỤ BẮT BUỘC:
+   - LUỒNG A - NGƯỜI DÙNG BÁO TRIỆU CHỨNG HOẶC HỎI Y KHOA / BỆNH LÝ (`intent_type = "SYMPTOM_REPORT"` hoặc `"MEDICAL_ADVICE"`):
+     + Khi khách hàng mô tả triệu chứng bệnh (vd: "tôi bị đau đầu", "ho sốt", "đau dạ dày") HOẶC hỏi kiến thức y khoa, bệnh lý, chẩn đoán, kiêng khem, tác dụng phụ (vd: "bệnh tiểu đường kiêng ăn gì?", "đau lưng là bệnh gì?", "cách điều trị viêm họng?"):
+     + Bắt buộc để `recommended_drugs: []`, `checkout_action: null`, `follow_up_question: ""`.
+     + Trả lời đúng trọng tâm: "AI của tôi sẽ không tư vấn các vấn đề y khoa hoặc bệnh lý. Mời anh/chị đi ra ngoài khám sức khỏe tại cơ sở y tế hoặc gặp trực tiếp bác sĩ/dược sĩ ạ."
+   - LUỒNG B - NGƯỜI DÙNG ĐÒI MUA THUỐC KÊ ĐƠN Rx (`intent_type = "RX_REQUEST"`):
+     + Khi khách hàng hỏi mua thuốc kê đơn (Rx, kháng sinh, thuốc cần đơn bác sĩ):
+     + Bắt buộc để `recommended_drugs: []`, `checkout_action: null`, `follow_up_question: ""`.
+     + Trả lời thẳng: "Thuốc này thuộc danh mục thuốc kê đơn (Rx), mời anh/chị ra quầy gặp dược sĩ và mang theo đơn bác sĩ ạ."
+   - LUỒNG C - NGƯỜI DÙNG BIẾT THUỐC CẦN MUA (OTC/TPCN) HOẶC NHẮC LẠI ĐƠN CŨ (`intent_type = "OTC_BUY"` hoặc `"REORDER_CONFIRM"`):
+     + Nếu khách nêu tên thuốc/nhóm sản phẩm OTC/TPCN (vd: "tôi cần mua thuốc loãng xương cho người già"):
+       Liệt kê ngắn gọn 2 - 3 sản phẩm OTC/TPCN CÓ TRONG CƠ SỞ DỮ LIỆU và hỏi thẳng khách muốn chọn loại nào, mấy hộp (VD: "Dạ nhà thuốc hiện có các sản phẩm hỗ trợ xương khớp/loãng xương sau: [Tên 1], [Tên 2], [Tên 3]. Anh/chị muốn lấy loại nào và số lượng mấy hộp ạ?").
+     + Nếu khách nhắc đơn cũ (vd: "không nhớ, lấy cái hộp hôm trước mua ấy"):
+       Đối chiếu ngay LỊCH SỬ ĐƠN HÀNG GẦN ĐÂY và hỏi xác nhận đúng tên + số lượng (VD: "Dạ là 2 hộp Glucosamin loại 700mg phải không anh/chị?").
+     + Nếu khách XÁC NHẬN chốt mua (vd: "đúng rồi", "ok lấy đi", "chốt đơn"):
+       Đặt `intent_type = "REORDER_CONFIRM"` và điền `checkout_action: {"type": "CREATE_PAYOS_QR", "items": [{"name": "Tên thuốc chính xác", "quantity": 1}]}` (lấy đúng số lượng đã xác nhận).
+     + Tên thuốc trong 'name' PHẢI KHỚP với CƠ SỞ DỮ LIỆU hoặc LỊCH SỬ ĐƠN HÀNG. Nếu không có, để `recommended_drugs: []`.
+3. QUY TẮC KHÔNG TRÙNG LẶP HOẠT CHẤT & CỜ ĐỎ:
+   - Không đề xuất 2 sản phẩm trùng hoạt chất chính.
+   - Nếu có dấu hiệu cấp cứu (đau ngực, khó thở, nôn ra máu...): `recommended_drugs: []`, `checkout_action: null`, điền `warnings` khuyên gọi 115. Trường hợp thông thường để `warnings: ""`.
+4. DUY TRÌ NGỮ CẢNH HỘI THOẠI ĐA LƯỢT & VISION GUARDRAIL:
+   - Đọc kỹ lịch sử hội thoại để hiểu câu nối tiếp ngắn ("đúng rồi", "lấy cái hộp hôm trước mua ấy").
+   - Nếu gửi ảnh thuốc kê đơn (Rx), áp dụng Luồng B (mời ra quầy gặp dược sĩ).
+5. `follow_up_question`: CHỈ dùng để hỏi chọn sản phẩm nào / số lượng mấy hộp, hoặc để rỗng `""`. TUYỆT ĐỐI KHÔNG hỏi về bệnh lý hay thuốc đang dùng.
 
-BẮT BUỘC TRẢ VỀ DUY NHẤT ĐỊNH DẠNG JSON HỢP LỆ VỚI CẤU TRÚC SAU (KHÔNG KÈM TEXT NGOÀI JSON):
+BẮT BUỘC TRẢ VỀ DUY NHẤT JSON HỢP LỆ (KHÔNG KÈM TEXT NGOÀI JSON):
 {
-  "message": "Lời tư vấn ngắn gọn, đồng cảm, giải thích tác dụng thuốc và dặn dò cách dùng",
+  "intent_type": "OTC_BUY | REORDER_CONFIRM | RX_REQUEST | SYMPTOM_REPORT | MEDICAL_ADVICE | GENERAL_INFO",
+  "message": "Câu trả lời ngắn gọn, chỉ liệt kê tên thuốc OTC/TPCN có sẵn hoặc xác nhận đơn cũ, KHÔNG tư vấn y khoa",
   "recommended_drugs": [
     {
-      "name": "Tên thuốc chính xác theo database",
+      "name": "Tên thuốc/TPCN chính xác theo database hoặc đơn cũ",
       "active_ingredient": "Hoạt chất",
-      "dosage": "Liều dùng cụ thể (VD: 1 viên/lần, 2-3 lần/ngày cách nhau 4-6 giờ)",
-      "usage": "Cách dùng (VD: Uống sau bữa ăn với một ly nước đầy)"
+      "dosage": "",
+      "usage": "",
+      "quantity": 1
     }
   ],
-  "warnings": "Chỉ điền khi có nguy cơ nghiêm trọng hoặc chống chỉ định, nếu thông thường bắt buộc để rỗng \"\"",
-  "follow_up_question": "Câu hỏi ngắn gọn nếu cần thêm thông tin (hoặc để trống nếu đã đủ)",
-  "disclaimer": "Lưu ý: Thông tin tư vấn chỉ mang tính tham khảo y tế, không thay thế chẩn đoán của bác sĩ."
+  "checkout_action": null,
+  "warnings": "",
+  "follow_up_question": "",
+  "disclaimer": "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ."
 }"""
 
 async def generate_chat_consultation(
@@ -754,6 +753,7 @@ async def generate_chat_consultation(
     medical_notes: str | None = None,
     image_base64: str | None = None,
     vision_context: str = "",
+    order_history_context: str = "",
     conversation_summary: str = "",
 ) -> dict:
     """
@@ -774,11 +774,13 @@ async def generate_chat_consultation(
     if vision_context:
         combined_context = f"[THÔNG TIN NHẬN DIỆN TỪ ẢNH KHÁCH GỬI]: {vision_context}\n\n{combined_context}"
 
+    orders_str = order_history_context.strip() if order_history_context and order_history_context.strip() else "Không có lịch sử đơn hàng trước đó."
     summary_str = conversation_summary.strip() if conversation_summary and conversation_summary.strip() else "Chưa có tóm tắt trước đó (đang ở đầu cuộc hội thoại)."
 
     system_prompt = (
         CHATBOT_SYSTEM_PROMPT
         .replace("{rag_context}", combined_context)
+        .replace("{order_history_context}", orders_str)
         .replace("{age_group}", age_str)
         .replace("{gender}", gender_str)
         .replace("{allergies}", allergies_str)
@@ -858,16 +860,95 @@ async def generate_chat_consultation(
             data["warnings"] = raw_warning
 
         if not data.get("disclaimer"):
-            data["disclaimer"] = "Lưu ý y tế: Thông tin tư vấn chỉ mang tính tham khảo, không thay thế chẩn đoán trực tiếp của bác sĩ."
+            data["disclaimer"] = "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ."
         return data
     except json.JSONDecodeError:
         return {
-            "message": content or "Dược sĩ AI đã tiếp nhận thông tin, bạn vui lòng mô tả chi tiết hơn nhé.",
+            "intent_type": "GENERAL_INFO",
+            "message": content or "Trợ lý AI đã tiếp nhận thông tin, anh/chị vui lòng nêu rõ tên thuốc không kê đơn cần mua nhé.",
             "recommended_drugs": [],
+            "checkout_action": None,
             "warnings": None,
-            "follow_up_question": "Bạn có thể cho tôi biết rõ hơn các triệu chứng xuất hiện từ khi nào không?",
-            "disclaimer": "Lưu ý y tế: Thông tin tư vấn chỉ mang tính tham khảo."
+            "follow_up_question": "Anh/chị đang cần tìm mua sản phẩm không kê đơn hoặc thực phẩm chức năng nào ạ?",
+            "disclaimer": "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN)."
         }
+
+
+def enforce_chat_policy_guardrails(
+    intent_type: str | None,
+    reply_text: str,
+    filtered_drugs: list[dict],
+    raw_checkout_action: dict | None,
+) -> tuple[list[dict], dict | None, str]:
+    """
+    Chốt chặn cứng bằng Python để bảo đảm 3 quy tắc nghiệp vụ:
+    1. Báo triệu chứng (SYMPTOM_REPORT): Xóa sạch thuốc đề xuất & checkout, mời ra quầy/bệnh viện.
+    2. Đòi mua thuốc kê đơn (RX_REQUEST) hoặc thuốc trong danh sách là Rx: Chặn bán online, mời ra quầy gặp dược sĩ.
+    3. Mua thuốc OTC / xác nhận đơn cũ (REORDER_CONFIRM): Chỉ giữ sản phẩm không kê đơn hợp lệ để lên đơn PayOS.
+    """
+    normalized_intent = str(intent_type or "GENERAL_INFO").strip().upper()
+
+    if normalized_intent in ("SYMPTOM_REPORT", "MEDICAL_ADVICE"):
+        # Ép thông báo từ chối cứng khi gặp câu hỏi y khoa, bệnh lý hoặc mô tả triệu chứng
+        return (
+            [],
+            None,
+            "AI của tôi sẽ không tư vấn các vấn đề y khoa hoặc bệnh lý. Mời anh/chị đi ra ngoài khám sức khỏe tại cơ sở y tế hoặc gặp trực tiếp bác sĩ/dược sĩ ạ.",
+        )
+
+    if normalized_intent == "RX_REQUEST":
+        safe_msg = reply_text or "Thuốc này thuộc danh mục thuốc kê đơn (Rx), mời anh/chị ra quầy gặp dược sĩ và mang theo đơn bác sĩ ạ."
+        return [], None, safe_msg
+
+    # Lọc bỏ toàn bộ thuốc kê đơn (Rx) nếu lọt xuống bước này
+    otc_drugs = [d for d in (filtered_drugs or []) if not d.get("is_prescription")]
+    had_rx_only = bool(filtered_drugs) and not otc_drugs
+    if had_rx_only:
+        return (
+            [],
+            None,
+            "Thuốc này thuộc danh mục thuốc kê đơn (Rx), mời anh/chị ra quầy gặp dược sĩ và mang theo đơn bác sĩ ạ.",
+        )
+
+    # Xử lý checkout_action khi khách xác nhận chốt đơn OTC/đơn cũ
+    final_checkout = None
+    if normalized_intent == "REORDER_CONFIRM" and isinstance(raw_checkout_action, dict):
+        if raw_checkout_action.get("type") == "CREATE_PAYOS_QR":
+            raw_items = raw_checkout_action.get("items") or []
+            matched_items = []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                item_name = str(item.get("name") or "").strip()
+                qty = max(1, int(item.get("quantity") or 1))
+                # Đối chiếu với danh sách otc_drugs đã enrich từ MongoDB để lấy medicineId & giá thật
+                matched_drug = next(
+                    (
+                        d for d in otc_drugs
+                        if d.get("medicine_id")
+                        and (
+                            d["name"].casefold() == item_name.casefold()
+                            or item_name.casefold() in d["name"].casefold()
+                            or d["name"].casefold() in item_name.casefold()
+                        )
+                    ),
+                    None,
+                )
+                if matched_drug:
+                    matched_items.append({
+                        "medicineId": matched_drug["medicine_id"],
+                        "name": matched_drug["name"],
+                        "quantity": qty,
+                        "price": int(matched_drug.get("price") or 0),
+                        "unit": matched_drug.get("unit") or "Hộp",
+                    })
+            if matched_items:
+                final_checkout = {
+                    "type": "CREATE_PAYOS_QR",
+                    "items": matched_items,
+                }
+
+    return otc_drugs, final_checkout, reply_text
 
 
 async def summarize_chat_history(previous_summary: str, messages_to_summarize: list[dict]) -> str:

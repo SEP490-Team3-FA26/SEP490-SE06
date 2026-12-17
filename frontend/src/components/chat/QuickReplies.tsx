@@ -8,12 +8,10 @@ interface QuickRepliesProps {
 }
 
 const DEFAULT_OPTIONS = [
-  "Tôi bị đau đầu, chóng mặt",
-  "Sốt nhẹ kèm ho, đau rát họng",
-  "Đau dạ dày, ợ chua sau ăn",
-  "Dị ứng thời tiết, ngứa da",
-  "Mệt mỏi, cần bổ sung Vitamin",
-  "Cảm cúm, nghẹt mũi và hắt hơi",
+  "Tìm thuốc hỗ trợ loãng xương cho người già",
+  "Lấy lại hộp thuốc hôm trước tôi đã mua",
+  "Tìm thực phẩm chức năng bổ sung Vitamin",
+  "Kiểm tra đơn hàng cần mua lại",
 ];
 
 export const QuickReplies: React.FC<QuickRepliesProps> = ({
@@ -27,7 +25,7 @@ export const QuickReplies: React.FC<QuickRepliesProps> = ({
     <div className="w-full">
       <div className="flex items-center gap-1.5 mb-2 px-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
         <Sparkles size={11} className="text-amber-500" />
-        <span>Gợi ý triệu chứng nhanh:</span>
+        <span>Gợi ý yêu cầu nhanh:</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {(safeOptions || []).map((opt, idx) => (
