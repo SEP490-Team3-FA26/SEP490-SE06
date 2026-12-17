@@ -26,12 +26,12 @@ export interface RelocateBinModalProps {
 }
 
 const ZONE_OPTIONS = [
-  { value: "A", label: "Khu A — Thuốc Kháng Sinh & Kháng Viêm" },
-  { value: "B", label: "Khu B — Thuốc Tim Mạch & Huyết Áp" },
-  { value: "C", label: "Khu C — Thuốc Tiêu Hóa & Gan Mật" },
-  { value: "D", label: "Khu D — Thuốc Hô Hấp & Cảm Cúm" },
-  { value: "E", label: "Khu E — Dược Phẩm Chăm Sóc & Da Liễu" },
-  { value: "F", label: "Khu F — Thiết Bị & Vật Tư Y Tế" },
+  { value: "A", label: "Khu A — Kháng sinh & Kháng khuẩn" },
+  { value: "B", label: "Khu B — Hạ sốt, Giảm đau & Hô hấp" },
+  { value: "C", label: "Khu C — Tim mạch, Tiểu đường & Huyết áp" },
+  { value: "D", label: "Khu D — Tiêu hóa, Dạ dày & Gan mật" },
+  { value: "E", label: "Khu E — TPCN, Vitamin & Da liễu" },
+  { value: "F", label: "Khu F — Thần kinh, Cơ xương khớp & TBYT" },
   { value: "RESERVE", label: "📦 Khu Dự Trữ (Lưu Trữ Đệm Dự Phòng)" },
 ];
 

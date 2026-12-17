@@ -2,12 +2,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { RpcException } from '@nestjs/microservices';
+import { of, throwError } from 'rxjs';
 import { PayrollService } from '../../apps/user-service/src/payroll.service';
 import { Payroll, PayrollStatus } from '../../apps/user-service/src/schemas/payroll.schema';
 import { Attendance } from '../../apps/user-service/src/schemas/attendance.schema';
 import { User } from '../../apps/auth-service/src/auth/user.schema';
 import { StaffCertificate, CertificateStatus } from '../../apps/user-service/src/schemas/staff-certificate.schema';
-import { SalesOrder } from '../../apps/inventory-service/src/sales/schemas/sales-order.schema';
 
 describe('PayrollService (Unit & Security Tests)', () => {
   let service: PayrollService;
@@ -31,8 +31,11 @@ describe('PayrollService (Unit & Security Tests)', () => {
     find: jest.fn(),
   };
 
-  const mockSalesOrderModel: any = {
-    find: jest.fn(),
+  const mockInventoryClient: any = {
+    send: jest.fn(),
+    emit: jest.fn(),
+    subscribeToResponseOf: jest.fn(),
+    connect: jest.fn().mockResolvedValue(undefined),
   };
 
   beforeEach(async () => {
@@ -45,7 +48,7 @@ describe('PayrollService (Unit & Security Tests)', () => {
         { provide: getModelToken(Attendance.name), useValue: mockAttendanceModel },
         { provide: getModelToken(User.name), useValue: mockUserModel },
         { provide: getModelToken(StaffCertificate.name), useValue: mockCertificateModel },
-        { provide: getModelToken(SalesOrder.name), useValue: mockSalesOrderModel },
+        { provide: 'INVENTORY_SERVICE', useValue: mockInventoryClient },
       ],
     }).compile();
 
@@ -214,15 +217,12 @@ describe('PayrollService (Unit & Security Tests)', () => {
         }),
       });
 
-      // 5. Sales orders: Doanh số cá nhân 50.000.000 VNĐ -> Hoa hồng 1% = 500.000 VNĐ
-      mockSalesOrderModel.find.mockReturnValue({
-        lean: () => ({
-          exec: jest.fn().mockResolvedValue([
-            { totalAmount: 30000000, soldBy: mockEmp.fullName },
-            { totalAmount: 20000000, soldBy: mockEmp.fullName },
-          ]),
+      // 5. Doanh số POS cá nhân 50.000.000 VNĐ lấy từ inventory-service qua Kafka -> Hoa hồng 1% = 500.000 VNĐ
+      mockInventoryClient.send.mockReturnValue(
+        of({
+          '507f1f77bcf86cd799439011': 50000000,
         }),
-      });
+      );
 
       mockPayrollModel.findOneAndUpdate.mockReturnValue({
         lean: () => ({
@@ -306,9 +306,7 @@ describe('PayrollService (Unit & Security Tests)', () => {
         }),
       });
 
-      mockSalesOrderModel.find.mockReturnValue({
-        lean: () => ({ exec: jest.fn().mockResolvedValue([]) }),
-      });
+      mockInventoryClient.send.mockReturnValue(of({}));
 
       mockPayrollModel.findOneAndUpdate.mockReturnValue({
         lean: () => ({ exec: jest.fn().mockResolvedValue({ success: true }) }),
@@ -341,6 +339,103 @@ describe('PayrollService (Unit & Security Tests)', () => {
       // CCHN định mức 2.600.000 / 26 ca * 1 ca = 100.000 đ
       expect(itemDup.certificateAllowance).toBe(100000);
       expect(itemDup.penalties).toBe(50000);
+    });
+  });
+
+  describe('Kafka POS Revenue Integration (Loại bỏ truy cập chéo DB salesorders)', () => {
+    const setupEmployeesMock = (employees: any[]) => {
+      mockPayrollModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+      mockUserModel.find.mockReturnValue({ lean: () => ({ exec: jest.fn().mockResolvedValue(employees) }) });
+      mockAttendanceModel.find.mockReturnValue({ lean: () => ({ exec: jest.fn().mockResolvedValue([]) }) });
+      mockCertificateModel.find.mockReturnValue({ lean: () => ({ exec: jest.fn().mockResolvedValue([]) }) });
+      mockPayrollModel.findOneAndUpdate.mockReturnValue({
+        lean: () => ({ exec: jest.fn().mockResolvedValue({ success: true }) }),
+      });
+    };
+
+    describe('[Normal Values] Tổng hợp 1 lần qua Kafka cho nhiều nhân viên', () => {
+      it('Gửi đúng payload nhận diện trùng tên và tính hoa hồng 1% cho từng nhân viên chỉ với 1 lần gọi Kafka', async () => {
+        setupEmployeesMock([
+          { _id: '507f1f77bcf86cd799439031', fullName: 'Dược sĩ An', role: 'pharmacist', baseSalary: 7500000 },
+          { _id: '507f1f77bcf86cd799439032', fullName: 'Dược sĩ Bình', role: 'pharmacist', baseSalary: 7500000 },
+          { _id: '507f1f77bcf86cd799439033', fullName: 'Dược sĩ Bình', role: 'pharmacist', baseSalary: 7500000 },
+        ]);
+        mockInventoryClient.send.mockReturnValue(
+          of({
+            '507f1f77bcf86cd799439031': 100000000,
+            '507f1f77bcf86cd799439032': 25000000,
+          }),
+        );
+
+        await service.calculateMonthlyPayroll({
+          branchId: 'BR-001',
+          month: 12,
+          year: 2026,
+          requesterBranchId: 'BR-001',
+          requesterRole: 'branch',
+        });
+
+        expect(mockInventoryClient.send).toHaveBeenCalledTimes(1);
+        expect(mockInventoryClient.send).toHaveBeenCalledWith(
+          'inventory.sale.revenue_by_staff',
+          expect.objectContaining({
+            branchId: 'BR-001',
+            employees: [
+              { empId: '507f1f77bcf86cd799439031', fullName: 'Dược sĩ An', isUniqueNameInBranch: true },
+              { empId: '507f1f77bcf86cd799439032', fullName: 'Dược sĩ Bình', isUniqueNameInBranch: false },
+              { empId: '507f1f77bcf86cd799439033', fullName: 'Dược sĩ Bình', isUniqueNameInBranch: false },
+            ],
+          }),
+        );
+        const saved = mockPayrollModel.findOneAndUpdate.mock.calls[0][1].$set;
+        expect(saved.items[0].personalSalesRevenue).toBe(100000000);
+        expect(saved.items[0].commissionAmount).toBe(1000000);
+        expect(saved.items[1].commissionAmount).toBe(250000);
+        expect(saved.items[2].commissionAmount).toBe(0);
+      });
+    });
+
+    describe('[Boundary Values] Doanh số biên bằng 0 hoặc làm tròn đơn vị', () => {
+      it('Trả về hoa hồng 0 khi inventory-service báo doanh số bằng 0', async () => {
+        setupEmployeesMock([
+          { _id: '507f1f77bcf86cd799439041', fullName: 'Dược sĩ Biên', role: 'pharmacist', baseSalary: 7500000 },
+        ]);
+        mockInventoryClient.send.mockReturnValue(of({ '507f1f77bcf86cd799439041': 0 }));
+
+        await service.calculateMonthlyPayroll({
+          branchId: 'BR-001',
+          month: 1,
+          year: 2026,
+          requesterBranchId: 'BR-001',
+          requesterRole: 'branch',
+        });
+
+        const saved = mockPayrollModel.findOneAndUpdate.mock.calls[0][1].$set;
+        expect(saved.items[0].personalSalesRevenue).toBe(0);
+        expect(saved.items[0].commissionAmount).toBe(0);
+      });
+    });
+
+    describe('[Abnormal Values] Sự cố Kafka hoặc timeout từ inventory-service', () => {
+      it('Không làm sập quá trình tính lương mà fallback hoa hồng về 0 khi Kafka inventory-service lỗi', async () => {
+        setupEmployeesMock([
+          { _id: '507f1f77bcf86cd799439051', fullName: 'Dược sĩ Dự Phòng', role: 'pharmacist', baseSalary: 7500000 },
+        ]);
+        mockInventoryClient.send.mockReturnValue(throwError(() => new Error('Kafka timeout')));
+
+        await service.calculateMonthlyPayroll({
+          branchId: 'BR-001',
+          month: 2,
+          year: 2026,
+          requesterBranchId: 'BR-001',
+          requesterRole: 'branch',
+        });
+
+        expect(mockPayrollModel.findOneAndUpdate).toHaveBeenCalled();
+        const saved = mockPayrollModel.findOneAndUpdate.mock.calls[0][1].$set;
+        expect(saved.items[0].personalSalesRevenue).toBe(0);
+        expect(saved.items[0].commissionAmount).toBe(0);
+      });
     });
   });
 });

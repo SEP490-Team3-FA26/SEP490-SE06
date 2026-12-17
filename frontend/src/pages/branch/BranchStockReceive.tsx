@@ -28,10 +28,11 @@ function getBranchUserFromToken() {
     return {
       branchId: payload.branchId || null,
       fullName: payload.fullName || "Quản lý Chi Nhánh",
+      role: (payload.role || "").toLowerCase(),
     };
   } catch (error) {
     console.error("Không thể đọc thông tin chi nhánh từ token:", error);
-    return { branchId: null, fullName: "Quản lý Chi Nhánh" };
+    return { branchId: null, fullName: "Quản lý Chi Nhánh", role: "" };
   }
 }
 
@@ -53,11 +54,12 @@ export function BranchStockReceive() {
   const fetchTransfers = useCallback(async () => {
     setLoading(true);
     try {
-      if (!currentUser.branchId) {
+      const isDirectorRole = ["director", "head_branch", "admin"].includes(currentUser.role || "");
+      if (!currentUser.branchId && !isDirectorRole) {
         throw new Error("Tài khoản chưa được gán chi nhánh. Vui lòng đăng nhập lại hoặc liên hệ quản trị viên.");
       }
 
-      const data = await stockTransferService.getStockTransfers(undefined, currentUser.branchId);
+      const data = await stockTransferService.getStockTransfers(undefined, currentUser.branchId || undefined);
       setTransfers(data);
     } catch (err: any) {
       console.error("Lỗi khi tải danh sách phiếu chuyển kho:", err);

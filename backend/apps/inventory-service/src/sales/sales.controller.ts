@@ -88,12 +88,15 @@ export class SalesController {
   }
 
   @MessagePattern('inventory.sale.report')
-  async getRevenueReportData(@Payload() data: { branchId: string; period: string; date: string }) {
+  async getRevenueReportData(@Payload() data: { branchId: string; period: string; date: string; summaryOnly?: boolean }) {
     try {
-      return await this.salesService.getRevenueReportData(data.branchId, data.period, data.date);
+      return await this.salesService.getRevenueReportData(data.branchId, data.period, data.date, data.summaryOnly);
     } catch (error) {
       if (error instanceof RpcException) throw error;
-      throw new RpcException(error.message || 'Lỗi hệ thống khi lấy báo cáo doanh thu');
+      throw new RpcException({
+        message: error.message || 'Lỗi hệ thống khi lấy báo cáo doanh thu',
+        statusCode: 500,
+      });
     }
   }
 
@@ -114,6 +117,28 @@ export class SalesController {
     } catch (error) {
       if (error instanceof RpcException) throw error;
       throw new RpcException(error.message || 'Lỗi hệ thống khi lấy báo cáo hiệu suất');
+    }
+  }
+
+  // Tổng hợp doanh số bán hàng POS theo nhân viên phục vụ tính hoa hồng bảng lương
+  @MessagePattern('inventory.sale.revenue_by_staff')
+  async getStaffSalesRevenue(@Payload() data: any) {
+    try {
+      return await this.salesService.getStaffSalesRevenue(data);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ statusCode: 500, message: error.message || 'Lỗi tổng hợp doanh số nhân viên POS' });
+    }
+  }
+
+  // Tổng hợp dữ liệu mua hàng tại quầy POS 12 tháng phục vụ phân cụm khách hàng RFM
+  @MessagePattern('inventory.sale.rfm_aggregate_12m')
+  async aggregateSalesOrdersForRfm(@Payload() data?: any) {
+    try {
+      return await this.salesService.aggregateSalesOrdersForRfm(data);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ statusCode: 500, message: error.message || 'Lỗi tổng hợp dữ liệu RFM POS' });
     }
   }
 }

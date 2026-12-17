@@ -169,3 +169,5 @@ export class Order extends Document {
   updatedAt?: Date;
 }
 export const OrderSchema = SchemaFactory.createForClass(Order);
+// Đánh index giảm dần theo thời gian tạo để tối ưu sắp xếp và phân trang
+OrderSchema.index({ createdAt: -1 });

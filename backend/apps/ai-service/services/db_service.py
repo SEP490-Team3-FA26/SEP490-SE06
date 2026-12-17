@@ -5,19 +5,37 @@ from bson import ObjectId
 
 from urllib.parse import urlparse
 
+# Bộ nhớ đệm singleton cho MongoClient theo URI để tránh tạo kết nối mới trên mỗi request
+_mongo_clients: dict[str, pymongo.MongoClient] = {}
+
+
+def _get_cached_mongo_client(uri: str) -> pymongo.MongoClient:
+    """Lấy hoặc khởi tạo MongoClient singleton dùng chung cho toàn service."""
+    client = _mongo_clients.get(uri)
+    if client is None:
+        client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=5000)
+        _mongo_clients[uri] = client
+    return client
+
+
 def get_mongo_db():
+    """Trả về đối tượng database MongoDB cấu hình tường minh qua biến môi trường hoặc URI."""
     uri = os.getenv("MONGODB_INVENTORY_URI") or os.getenv("MONGODB_URI") or os.getenv("MONGODB_CONNECTION_STRING")
     if not uri:
         return None
     try:
-        client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=5000)
-        db_name = None
-        try:
-            default_db = client.get_default_database()
-            if default_db is not None and default_db.name and default_db.name.upper() != "ADMIN":
-                db_name = default_db.name
-        except Exception:
-            pass
+        client = _get_cached_mongo_client(uri)
+
+        # Ưu tiên tên database cấu hình tường minh qua biến môi trường để không phụ thuộc quyền listDatabases trên Atlas
+        db_name = (os.getenv("MONGODB_INVENTORY_DB") or "").strip()
+
+        if not db_name:
+            try:
+                default_db = client.get_default_database()
+                if default_db is not None and default_db.name and default_db.name.upper() != "ADMIN":
+                    db_name = default_db.name
+            except Exception:
+                pass
 
         if not db_name:
             parsed = urlparse(uri)
@@ -28,9 +46,11 @@ def get_mongo_db():
             elif "net/" in uri:
                 parts = uri.split("net/")
                 if len(parts) > 1:
-                    db_name = parts[1].split("?")[0]
+                    path_name = parts[1].split("?")[0]
+                    if path_name and path_name.upper() != "ADMIN":
+                        db_name = path_name
 
-        if not db_name or db_name.upper() in ["WDP201", "ADMIN"]:
+        if not db_name or db_name.upper() == "ADMIN":
             db_name = "wdp301_inventory"
 
         return client[db_name]

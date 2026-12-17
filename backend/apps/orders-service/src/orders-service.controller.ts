@@ -28,12 +28,17 @@ export class OrdersServiceController {
   }
 
   @MessagePattern('orders.list')
-  async listOrders() {
+  async listOrders(
+    @Payload() data?: { page?: number; limit?: number; branchId?: string; paymentStatus?: string },
+  ) {
     try {
-      return await this.ordersServiceService.listOrders();
+      return await this.ordersServiceService.listOrders(data);
     } catch (error) {
       if (error instanceof RpcException) throw error;
-      throw new RpcException(error.message || 'Lỗi hệ thống khi lấy danh sách đơn hàng');
+      throw new RpcException({
+        message: error.message || 'Lỗi hệ thống khi lấy danh sách đơn hàng',
+        statusCode: 500,
+      });
     }
   }
 
@@ -313,6 +318,17 @@ export class OrdersServiceController {
     } catch (error: any) {
       if (error instanceof RpcException) throw error;
       throw new RpcException(error.message || 'Lỗi tổng hợp bán hàng theo chi nhánh');
+    }
+  }
+
+  // Tổng hợp dữ liệu đơn hàng Online PAID 12 tháng & voucher phục vụ phân cụm khách hàng RFM
+  @MessagePattern('orders.rfm.aggregate_12m')
+  async aggregateOrdersForRfm(@Payload() data?: any) {
+    try {
+      return await this.ordersServiceService.aggregateOrdersForRfm(data);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ statusCode: 500, message: error.message || 'Lỗi tổng hợp dữ liệu RFM đơn hàng Online' });
     }
   }
 }

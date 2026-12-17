@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { branchService } from "../../services/admin/branch.service";
 import { medicineService } from "../../services/inventory/medicine.service";
 import { pricingService } from "../../services/inventory/pricing.service";
+import { appDialog, appToast } from "../../utils/feedback";
 
 interface WholesaleTier {
   minQuantity: number;
@@ -187,29 +188,29 @@ export function PriceManagement() {
     const wholesaleNum = formWholesalePrice !== "" ? Number(formWholesalePrice) : null;
 
     if (retailNum !== null && (isNaN(retailNum) || retailNum < 0)) {
-      alert("Giá bán lẻ không được là số âm (>= 0 đ)!");
+      appToast.warning("Giá bán lẻ không được là số âm (>= 0 đ)!");
       return;
     }
     if (wholesaleNum !== null && (isNaN(wholesaleNum) || wholesaleNum < 0)) {
-      alert("Giá bán sỉ cơ bản không được là số âm (>= 0 đ)!");
+      appToast.warning("Giá bán sỉ cơ bản không được là số âm (>= 0 đ)!");
       return;
     }
 
     // Validate tiers
     for (const t of formTiers) {
       if (isNaN(t.minQuantity) || t.minQuantity < 1) {
-        alert("Số lượng tối thiểu của bậc sỉ phải từ 1 trở lên!");
+        appToast.warning("Số lượng tối thiểu của bậc sỉ phải từ 1 trở lên!");
         return;
       }
       if (isNaN(t.price) || t.price < 0) {
-        alert("Đơn giá bậc sỉ không được là số âm (>= 0 đ)!");
+        appToast.warning("Đơn giá bậc sỉ không được là số âm (>= 0 đ)!");
         return;
       }
     }
 
     const tierQtys = formTiers.map((t) => t.minQuantity);
     if (new Set(tierQtys).size !== tierQtys.length) {
-      alert("Số lượng của các bậc sỉ không được trùng lặp!");
+      appToast.warning("Số lượng của các bậc sỉ không được trùng lặp!");
       return;
     }
 
@@ -230,19 +231,26 @@ export function PriceManagement() {
       fetchPriceList();
     } catch (err: any) {
       console.error("Lỗi lưu bảng giá", err);
-      alert(err?.response?.data?.message || err?.message || "Lỗi lưu bảng giá");
+      appToast.error(err?.response?.data?.message || err?.message || "Lỗi lưu bảng giá");
     }
   };
 
   // Delete price override
   const handleDelete = async (medicineId: string) => {
-    if (!window.confirm("Xóa override giá? Chi nhánh sẽ dùng giá mặc định.")) return;
+    const confirmed = await appDialog.confirm({
+      title: "Xóa bảng giá chi nhánh",
+      message: "Xóa override giá? Chi nhánh sẽ dùng giá mặc định.",
+      tone: "danger",
+      confirmText: "Xóa",
+      cancelText: "Hủy",
+    });
+    if (!confirmed) return;
     try {
       await pricingService.deleteBranchPrice(selectedBranch, medicineId);
       fetchPriceList();
     } catch (err: any) {
       console.error("Lỗi xóa bảng giá", err);
-      alert(err?.response?.data?.message || err?.message || "Lỗi xóa bảng giá");
+      appToast.error(err?.response?.data?.message || err?.message || "Lỗi xóa bảng giá");
     }
   };
 
@@ -255,15 +263,15 @@ export function PriceManagement() {
     try {
       if (syncAll) {
         await pricingService.syncAllPrices(selectedBranch);
-        alert("Đồng bộ giá tới tất cả chi nhánh thành công!");
+        appToast.success("Đồng bộ giá tới tất cả chi nhánh thành công!");
       } else {
         await pricingService.copyPrices(selectedBranch, copyToBranch);
-        alert("Sao chép bảng giá thành công!");
+        appToast.success("Sao chép bảng giá thành công!");
       }
       setShowCopyModal(false);
     } catch (err: any) {
       console.error("Lỗi sao chép bảng giá", err);
-      alert(err?.response?.data?.message || err?.message || "Lỗi sao chép bảng giá");
+      appToast.error(err?.response?.data?.message || err?.message || "Lỗi sao chép bảng giá");
     } finally {
       setCopyLoading(false);
     }

@@ -16,7 +16,7 @@ interface QuickRegisterCustomerModalProps {
     allergies?: string[];
     chronicConditions?: string[];
   }>;
-  onSuccessLinked?: (phone: string) => void;
+  onSuccessLinked?: (profile: any) => void;
 }
 
 // Danh mục nhóm thuốc dị ứng thường gặp trong thực hành Dược (GPP)

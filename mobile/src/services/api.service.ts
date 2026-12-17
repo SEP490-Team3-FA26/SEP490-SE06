@@ -22,30 +22,6 @@ import {
   WarehouseSearchResult,
 } from '../types/pharmacy.types';
 
-// GSP standard 6 zones fallback layout
-export const DEFAULT_GSP_ZONES: WarehouseZone[] = [
-  { zoneId: 'A', name: 'Khu A - Kháng sinh', category: 'Kháng sinh', color: '#0284c7' },
-  { zoneId: 'B', name: 'Khu B - Hạ sốt & Giảm đau', category: 'Giảm đau', color: '#f59e0b' },
-  { zoneId: 'C', name: 'Khu C - Tim mạch', category: 'Tim mạch', color: '#ef4444' },
-  { zoneId: 'D', name: 'Khu D - Tiêu hóa', category: 'Tiêu hóa', color: '#0284c7' },
-  { zoneId: 'E', name: 'Khu E - Thực phẩm chức năng', category: 'Thực phẩm chức năng', color: '#8b5cf6' },
-  { zoneId: 'F', name: 'Khu F - Vật tư y tế', category: 'Vật tư y tế', color: '#64748b' },
-].map((z) => ({
-  zoneId: z.zoneId,
-  name: z.name,
-  category: z.category,
-  color: z.color,
-  racks: [1, 2, 3, 4].map((rNum) => ({
-    rackId: `${z.zoneId}${rNum}`,
-    shelves: [1, 2, 3, 4].map((sNum) => ({
-      shelf: sNum,
-      batchCount: (rNum * 2 + sNum) % 4 + 1,
-      totalStock: (rNum * 50 + sNum * 35) + 80,
-      status: ((rNum + sNum) % 5 === 0 ? 'NEAR_EXPIRY' : 'NORMAL') as any,
-    })),
-  })),
-}));
-
 export class ApiService {
   private static currentToken: string = '';
 
@@ -78,34 +54,7 @@ export class ApiService {
       this.currentToken = '';
     }
 
-    // Tự động cấp phiên làm việc kho dev/test nếu chưa đăng nhập để không chặn luồng kiểm kho
-    try {
-      let res = await fetch(`${this.baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: 'warehouse@vinapharmacy.com', password: '123456' }),
-      }).catch(() => null);
-
-      // Nếu baseUrl thất bại hoặc không phải cloud, tự động fallback đăng nhập sang Cloud Server
-      if ((!res || !res.ok) && this.baseUrl !== 'https://abcpharmacy.store') {
-        res = await fetch('https://abcpharmacy.store/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ email: 'warehouse@vinapharmacy.com', password: '123456' }),
-        }).catch(() => null);
-      }
-
-      if (res && res.ok) {
-        const data = await res.json();
-        const autoToken = data.access_token || data.token;
-        if (autoToken) {
-          this.setToken(autoToken);
-          return autoToken;
-        }
-      }
-    } catch (e) {
-      console.warn('Auto auth warehouse fallback failed:', e);
-    }
+    // Không tự động đăng nhập bằng mật khẩu cứng; trả về chuỗi rỗng nếu chưa có phiên
     return '';
   }
 
@@ -128,6 +77,10 @@ export class ApiService {
 
   public static get aiBaseUrl(): string {
     return EnvService.getAiBaseUrl();
+  }
+
+  public static getAuthHeaders(): Record<string, string> {
+    return this.authHeaders;
   }
 
   private static clientSessionId: string = '';
@@ -210,12 +163,21 @@ export class ApiService {
 
     let batchesList: any[] = [];
     if (Array.isArray(m.batches)) {
-      batchesList = m.batches.map((b: any) => ({
-        batchNo: b.batchNo || 'Lô KD',
-        expDate: b.expDate || '',
-        stock: typeof b.stock === 'number' ? b.stock : parseInt(b.stock, 10) || 0,
-        status: b.status || 'ACTIVE',
-      }));
+      batchesList = m.batches.map((b: any) => {
+        const stock = typeof b.stock === 'number' ? b.stock : parseInt(b.stock, 10) || 0;
+        const reservedQty = typeof b.reservedQty === 'number' ? b.reservedQty : parseInt(b.reservedQty, 10) || 0;
+        return {
+          _id: b._id,
+          id: b._id || b.id,
+          batchNo: b.batchNo || 'Lô KD',
+          expDate: b.expDate || '',
+          stock,
+          reservedQty,
+          availableQty: Math.max(0, stock - reservedQty),
+          status: b.status || 'ACTIVE',
+          location: b.location,
+        };
+      });
     }
 
     const defaultMedImages: Record<string, string> = {
@@ -1197,13 +1159,35 @@ export class ApiService {
       clearTimeout(timer);
       if (res.ok) {
         const json = await res.json();
-        return json.data || json;
+        const payload = json.data || json;
+        // Chuẩn hóa schema sơ đồ kho từ backend (zone/label/rack -> zoneId/name/rackId) cho Mobile 2D/3D
+        const rawZones = Array.isArray(payload?.zones) ? payload.zones : [];
+        const normalizedZones: WarehouseZone[] = rawZones.map((z: any) => {
+          const zId = z.zoneId || z.zone;
+          return {
+            ...z,
+            zoneId: zId,
+            name: z.name || z.label || `Khu ${zId}`,
+            category:
+              z.category ||
+              (Array.isArray(z.categories) ? z.categories.join(', ') : '') ||
+              (zId === 'RESERVE' ? 'Lưu trữ dự phòng' : ''),
+            racks: (z.racks || []).map((r: any, rIdx: number) => ({
+              ...r,
+              rackId: r.rackId || r.rack || r.id || r.code || `${zId}${rIdx + 1}`,
+            })),
+          };
+        });
+        return {
+          ...payload,
+          zones: normalizedZones,
+        };
       }
     } catch (e) {
-      // Ignored - fallback immediately
+      console.warn('[getWarehouseMap] Không thể tải sơ đồ kho:', e);
     }
 
-    return { zones: DEFAULT_GSP_ZONES };
+    return { zones: [] };
   }
 
   public static async getShelfDetail(zone: string, rack: string, shelf: number): Promise<any> {

@@ -3,6 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
+import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
@@ -141,9 +142,12 @@ export class InventoryCheckController implements OnModuleInit {
       id, branchId, approvedBy: req.user.sub,
     });
     if (this.cache) {
-      await Promise.allSettled(['all', branchId].flatMap(scope =>
-        ['dropdown', 'stats', 'expiration_report'].map(name => this.cache!.del(`medicines:${name}:${scope}`)),
-      ));
+      await Promise.allSettled([
+        ...['all', branchId].flatMap(scope =>
+          ['dropdown', 'stats', 'expiration_report'].map(name => this.cache!.del(`medicines:${name}:${scope}`)),
+        ),
+        ...(branchId === 'CENTRAL_WH' ? [bumpWarehouseMapCacheVersion(this.cache)] : []),
+      ]);
     }
     return result;
   }

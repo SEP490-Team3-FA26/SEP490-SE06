@@ -1,5 +1,7 @@
 import {
   Injectable,
+  Inject,
+  Optional,
   UnauthorizedException,
   ConflictException,
   NotFoundException,
@@ -8,6 +10,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { ClientKafka } from '@nestjs/microservices';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -27,14 +30,41 @@ export class AuthService implements OnApplicationBootstrap {
     private readonly tokenModel: Model<VerificationToken>,
     private readonly jwtService: JwtService,
     private readonly emailService: SqsEmailService,
+    @Optional()
+    @Inject('KAFKA_CLIENT')
+    private readonly kafkaClient?: ClientKafka,
   ) {}
+
+  private emitUserSynced(user: any): void {
+    if (!this.kafkaClient || !user?._id) return;
+    try {
+      this.kafkaClient.emit('auth.user.synced', {
+        id: user._id.toString(),
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        phone: user.phone || undefined,
+        avatarUrl: user.avatarUrl || undefined,
+        googleId: user.googleId || undefined,
+        isActive: user.isActive ?? true,
+        isEmailVerified: user.isEmailVerified ?? true,
+        isApproved: user.isApproved || 'approved',
+        branchId: user.branchId || null,
+        branchName: user.branchName || null,
+        isBranchPIC: Boolean(user.isBranchPIC),
+      });
+    } catch (err: any) {
+      // Không chặn luồng đăng nhập/đăng ký nếu Kafka tạm thời chưa sẵn sàng
+      console.warn('[AuthService] Không thể bắn event auth.user.synced:', err?.message);
+    }
+  }
 
   async onApplicationBootstrap() {
     try {
       // Kiểm tra trạng thái sẵn sàng của dịch vụ xác thực Microservice
       const userCount = await this.userModel.countDocuments();
       if (userCount === 0) {
-        console.warn('⚠️ [AuthService] Chưa có tài khoản người dùng trong CSDL. Vui lòng chạy "npm run db:seed-dev-users" để khởi tạo.');
+        console.warn('⚠️ [AuthService] Chưa có tài khoản người dùng trong CSDL. Vui lòng khởi tạo tài khoản quản trị hoặc đăng ký mới.');
       } else {
         console.log(`✅ [AuthService] Dịch vụ xác thực sẵn sàng hoạt động với ${userCount} tài khoản người dùng.`);
       }
@@ -43,12 +73,26 @@ export class AuthService implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * Chuẩn hóa số điện thoại Việt Nam (+84 / 84 -> 0) để đồng nhất khi đăng ký và đăng nhập.
+   */
+  private normalizePhoneVN(raw?: string): string {
+    const cleaned = String(raw || '').replace(/[\s.-]/g, '').trim();
+    if (cleaned.startsWith('+84') && cleaned.length === 12) {
+      return '0' + cleaned.slice(3);
+    }
+    if (cleaned.startsWith('84') && cleaned.length === 11) {
+      return '0' + cleaned.slice(2);
+    }
+    return cleaned;
+  }
+
   // ============================================================
   // ĐĂNG KÝ - Tạo tài khoản mới + Cấp Token tức thì
   // ============================================================
   async register(dto: RegisterDto): Promise<any> {
     const email = (dto.email || '').toLowerCase().trim();
-    const phone = (dto.phone || '').trim();
+    const phone = this.normalizePhoneVN(dto.phone);
 
     // 1. Kiểm tra trùng lặp email
     const existing = await this.userModel.findOne({ email });
@@ -120,6 +164,9 @@ export class AuthService implements OnApplicationBootstrap {
 
     const access_token = this.jwtService.sign(payload);
 
+    // Đồng bộ user mới sang user-service (wdp301_user) qua Kafka để tránh lỗi 404 loyalty/clinical
+    this.emitUserSynced(savedUser);
+
     return {
       message: 'Đăng ký tài khoản thành công!',
       access_token,
@@ -140,7 +187,7 @@ export class AuthService implements OnApplicationBootstrap {
   // ============================================================
   async login(dto: LoginDto): Promise<any> {
     const rawEmail = (dto.email || '').toLowerCase().trim();
-    const rawPhone = (dto.phone || '').trim();
+    const rawPhone = this.normalizePhoneVN(dto.phone);
 
     if (!rawEmail && !rawPhone) {
       throw new UnauthorizedException('Vui lòng cung cấp email hoặc số điện thoại để đăng nhập!');
@@ -155,9 +202,12 @@ export class AuthService implements OnApplicationBootstrap {
 
     // 2. If not found or phone not provided, check rawEmail field
     if (!userFromDb && rawEmail) {
-      // Check if rawEmail matches a phone number format
-      if (/^0\d{9,10}$/.test(rawEmail) || /^\+?\d{9,15}$/.test(rawEmail)) {
-        userFromDb = await this.userModel.findOne({ phone: rawEmail });
+      // Check if rawEmail matches a phone number format (hỗ trợ cả 0... lẫn +84.../84...)
+      const normalizedFromEmailField = this.normalizePhoneVN(rawEmail);
+      if (/^0\d{9,10}$/.test(normalizedFromEmailField) || /^\+?\d{9,15}$/.test(rawEmail)) {
+        userFromDb = await this.userModel.findOne({
+          phone: { $in: [normalizedFromEmailField, rawEmail] },
+        });
       }
 
       // Query by email address if not found by phone
@@ -208,6 +258,7 @@ export class AuthService implements OnApplicationBootstrap {
       branchName: userFromDb.branchName || null,
       phone: userFromDb.phone || null,
       avatarUrl: userFromDb.avatarUrl || null,
+      isBranchPIC: Boolean(userFromDb.isBranchPIC),
     };
 
     const access_token = this.jwtService.sign(payload);
@@ -224,6 +275,7 @@ export class AuthService implements OnApplicationBootstrap {
         phone: userFromDb.phone || null,
         avatarUrl: userFromDb.avatarUrl || null,
         points: userFromDb.points || 0,
+        isBranchPIC: Boolean(userFromDb.isBranchPIC),
       },
     };
   }
@@ -233,10 +285,10 @@ export class AuthService implements OnApplicationBootstrap {
   // ============================================================
   async googleLogin(profile: any): Promise<{
     access_token: string;
-    user: { id: string; email: string; fullName: string; role: string; branchId?: string; branchName?: string };
+    user: { id: string; email: string; fullName: string; role: string; branchId?: string; branchName?: string; isBranchPIC?: boolean };
   }> {
     const email = (profile.email || '').toLowerCase().trim();
-    const fullName = profile.fullName || profile.name || 'Người dùng Google';
+    const fullName = String(profile.fullName || profile.name || 'Người dùng Google').trim().slice(0, 100) || 'Người dùng Google';
 
     let userFromDb = await this.userModel.findOne({ email });
 
@@ -268,9 +320,13 @@ export class AuthService implements OnApplicationBootstrap {
       branchName: userFromDb.branchName || null,
       phone: userFromDb.phone || null,
       avatarUrl: userFromDb.avatarUrl || null,
+      isBranchPIC: Boolean(userFromDb.isBranchPIC),
     };
 
     const access_token = this.jwtService.sign(payload);
+
+    // Đồng bộ user Google sang user-service (wdp301_user) để tránh 404 loyalty/clinical cho tài khoản mới
+    this.emitUserSynced(userFromDb);
 
     return {
       access_token,
@@ -281,6 +337,7 @@ export class AuthService implements OnApplicationBootstrap {
         role: userFromDb.role,
         branchId: userFromDb.branchId || null,
         branchName: userFromDb.branchName || null,
+        isBranchPIC: Boolean(userFromDb.isBranchPIC),
       },
     };
   }
@@ -393,23 +450,27 @@ export class AuthService implements OnApplicationBootstrap {
     }
 
     let user: any = await this.userModel.findOne({ email });
-    const passwordHash =
-      payload.passwordHash ||
-      (payload.password ? await bcrypt.hash(payload.password, 12) : await bcrypt.hash('123456', 12));
 
     if (user) {
-      // Cập nhật thông tin nhân sự
+      // Cập nhật thông tin nhân sự (chỉ hash mật khẩu khi có truyền password mới)
       if (payload.fullName) user.fullName = payload.fullName;
       if (payload.role) user.role = payload.role as any;
       if (payload.branchId !== undefined) user.branchId = payload.branchId;
       if (payload.phone) user.phone = payload.phone;
-      if (payload.passwordHash || payload.password) {
-        user.passwordHash = passwordHash;
+      if (payload.passwordHash) {
+        user.passwordHash = payload.passwordHash;
+      } else if (payload.password) {
+        user.passwordHash = await bcrypt.hash(payload.password, 12);
       }
       user.isActive = true;
       user.isApproved = 'approved';
       await user.save();
     } else {
+      // Chỉ hash mật khẩu khi tạo mới tài khoản trong Auth Service (sinh ngẫu nhiên nếu không truyền)
+      const passwordHash =
+        payload.passwordHash ||
+        (payload.password ? await bcrypt.hash(payload.password, 12) : await bcrypt.hash(crypto.randomUUID(), 12));
+
       // Tạo mới tài khoản trong Auth Service database, giữ nguyên _id từ User Service nếu hợp lệ để tránh lệch danh tính
       const syncedObjectId =
         payload._id && Types.ObjectId.isValid(payload._id)
@@ -861,6 +922,7 @@ export class AuthService implements OnApplicationBootstrap {
       role: user.role,
       fullName: user.fullName,
       branchId: user.branchId,
+      isBranchPIC: Boolean(user.isBranchPIC),
     };
 
     const access_token = this.jwtService.sign(finalPayload);
@@ -872,6 +934,7 @@ export class AuthService implements OnApplicationBootstrap {
         email: user.email,
         fullName: user.fullName,
         role: user.role,
+        isBranchPIC: Boolean(user.isBranchPIC),
       },
     };
   }
@@ -1167,6 +1230,7 @@ export class AuthService implements OnApplicationBootstrap {
       branchName: user.branchName || null,
       phone: user.phone || null,
       avatarUrl: user.avatarUrl || null,
+      isBranchPIC: Boolean(user.isBranchPIC),
     };
 
     const access_token = this.jwtService.sign(jwtPayload);
@@ -1182,6 +1246,7 @@ export class AuthService implements OnApplicationBootstrap {
         branchId: user.branchId || null,
         branchName: user.branchName || null,
         avatarUrl: user.avatarUrl || null,
+        isBranchPIC: Boolean(user.isBranchPIC),
       },
     };
   }

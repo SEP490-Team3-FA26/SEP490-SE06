@@ -173,7 +173,7 @@ export const SupplierQuotationSchema = SchemaFactory.createForClass(SupplierQuot
 
 @Schema({ timestamps: true, collection: 'requestforquotations' })
 export class RequestForQuotation extends Document {
-  @Prop({ type: String, required: true, unique: true, index: true })
+  @Prop({ type: String, required: true, unique: true })
   rfqCode: string; // VD: RFQ-202610-0001
 
   @Prop({ type: String, required: true })
@@ -230,4 +230,3 @@ export class RequestForQuotation extends Document {
 export const RequestForQuotationSchema = SchemaFactory.createForClass(RequestForQuotation);
 
 RequestForQuotationSchema.index({ status: 1, deadline: 1 });
-RequestForQuotationSchema.index({ rfqCode: 1 });

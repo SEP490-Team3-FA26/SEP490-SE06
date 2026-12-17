@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { validateLoginIdentifier } from '../../utils/validation';
 import { AnimatedTouchable } from '../../components/ui/AnimatedTouchable';
 import { showToast } from '../../components/ui/toastHelper';
 import { UserRole } from '../../types/pharmacy.types';
@@ -64,13 +65,18 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const handleLogin = async () => {
-    if (!emailOrPhone.trim() || !password.trim()) {
-      showToast.info('Thông báo', 'Vui lòng nhập đầy đủ Email / Số điện thoại và Mật khẩu.');
+    const idCheck = validateLoginIdentifier(emailOrPhone);
+    if (!idCheck.valid) {
+      showToast.info('Thông báo', idCheck.error || 'Vui lòng nhập đúng định dạng Email hoặc Số điện thoại.');
+      return;
+    }
+    if (!password.trim() || password.length < 6) {
+      showToast.info('Thông báo', 'Mật khẩu phải có ít nhất 6 ký tự.');
       return;
     }
 
     setLoading(true);
-    const res = await login(emailOrPhone, password);
+    const res = await login(idCheck.normalized, password);
     setLoading(false);
 
     if (!res.success) {
@@ -130,7 +136,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const handleQuickFillRole = (item: (typeof DEMO_USERS)[0]) => {
     setEmailOrPhone(item.email);
-    setPassword('123456');
+    setPassword('abccamon');
     setSelectedDemoRole(item.role);
     showToast.info('Đã chọn vai trò', `${item.title}: ${item.email}`);
   };

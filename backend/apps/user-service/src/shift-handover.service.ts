@@ -383,13 +383,14 @@ export class ShiftHandoverService {
       throw new RpcException('Không tìm thấy biên bản bàn giao ca');
     }
 
-    // Bảo vệ IDOR chi nhánh (INV-SHO-05)
-    if (user.role !== 'admin' && user.branchId && handover.branchId !== user.branchId) {
+    // Bảo vệ IDOR chi nhánh (INV-SHO-05) - Giám đốc & Admin được quyền truy cập đa chi nhánh
+    const isTopLevel = ['admin', 'director', 'head_branch'].includes(user.role);
+    if (!isTopLevel && user.branchId && handover.branchId !== user.branchId) {
       throw new RpcException('Bạn không có quyền xác nhận biên bản của chi nhánh khác');
     }
 
-    // Không được tự giao tự nhận (trừ quản lý duyệt ca đêm)
-    if (handover.outgoingPharmacistId.toString() === user.userId && user.role !== 'branch' && user.role !== 'admin') {
+    // Không được tự giao tự nhận (trừ quản lý / giám đốc duyệt ca đêm)
+    if (handover.outgoingPharmacistId.toString() === user.userId && user.role !== 'branch' && !isTopLevel) {
       throw new RpcException('Dược sĩ giao ca không thể tự xác nhận biên bản của chính mình');
     }
 

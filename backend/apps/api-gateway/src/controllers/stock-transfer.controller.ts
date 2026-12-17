@@ -1,7 +1,10 @@
-import { Controller, Post, Get, Param, Body, Query, Inject, Logger, OnModuleInit, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Param, Body, Query, Inject, Logger, OnModuleInit, Optional, UseGuards } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 import { ClientKafka } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
+import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 
 @Controller('api/stock-transfers')
@@ -11,6 +14,7 @@ export class StockTransferController implements OnModuleInit {
 
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,
+    @Optional() @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
   ) {}
 
   private logTransfer(event: string, payload: Record<string, unknown>) {
@@ -62,7 +66,11 @@ export class StockTransferController implements OnModuleInit {
 
   @Post()
   async createStockTransfer(@Body() data: { prId: string; shippedBy: string; fromBranchId?: string }) {
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.create', data);
+    const res = await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.create', data);
+    if (!data.fromBranchId || data.fromBranchId === 'CENTRAL_WH') {
+      await bumpWarehouseMapCacheVersion(this.cacheManager);
+    }
+    return res;
   }
 
   @Post('direct')
@@ -94,6 +102,9 @@ export class StockTransferController implements OnModuleInit {
         ...data,
         traceId,
       });
+      if (!data.fromBranchId || data.fromBranchId === 'CENTRAL_WH') {
+        await bumpWarehouseMapCacheVersion(this.cacheManager);
+      }
       this.logTransfer('DIRECT_RESPONSE', {
         ...context,
         success: result?.success,

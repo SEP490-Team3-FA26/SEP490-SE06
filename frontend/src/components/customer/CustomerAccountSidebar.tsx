@@ -1,4 +1,5 @@
 import React from 'react';
+import { appDialog } from '../../utils/feedback';
 import {
   User,
   MapPin,
@@ -80,8 +81,15 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
   };
 
   // Đăng xuất tài khoản an toàn
-  const handleLogout = () => {
-    if (window.confirm('Bạn có chắc chắn muốn đăng xuất tài khoản không?')) {
+  const handleLogout = async () => {
+    const confirmed = await appDialog.confirm({
+      title: 'Xác nhận đăng xuất',
+      message: 'Bạn có chắc chắn muốn đăng xuất tài khoản không?',
+      tone: 'warning',
+      confirmText: 'Đăng xuất',
+      cancelText: 'Ở lại',
+    });
+    if (confirmed) {
       localStorage.removeItem('token');
       localStorage.removeItem('userRole');
       localStorage.removeItem('user');

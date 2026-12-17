@@ -1,5 +1,6 @@
 import { Controller } from '@nestjs/common';
 import { MessagePattern, EventPattern, Payload, RpcException } from '@nestjs/microservices';
+import { randomUUID } from 'crypto';
 import { UserService } from './user-service.service';
 import { BranchService } from './branch.service';
 import { ExportJobStatusDto } from './dto/export-job-status.dto';
@@ -116,7 +117,8 @@ export class UserServiceController {
       const newBranch: any = await this.branchService.create(data);
 
       // Tiến hành tạo tài khoản người dùng mới với vai trò Quản lý chi nhánh ('branch')
-      const rawPassword = password && password.trim().length >= 6 ? password.trim() : '123456';
+      // Sinh mật khẩu ngẫu nhiên an toàn nếu không truyền mật khẩu từ admin
+      const rawPassword = password && password.trim().length >= 6 ? password.trim() : randomUUID();
       const createdUser: any = await this.userService.createEmployee({
         email: email.trim().toLowerCase(),
         password: rawPassword,
@@ -790,6 +792,15 @@ export class UserServiceController {
   handleResendWebhook(@Payload() data: any) {
     this.emailMarketingService.handleResendWebhook(data).catch((err) => {
       console.error(`[Resend Webhook] Lỗi xử lý: ${err.message}`);
+    });
+  }
+
+  /** Đồng bộ hồ sơ user mới tạo hoặc đăng nhập Google từ auth-service sang wdp301_user */
+  @EventPattern('auth.user.synced')
+  handleAuthUserSynced(@Payload() data: any) {
+    const payload = typeof data === 'string' ? JSON.parse(data) : data;
+    this.userService.syncUserFromAuth(payload).catch((err) => {
+      console.error(`[User MS] Lỗi đồng bộ user từ auth-service: ${err.message}`);
     });
   }
 }

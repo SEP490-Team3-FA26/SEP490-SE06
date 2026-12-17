@@ -4,6 +4,7 @@ import { inventoryMapService, ShelfLayout, BinData } from "../../../services/inv
 
 interface WarehouseMap2DProps {
   zones: any[];
+  refreshKey?: number;
   onShelfSelect: (zone: string, rack: string, shelf: number) => void;
   onBinSelect?: (zone: string, rack: string, shelf: number, bin: number) => void;
   onZoneClick?: (zoneData: any) => void;
@@ -29,6 +30,7 @@ const BIN_STATUS: Record<string, { bg: string; border: string; text: string; dot
   LOW_STOCK:   { bg: "#fefce8", border: "#fde047", text: "#854d0e", dot: "#eab308", label: "Sắp hết" },
   NEAR_EXPIRY: { bg: "#fff7ed", border: "#fdba74", text: "#9a3412", dot: "#f97316", label: "Cận date" },
   EXPIRED:     { bg: "#fef2f2", border: "#fca5a5", text: "#991b1b", dot: "#ef4444", label: "Hết hạn" },
+  QUARANTINED: { bg: "#faf5ff", border: "#d8b4fe", text: "#7e22ce", dot: "#9333ea", label: "Cách ly" },
   EMPTY:       { bg: "#f8fafc", border: "#e2e8f0", text: "#94a3b8", dot: "#cbd5e1", label: "Trống" },
 };
 
@@ -37,6 +39,7 @@ const STATUS_SHELF: Record<string, { bg: string; border: string; text: string; d
   LOW_STOCK:   { bg: "#fef9c3", border: "#fde047", text: "#a16207", dot: "#eab308" },
   NEAR_EXPIRY: { bg: "#ffedd5", border: "#fdba74", text: "#c2410c", dot: "#f97316" },
   EXPIRED:     { bg: "#fee2e2", border: "#fca5a5", text: "#b91c1c", dot: "#ef4444" },
+  QUARANTINED: { bg: "#f3e8ff", border: "#d8b4fe", text: "#7e22ce", dot: "#9333ea" },
   EMPTY:       { bg: "#f8fafc", border: "#e2e8f0", text: "#94a3b8", dot: "#cbd5e1" },
   OUT_OF_STOCK:{ bg: "#f8fafc", border: "#e2e8f0", text: "#cbd5e1", dot: "#e2e8f0" },
 };
@@ -44,6 +47,7 @@ const STATUS_SHELF: Record<string, { bg: string; border: string; text: string; d
 function getRackWorstStatus(shelves: any[]) {
   if (shelves.some((s) => s.status === "EXPIRED")) return "EXPIRED";
   if (shelves.some((s) => s.hasExpired || s.status === "NEAR_EXPIRY" || s.hasNearExpiry)) return "NEAR_EXPIRY";
+  if (shelves.some((s) => s.status === "QUARANTINED" || s.hasQuarantined)) return "QUARANTINED";
   if (shelves.some((s) => s.status === "LOW_STOCK")) return "LOW_STOCK";
   if (shelves.every((s) => s.status === "EMPTY" || s.status === "OUT_OF_STOCK")) return "EMPTY";
   return "NORMAL";
@@ -128,9 +132,9 @@ function BinCell({
 // RackBinGrid — Kệ với 4 Tầng × 10 Thùng
 // ============================================================
 function RackBinGrid({
-  zone, rack, highlightTargets, highlightTarget, onBinSelect,
+  zone, rack, refreshKey, highlightTargets, highlightTarget, onBinSelect,
 }: {
-  zone: string; rack: string; highlightTargets?: Set<string>; highlightTarget?: string;
+  zone: string; rack: string; refreshKey?: number; highlightTargets?: Set<string>; highlightTarget?: string;
   onBinSelect?: (zone: string, rack: string, shelf: number, bin: number) => void;
 }) {
   const [layout, setLayout] = useState<ShelfLayout[] | null>(null);
@@ -148,7 +152,7 @@ function RackBinGrid({
         setLayout([]);
       })
       .finally(() => setLoading(false));
-  }, [zone, rack]);
+  }, [zone, rack, refreshKey]);
 
   if (loading) {
     return (
@@ -239,6 +243,7 @@ function RackBinGrid({
 // ============================================================
 export function WarehouseMap2D({
   zones,
+  refreshKey,
   onShelfSelect,
   onBinSelect,
   onZoneClick,
@@ -255,11 +260,12 @@ export function WarehouseMap2D({
     setExpandedRack(prev => prev === rackKey ? null : rackKey);
   }, []);
 
-  // Tự động mở rộng danh sách kệ Khu Dự Trữ nếu có target highlight nằm trong RESERVE
+  // Tự động mở rộng danh sách kệ Khu Dự Trữ nếu có target highlight nằm trong RESERVE (kể cả key bin-RESERVE-...)
   React.useEffect(() => {
+    const isReserveKey = (t?: string) => !!t && (t.startsWith("RESERVE") || t.startsWith("bin-RESERVE"));
     const hasReserveTarget =
-      (highlightTarget && highlightTarget.startsWith("RESERVE")) ||
-      (highlightTargets && Array.from(highlightTargets).some(t => t.startsWith("RESERVE")));
+      isReserveKey(highlightTarget) ||
+      (highlightTargets && Array.from(highlightTargets).some(t => isReserveKey(t)));
 
     if (hasReserveTarget) {
       setShowReserveRacks(true);
@@ -537,6 +543,7 @@ export function WarehouseMap2D({
                           <RackBinGrid
                             zone={zoneData.zone}
                             rack={rackData.rack}
+                            refreshKey={refreshKey}
                             highlightTargets={highlightTargets}
                             highlightTarget={highlightTarget}
                             onBinSelect={onBinSelect}
@@ -720,6 +727,7 @@ export function WarehouseMap2D({
                           <RackBinGrid
                             zone="RESERVE"
                             rack={rackData.rack}
+                            refreshKey={refreshKey}
                             highlightTargets={highlightTargets}
                             highlightTarget={highlightTarget}
                             onBinSelect={onBinSelect}

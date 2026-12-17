@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { appDialog } from '../../utils/feedback';
 import {
   Sparkles,
   Search,
@@ -72,7 +73,14 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
   }, [loadRecommendations]);
 
   const handleClearSearches = async () => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa toàn bộ lịch sử tìm kiếm cá nhân?')) return;
+    const confirmed = await appDialog.confirm({
+      title: 'Xóa lịch sử tìm kiếm',
+      message: 'Bạn có chắc chắn muốn xóa toàn bộ lịch sử tìm kiếm cá nhân?',
+      tone: 'danger',
+      confirmText: 'Xóa tất cả',
+      cancelText: 'Hủy',
+    });
+    if (!confirmed) return;
     const { phone, userId } = getUserInfo();
     await recommendationService.clearRecentSearches({ phone, userId });
     loadRecommendations();

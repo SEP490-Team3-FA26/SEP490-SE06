@@ -25,6 +25,7 @@ import {
   FileText,
 } from "lucide-react";
 import { authService } from "../../services/auth/auth.service";
+import { validateEmail } from "../../utils/validation";
 import { PrivacyPolicyModal } from "../../components/common/PrivacyPolicyModal";
 
 export function Register() {
@@ -59,6 +60,13 @@ export function Register() {
     setError("");
     setSuccess("");
 
+    // Kiểm tra định dạng Email chuẩn trước khi gửi đăng ký
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || "Định dạng email không hợp lệ.");
+      return;
+    }
+
     // Ràng buộc bảo vệ dữ liệu: Bắt buộc người dùng đồng ý quy định bảo mật
     if (!agreePrivacy) {
       setError("Vui lòng đọc và tích chọn đồng ý với Quy định bảo mật thông tin để hoàn tất đăng ký.");
@@ -75,7 +83,7 @@ export function Register() {
     try {
       const res = await authService.register(
         fullName.trim(),
-        email.trim(),
+        emailCheck.normalized,
         password,
         undefined,
         agreePrivacy,

@@ -244,6 +244,7 @@ export function WarehouseMapPage() {
         {viewMode === "2d" ? (
           <WarehouseMap2D
             zones={zones}
+            refreshKey={refreshKey}
             onShelfSelect={(zone, rack, shelf) => setSelectedShelf({ zone, rack, shelf })}
             onBinSelect={(zone, rack, shelf, bin) => setSelectedShelf({ zone, rack, shelf, bin })}
             onZoneClick={(zoneData) => setDrawerZone(zoneData)}

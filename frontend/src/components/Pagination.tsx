@@ -10,14 +10,14 @@ export interface PaginationProps {
 }
 
 export function Pagination({ currentPage, setCurrentPage, totalPages, totalItems, unitName = "sản phẩm" }: PaginationProps) {
-  if (totalPages <= 1) return null;
-
   const [inputPage, setInputPage] = useState<string>(currentPage.toString());
 
   // Sync input value when currentPage changes from outside
   useEffect(() => {
     setInputPage(currentPage.toString());
   }, [currentPage]);
+
+  if (totalPages <= 1) return null;
 
   const handleJump = (e?: React.FormEvent) => {
     if (e) e.preventDefault();

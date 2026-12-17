@@ -15,11 +15,11 @@ import {
   StatusBar,
   TouchableOpacity,
 } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { ApiService, DEFAULT_GSP_ZONES } from '../../services/api.service';
+import { Image as ExpoImage } from 'expo-image';
+import { ApiService } from '../../services/api.service';
 import { HeaderBar } from '../../components/ui/HeaderBar';
 import { GradientCard } from '../../components/ui/GradientCard';
 import { GradientButton } from '../../components/ui/GradientButton';
@@ -34,6 +34,7 @@ import { MedicineLocationModal } from '../../components/warehouse/MedicineLocati
 import { InventoryCheckModal } from '../../components/warehouse/InventoryCheckModal';
 import { buildCheckItemsFromShelf, InventoryCheckItem } from '../../services/inventoryCheckHelper';
 import { TransferQRModal } from '../../components/warehouse/TransferQRModal';
+import { WarehouseDispatchSection } from '../../components/warehouse/WarehouseDispatchSection';
 import { AttendanceCheckInModal } from '../../components/attendance/AttendanceCheckInModal';
 import { StaffPayslipModal } from '../../components/payroll/StaffPayslipModal';
 import { DigitalHealthPassportModal } from '../../components/clinical/DigitalHealthPassportModal';
@@ -47,11 +48,12 @@ const ZONE_COLORS: Record<string, { bg: string; border: string; text: string; la
   D: { bg: 'rgba(2, 132, 199, 0.1)', border: '#0284C7', text: '#0369A1', label: 'Tiêu hóa', icon: '🫀' },
   E: { bg: 'rgba(139, 92, 246, 0.1)', border: '#8B5CF6', text: '#7C3AED', label: 'Thực phẩm chức năng', icon: '🌿' },
   F: { bg: 'rgba(100, 116, 139, 0.1)', border: '#64748B', text: '#475569', label: 'Vật tư y tế', icon: '🩺' },
+  RESERVE: { bg: 'rgba(245, 158, 11, 0.12)', border: '#D97706', text: '#B45309', label: 'Khu Dự Trữ', icon: '📦' },
 };
 
 export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState<'MAP' | 'INVENTORY' | 'CHECKS' | 'RECEIPTS' | 'TRANSFERS' | 'EXPIRATION' | 'TRACE' | 'FORECAST'>('MAP');
+  const [activeTab, setActiveTab] = useState<'MAP' | 'INVENTORY' | 'CHECKS' | 'DISPATCH' | 'RECEIPTS' | 'TRANSFERS' | 'EXPIRATION' | 'TRACE' | 'FORECAST'>('MAP');
   const [mapViewMode, setMapViewMode] = useState<'3D' | '2D'>('3D');
 
   // --- Biên Bản Kiểm Kê Kho (BW07) State ---
@@ -72,7 +74,7 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
   const [showStaffIdModal, setShowStaffIdModal] = useState<boolean>(false);
 
   // --- Sơ Đồ Kho Tổng (Warehouse Map) State ---
-  const [warehouseZones, setWarehouseZones] = useState<WarehouseZone[]>(DEFAULT_GSP_ZONES);
+  const [warehouseZones, setWarehouseZones] = useState<WarehouseZone[]>([]);
   const [selectedZoneFilter, setSelectedZoneFilter] = useState<string>('ALL');
   const [selectedShelfForDetail, setSelectedShelfForDetail] = useState<{ zone: string; rack: string; shelf: number } | null>(null);
   const [highlightedTarget, setHighlightedTarget] = useState<string>('');
@@ -94,6 +96,7 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [selectedTransferForQR, setSelectedTransferForQR] = useState<StockTransfer | null>(null);
   const [transferFilter, setTransferFilter] = useState<string>('ALL');
+  const [dispatchSubTab, setDispatchSubTab] = useState<'DISPATCH_V6' | 'STOCK_TRANSFERS'>('DISPATCH_V6');
 
   // --- Goods Receipts state (GRN) & Incoming POs ---
   const [receipts, setReceipts] = useState<any[]>([]);
@@ -242,7 +245,7 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
 
         if (tab === 'MAP') {
           const [mapRes, statsRes] = await Promise.all([
-            ApiService.getWarehouseMap().catch(() => ({ zones: DEFAULT_GSP_ZONES })),
+            ApiService.getWarehouseMap().catch(() => ({ zones: [] })),
             ApiService.getInventoryStats('CENTRAL_WH').catch(() => null),
           ]);
           if (mapRes && mapRes.zones) setWarehouseZones(mapRes.zones);
@@ -961,7 +964,9 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
   // --- Filtered Zones ---
   const displayedZones = useMemo(() => {
     if (selectedZoneFilter === 'ALL') return warehouseZones;
-    return warehouseZones.filter((z) => z.zoneId === selectedZoneFilter);
+    return warehouseZones.filter(
+      (z) => String(z.zoneId || (z as any).zone || '').toUpperCase() === selectedZoneFilter.toUpperCase(),
+    );
   }, [warehouseZones, selectedZoneFilter]);
 
   // --- Filtered Transfers ---
@@ -1029,6 +1034,14 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
             <Ionicons name="scan-circle" size={17} color="#4F46E5" />
             <Text style={[styles.shiftActionText, { color: '#4F46E5', fontWeight: '700' }]}>Quét Đơn PO</Text>
           </AnimatedTouchable>
+
+          <AnimatedTouchable
+            onPress={() => setActiveTab('DISPATCH')}
+            style={[styles.shiftActionBtn, { borderColor: '#38BDF8', backgroundColor: '#F0F9FF' }]}
+          >
+            <Ionicons name="cube-outline" size={17} color="#0284C7" />
+            <Text style={[styles.shiftActionText, { color: '#0284C7', fontWeight: '700' }]}>Nhặt Xuất Kho</Text>
+          </AnimatedTouchable>
         </ScrollView>
       </View>
 
@@ -1060,6 +1073,14 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
           >
             <Ionicons name="clipboard" size={15} color={activeTab === 'CHECKS' ? '#0284C7' : '#94A3B8'} />
             <Text style={[styles.tabText, activeTab === 'CHECKS' && styles.activeTabText]}>Kiểm Kê Kho</Text>
+          </AnimatedTouchable>
+
+          <AnimatedTouchable
+            onPress={() => setActiveTab('DISPATCH')}
+            style={[styles.tabItem, activeTab === 'DISPATCH' && styles.activeTabItem]}
+          >
+            <Ionicons name="cube-outline" size={15} color={activeTab === 'DISPATCH' ? '#0284C7' : '#94A3B8'} />
+            <Text style={[styles.tabText, activeTab === 'DISPATCH' && styles.activeTabText]}>Nhặt Xuất Kho</Text>
           </AnimatedTouchable>
 
           <AnimatedTouchable
@@ -1157,7 +1178,20 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
               <GradientCard gradientVariant="sky" style={styles.kpiCard}>
                 <Ionicons name="cube" size={20} color="#FFFFFF" />
                 <Text style={styles.kpiValue}>
-                  {medicines.reduce((sum, m) => sum + m.stock, 0).toLocaleString('vi-VN')}
+                  {(
+                    inventoryStats.totalStock > 0
+                      ? inventoryStats.totalStock
+                      : warehouseZones.reduce(
+                          (zSum, z) =>
+                            zSum +
+                            (z.racks || []).reduce(
+                              (rSum, r) =>
+                                rSum + (r.shelves || []).reduce((sSum, s) => sSum + Number(s.totalStock || 0), 0),
+                              0,
+                            ),
+                          0,
+                        )
+                  ).toLocaleString('vi-VN')}
                 </Text>
                 <Text style={styles.kpiLabel}>Tổng tồn kho thực tế</Text>
               </GradientCard>
@@ -1209,8 +1243,8 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                   Tất cả khu
                 </Text>
               </TouchableOpacity>
-              {['A', 'B', 'C', 'D', 'E', 'F'].map((zKey) => {
-                const zMeta = ZONE_COLORS[zKey];
+              {['A', 'B', 'C', 'D', 'E', 'F', 'RESERVE'].map((zKey) => {
+                const zMeta = ZONE_COLORS[zKey] || ZONE_COLORS['A'];
                 const isActive = selectedZoneFilter === zKey;
                 return (
                   <TouchableOpacity
@@ -1222,7 +1256,7 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                     ]}
                   >
                     <Text style={[styles.zonePillText, isActive && { color: '#FFFFFF', fontWeight: 'bold' }]}>
-                      {zMeta.icon} Khu {zKey} ({zMeta.label})
+                      {zMeta.icon} {zKey === 'RESERVE' ? 'Dự Trữ' : `Khu ${zKey}`} ({zMeta.label})
                     </Text>
                   </TouchableOpacity>
                 );
@@ -1232,8 +1266,9 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
             {/* 2D Interactive Grid of Racks & Shelves */}
             <Text style={styles.sectionTitle}>Mặt Bằng Tầng Kệ Kho Tổng</Text>
             {displayedZones.map((zone, zIdx) => {
-              const zoneKey = zone.zoneId || `zone-${zIdx}`;
-              const meta = ZONE_COLORS[zone.zoneId] || ZONE_COLORS['A'];
+              const rawZoneId = zone.zoneId || (zone as any).zone || `zone-${zIdx}`;
+              const zoneKey = rawZoneId;
+              const meta = ZONE_COLORS[rawZoneId] || ZONE_COLORS['A'];
               return (
                 <View key={`zone_block_${zoneKey}_${zIdx}`} style={[styles.zoneBlock, { borderColor: meta.border }]}>
                   {/* Zone Header */}
@@ -1241,18 +1276,20 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Text style={{ fontSize: 16 }}>{meta.icon}</Text>
                       <Text style={[styles.zoneTitle, { color: meta.text }]}>
-                        {zone.name || `Khu ${zone.zoneId || zoneKey} - ${meta.label}`}
+                        {zone.name || (zone as any).label || `Khu ${rawZoneId} - ${meta.label}`}
                       </Text>
                     </View>
                     <View style={[styles.zoneTag, { borderColor: meta.border }]}>
-                      <Text style={[styles.zoneTagText, { color: meta.text }]}>{zone.category}</Text>
+                      <Text style={[styles.zoneTagText, { color: meta.text }]}>
+                        {zone.category || (Array.isArray((zone as any).categories) ? (zone as any).categories.join(', ') : meta.label)}
+                      </Text>
                     </View>
                   </View>
 
                   {/* Racks list */}
                   <View style={styles.racksContainer}>
                     {zone.racks?.map((rack, rIdx) => {
-                      const rackId = rack.rackId || (rack as any).id || (rack as any).code || `${zoneKey}${rIdx + 1}`;
+                      const rackId = rack.rackId || (rack as any).rack || (rack as any).id || (rack as any).code || `${zoneKey}${rIdx + 1}`;
                       return (
                         <View key={`rack_${zoneKey}_${rackId}_${rIdx}`} style={styles.rackCard}>
                           <View style={styles.rackHeader}>
@@ -1264,16 +1301,18 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                           <View style={styles.shelvesGrid}>
                             {rack.shelves?.map((shelf, sIdx) => {
                               const shelfNum = shelf.shelf || (shelf as any).shelfNum || sIdx + 1;
-                              const targetId = `${zone.zoneId || zoneKey}-${rackId}-${shelfNum}`;
-                              const isHighlighted = highlightedTarget === targetId;
-                              const isWarning = shelf.status === 'NEAR_EXPIRY';
+                              const targetId = `${rawZoneId}-${rackId}-${shelfNum}`;
+                              const isHighlighted =
+                                highlightedTarget === targetId ||
+                                (highlightedTarget ? highlightedTarget.startsWith(`bin-${targetId}-`) : false);
+                              const isWarning = shelf.status === 'NEAR_EXPIRY' || shelf.status === 'EXPIRED' || (shelf as any).hasExpired || (shelf as any).hasNearExpiry;
 
                               return (
                                 <TouchableOpacity
                                   key={`shelf_${zoneKey}_${rackId}_${shelfNum}_${sIdx}`}
                                   onPress={() =>
                                     setSelectedShelfForDetail({
-                                      zone: zone.zoneId || zoneKey,
+                                      zone: rawZoneId,
                                       rack: rackId,
                                       shelf: shelfNum,
                                     })
@@ -1664,10 +1703,53 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
         )}
 
         {/* ========================================================= */}
+        {/* TAB CHUYÊN BIỆT: NHẶT THUỐC XUẤT KHO 2 PHA & QUÉT GS1 */}
+        {/* ========================================================= */}
+        {activeTab === 'DISPATCH' && (
+          <WarehouseDispatchSection navigation={navigation} medicines={medicines} />
+        )}
+
+        {/* ========================================================= */}
         {/* TAB 3: XUẤT CHUYỂN KHO & MÃ QR (TRANSFERS) */}
         {/* ========================================================= */}
         {activeTab === 'TRANSFERS' && (
           <View>
+            {/* Chuyển đổi nhanh giữa Phiếu Xuất Kho (v6) và Lịch sử Vận Đơn Chuyển (QR) */}
+            <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 12, padding: 4, marginBottom: 14 }}>
+              <TouchableOpacity
+                onPress={() => setDispatchSubTab('DISPATCH_V6')}
+                style={{
+                  flex: 1,
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  backgroundColor: dispatchSubTab === 'DISPATCH_V6' ? '#0284C7' : 'transparent',
+                }}
+              >
+                <Text style={{ fontWeight: '800', fontSize: 12, color: dispatchSubTab === 'DISPATCH_V6' ? '#FFFFFF' : '#475569' }}>
+                  Phiếu Xuất Kho & Quét GS1
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setDispatchSubTab('STOCK_TRANSFERS')}
+                style={{
+                  flex: 1,
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  backgroundColor: dispatchSubTab === 'STOCK_TRANSFERS' ? '#0284C7' : 'transparent',
+                }}
+              >
+                <Text style={{ fontWeight: '800', fontSize: 12, color: dispatchSubTab === 'STOCK_TRANSFERS' ? '#FFFFFF' : '#475569' }}>
+                  Vận Đơn Đang Giao (QR)
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {dispatchSubTab === 'DISPATCH_V6' ? (
+              <WarehouseDispatchSection navigation={navigation} medicines={medicines} />
+            ) : (
+              <View>
             <View style={styles.transferHeaderRow}>
               <View>
                 <Text style={styles.sectionTitle}>Phiếu Xuất & Chuyển Kho</Text>
@@ -1702,7 +1784,7 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
 
             {/* Transfers List */}
             {displayedTransfers.map((tf, idx) => (
-              <View key={tf.id || tf._id || `tf-${idx}`} style={styles.transferCard}>
+              <View key={tf.id ? `${tf.id}-${idx}` : tf._id ? `${tf._id}-${idx}` : `tf-${tf.transferCode || idx}`} style={styles.transferCard}>
                 <View style={styles.transferCardHeader}>
                   <View>
                     <Text style={styles.transferCodeText}>{tf.transferCode || tf.id}</Text>
@@ -1789,6 +1871,8 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                 <Ionicons name="swap-horizontal-outline" size={42} color="#94A3B8" />
                 <Text style={styles.emptyCardTitle}>Chưa có phiếu chuyển kho</Text>
                 <Text style={styles.emptyCardSub}>Hiện tại không có phiếu điều phối xuất/nhập kho nào cần xử lý.</Text>
+              </View>
+            )}
               </View>
             )}
           </View>

@@ -628,7 +628,7 @@ class BotEngine {
               address: u.address || null,
               tier: u.tier || 'Member',
             },
-            creds: { email: u.email, password: '123456' },
+            creds: { email: u.email, password: 'abccamon' },
           });
         }
       } catch {}
@@ -638,11 +638,11 @@ class BotEngine {
     if (this.state.tokens.customers.length === 0) {
       const customerCreds = [
         this.config.credentials.customer,
-        { email: 'cust001@abcpharmacy.vn', password: '123456' },
-        { email: 'cust002@abcpharmacy.vn', password: '123456' },
-        { email: 'cust003@abcpharmacy.vn', password: '123456' },
-        { email: 'cust004@abcpharmacy.vn', password: '123456' },
-        { email: 'cust005@abcpharmacy.vn', password: '123456' },
+        { email: 'cust001@abcpharmacy.vn', password: 'abccamon' },
+        { email: 'cust002@abcpharmacy.vn', password: 'abccamon' },
+        { email: 'cust003@abcpharmacy.vn', password: 'abccamon' },
+        { email: 'cust004@abcpharmacy.vn', password: 'abccamon' },
+        { email: 'cust005@abcpharmacy.vn', password: 'abccamon' },
         { email: 'customer.bot1@bot.abcpharmacy.local', password: 'Password123@', fullName: CUSTOMER_NAMES[0], phone: '0918000101' },
         { email: 'customer.bot2@bot.abcpharmacy.local', password: 'Password123@', fullName: CUSTOMER_NAMES[1], phone: '0918000102' },
       ];
@@ -680,24 +680,24 @@ class BotEngine {
     const seedPharms = [
       // Chi nhánh 1 (BR-001)
       { email: this.config.credentials.pharmacist.email, password: this.config.credentials.pharmacist.password, branchId: 'BR-001', persona: 'PUNCTUAL' },
-      { email: 'staff.br001.02@abcpharmacy.vn', password: '123456', branchId: 'BR-001', persona: 'BALANCED' },
-      { email: 'staff.br001.03@abcpharmacy.vn', password: '123456', branchId: 'BR-001', persona: 'CHRONIC_LATE' },
+      { email: 'staff.br001.02@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-001', persona: 'BALANCED' },
+      { email: 'staff.br001.03@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-001', persona: 'CHRONIC_LATE' },
       // Chi nhánh 2 (BR-002)
-      { email: 'pharmacist.cn2@vinapharmacy.com', password: '123456', branchId: 'BR-002', persona: 'PUNCTUAL' },
-      { email: 'staff.br002.02@abcpharmacy.vn', password: '123456', branchId: 'BR-002', persona: 'BALANCED' },
-      { email: 'staff.br002.03@abcpharmacy.vn', password: '123456', branchId: 'BR-002', persona: 'CHRONIC_LATE' },
+      { email: 'pharmacist.cn2@vinapharmacy.com', password: 'abccamon', branchId: 'BR-002', persona: 'PUNCTUAL' },
+      { email: 'staff.br002.02@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-002', persona: 'BALANCED' },
+      { email: 'staff.br002.03@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-002', persona: 'CHRONIC_LATE' },
       // Chi nhánh 3 (BR-003)
-      { email: 'pharmacist.cn3@vinapharmacy.com', password: '123456', branchId: 'BR-003', persona: 'PUNCTUAL' },
-      { email: 'staff.br003.02@abcpharmacy.vn', password: '123456', branchId: 'BR-003', persona: 'BALANCED' },
-      { email: 'staff.br003.03@abcpharmacy.vn', password: '123456', branchId: 'BR-003', persona: 'CHRONIC_LATE' },
+      { email: 'pharmacist.cn3@vinapharmacy.com', password: 'abccamon', branchId: 'BR-003', persona: 'PUNCTUAL' },
+      { email: 'staff.br003.02@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-003', persona: 'BALANCED' },
+      { email: 'staff.br003.03@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-003', persona: 'CHRONIC_LATE' },
       // Chi nhánh 4 (BR-004)
-      { email: 'pharmacist.cn4@vinapharmacy.com', password: '123456', branchId: 'BR-004', persona: 'PUNCTUAL' },
-      { email: 'staff.br004.02@abcpharmacy.vn', password: '123456', branchId: 'BR-004', persona: 'BALANCED' },
-      { email: 'staff.br004.03@abcpharmacy.vn', password: '123456', branchId: 'BR-004', persona: 'CHRONIC_LATE' },
+      { email: 'pharmacist.cn4@vinapharmacy.com', password: 'abccamon', branchId: 'BR-004', persona: 'PUNCTUAL' },
+      { email: 'staff.br004.02@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-004', persona: 'BALANCED' },
+      { email: 'staff.br004.03@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-004', persona: 'CHRONIC_LATE' },
       // Chi nhánh 6 (BR-006)
-      { email: 'staff.br006.02@abcpharmacy.vn', password: '123456', branchId: 'BR-006', persona: 'PUNCTUAL' },
-      { email: 'staff.br006.03@abcpharmacy.vn', password: '123456', branchId: 'BR-006', persona: 'BALANCED' },
-      { email: 'staff.br006.04@abcpharmacy.vn', password: '123456', branchId: 'BR-006', persona: 'CHRONIC_LATE' },
+      { email: 'staff.br006.02@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-006', persona: 'PUNCTUAL' },
+      { email: 'staff.br006.03@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-006', persona: 'BALANCED' },
+      { email: 'staff.br006.04@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-006', persona: 'CHRONIC_LATE' },
     ];
 
     for (const p of seedPharms) {
@@ -733,16 +733,16 @@ class BotEngine {
 
     // 7. Đăng nhập Quản lý cơ sở cho tất cả 5 chi nhánh
     const seedManagers = [
-      { email: 'staff.br001.01@abcpharmacy.vn', password: '123456', branchId: 'BR-001' },
-      { email: 'staff.br002.01@abcpharmacy.vn', password: '123456', branchId: 'BR-002' },
-      { email: 'staff.br003.01@abcpharmacy.vn', password: '123456', branchId: 'BR-003' },
-      { email: 'staff.br004.01@abcpharmacy.vn', password: '123456', branchId: 'BR-004' },
-      { email: 'staff.br006.01@abcpharmacy.vn', password: '123456', branchId: 'BR-006' },
+      { email: 'staff.br001.01@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-001' },
+      { email: 'staff.br002.01@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-002' },
+      { email: 'staff.br003.01@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-003' },
+      { email: 'staff.br004.01@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-004' },
+      { email: 'staff.br006.01@abcpharmacy.vn', password: 'abccamon', branchId: 'BR-006' },
       { email: this.config.credentials.manager.email, password: this.config.credentials.manager.password, branchId: 'BR-001' },
-      { email: 'manager.cn2@vinapharmacy.com', password: '123456', branchId: 'BR-002' },
-      { email: 'manager.cn3@vinapharmacy.com', password: '123456', branchId: 'BR-003' },
-      { email: 'manager.cn4@vinapharmacy.com', password: '123456', branchId: 'BR-004' },
-      { email: 'rim@vinapharmacy.com', password: '123456', branchId: 'BR-006' },
+      { email: 'manager.cn2@vinapharmacy.com', password: 'abccamon', branchId: 'BR-002' },
+      { email: 'manager.cn3@vinapharmacy.com', password: 'abccamon', branchId: 'BR-003' },
+      { email: 'manager.cn4@vinapharmacy.com', password: 'abccamon', branchId: 'BR-004' },
+      { email: 'rim@vinapharmacy.com', password: 'abccamon', branchId: 'BR-006' },
     ];
 
     for (const m of seedManagers) {

@@ -13,6 +13,11 @@ export const branchService = {
     return response.data;
   },
 
+  async getBranchById(id: string) {
+    const response = await api.get(`/api/branches/${encodeURIComponent(id)}`);
+    return response.data;
+  },
+
   async createBranch(data: BranchData) {
     const response = await api.post(API_ENDPOINTS.BRANCHES.CREATE, data);
     return response.data;

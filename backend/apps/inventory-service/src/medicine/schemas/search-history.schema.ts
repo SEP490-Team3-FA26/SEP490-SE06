@@ -14,7 +14,7 @@ export class SearchHistory {
   @Prop({ index: true })
   deviceId?: string;
 
-  @Prop({ required: true, trim: true, lowercase: true, index: true })
+  @Prop({ required: true, trim: true, lowercase: true })
   keyword: string;
 
   @Prop()

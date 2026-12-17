@@ -8,7 +8,9 @@ from services.llm_service import (
     generate_chat_consultation,
     enforce_chat_policy_guardrails,
     normalize_transcript_for_retrieval,
+    check_safety_guardrails,
     extract_vision_keywords_for_rag,
+    summarize_chat_history,
 )
 from services.rag_service import (
     RAGServiceUnavailable,
@@ -71,6 +73,40 @@ def get_chat_sessions_collection():
     if db is None:
         raise Exception("Không thể kết nối MongoDB cho chat_sessions")
     return db["chat_sessions"]
+
+
+def get_chat_messages_collection():
+    db = get_mongo_db()
+    if db is None:
+        raise Exception("Không thể kết nối MongoDB cho chat_messages")
+    return db["chat_messages"]
+
+
+_chat_indexes_ensured = False
+
+
+def ensure_chat_indexes():
+    global _chat_indexes_ensured
+    if _chat_indexes_ensured:
+        return
+    try:
+        sessions_col = get_chat_sessions_collection()
+        messages_col = get_chat_messages_collection()
+        sessions_col.create_index([("user_id", 1), ("updated_at", -1)])
+        sessions_col.create_index([("user_id", 1), ("session_id", 1)], unique=True)
+        messages_col.create_index([("user_id", 1), ("session_id", 1), ("created_at", -1)])
+        messages_col.create_index([("session_id", 1), ("id", 1)], unique=True)
+        _chat_indexes_ensured = True
+    except Exception as e:
+        print(f"[AI Service] Cảnh báo tạo index chat (bỏ qua nếu dữ liệu cũ trùng): {e}", flush=True)
+
+
+def _strip_base64_image(url: str | None) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    if url.strip().startswith("data:image"):
+        return None
+    return url.strip()
 
 
 def _normalize_medicine_text(value: str) -> str:
@@ -318,6 +354,21 @@ async def recommend_prescription(
                 "processing_time_sec": round(time.time() - start_time, 2)
             }
         
+        # Step 1.5: Kiểm tra an toàn đầu vào (tạp âm, prompt injection, cấp cứu Red-Flag)
+        guardrail = check_safety_guardrails(transcribed_text)
+        if guardrail and guardrail.get("blocked"):
+            return {
+                "success": True,
+                "transcribed_text": transcribed_text,
+                "rag_query": "",
+                "prescription": guardrail["prescription"],
+                "inventory_status": {"available": [], "unavailable": []},
+                "branch_id": branch_id,
+                "rag_context_used": False,
+                "guardrail_triggered": guardrail["reason"],
+                "processing_time_sec": round(time.time() - start_time, 2)
+            }
+
         # Step 2: Chuẩn hóa lỗi STT trước khi truy vấn vector DB.
         rag_query = await normalize_transcript_for_retrieval(transcribed_text)
 
@@ -357,12 +408,31 @@ class SymptomRequest(BaseModel):
 @router.post("/api/ai/symptom-consult")
 async def symptom_consult(req: SymptomRequest):
     start_time = time.time()
+    cleaned_symptoms = (req.symptoms or "").strip()
+    if not cleaned_symptoms:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập mô tả triệu chứng hợp lệ.")
+    if len(cleaned_symptoms) > 2000:
+        raise HTTPException(status_code=400, detail="Nội dung triệu chứng vượt quá giới hạn 2000 ký tự.")
+
     try:
+        # Kiểm tra an toàn đầu vào (cấp cứu Red-Flag, prompt injection, tạp âm)
+        guardrail = check_safety_guardrails(cleaned_symptoms)
+        if guardrail and guardrail.get("blocked"):
+            return {
+                "success": True,
+                "prescription": guardrail["prescription"],
+                "inventory_status": {"available": [], "unavailable": []},
+                "branch_id": req.branch_id,
+                "rag_context_used": False,
+                "guardrail_triggered": guardrail["reason"],
+                "processing_time_sec": round(time.time() - start_time, 2)
+            }
+
         # Step 1: RAG - Lấy context y tế từ Qdrant / MongoDB ưu tiên kho chi nhánh
-        context = await retrieve_medical_context(req.symptoms, branch_id=req.branch_id)
+        context = await retrieve_medical_context(cleaned_symptoms, branch_id=req.branch_id)
         
         # Step 2: LLM - Kê đơn
-        prescription = await generate_prescription(req.symptoms, context)
+        prescription = await generate_prescription(cleaned_symptoms, context)
         
         # Step 3: DB Validation - Kiểm tra tồn kho vật lý tại chi nhánh & tìm thuốc thay thế
         drug_names = [drug.get("name") for drug in prescription.get("recommended_drugs", []) if drug.get("name")]
@@ -376,6 +446,8 @@ async def symptom_consult(req: SymptomRequest):
             "rag_context_used": bool(context),
             "processing_time_sec": round(time.time() - start_time, 2)
         }
+    except HTTPException:
+        raise
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
@@ -569,15 +641,101 @@ class ChatRequest(BaseModel):
     blood_type: str | None = None
     medical_notes: str | None = None
     image_base64: str | None = None
+    user_id: str | None = None
+    session_id: str | None = None
+    image_url: str | None = None
+
+
+async def _update_session_rolling_summary(user_id: str, session_id: str):
+    """
+    Chạy nền: khi phiên chat vượt 16 tin nhắn, tóm tắt cuốn chiếu các tin cũ
+    (chừa lại 10 tin gần nhất) để DeepSeek luôn nhớ ngữ cảnh dài hạn.
+    """
+    try:
+        sessions_col = get_chat_sessions_collection()
+        messages_col = get_chat_messages_collection()
+        session_doc = sessions_col.find_one({"user_id": user_id, "session_id": session_id})
+        if not session_doc:
+            return
+
+        prev_summary = str(session_doc.get("summary") or "")
+        summarized_count = int(session_doc.get("summarized_count") or 0)
+
+        msg_filter = {
+            "user_id": user_id,
+            "session_id": session_id,
+            "id": {"$not": {"$regex": "^welcome"}},
+        }
+        total = messages_col.count_documents(msg_filter)
+        if total < 16 or (total - summarized_count) < 10:
+            return
+
+        target_end = total - 10
+        chunk_docs = list(
+            messages_col.find(msg_filter)
+            .sort("created_at", 1)
+            .skip(summarized_count)
+            .limit(target_end - summarized_count)
+        )
+        if not chunk_docs:
+            return
+
+        chunk_payload = []
+        for d in chunk_docs:
+            role = "user" if d.get("sender") == "user" else "assistant"
+            parts = [str(d.get("text") or "").strip()]
+            if d.get("vision_summary"):
+                parts.append(f"[Ảnh đã gửi: {d['vision_summary']}]")
+            if d.get("drugs"):
+                drug_names = ", ".join([str(dr.get("name") or "") for dr in d["drugs"] if dr.get("name")])
+                if drug_names:
+                    parts.append(f"[Thuốc đề xuất: {drug_names}]")
+            content = " ".join(filter(None, parts)).strip()
+            if content:
+                chunk_payload.append({"role": role, "content": content})
+
+        if not chunk_payload:
+            return
+
+        new_summary = await summarize_chat_history(prev_summary, chunk_payload)
+        if new_summary and new_summary != prev_summary:
+            sessions_col.update_one(
+                {"user_id": user_id, "session_id": session_id},
+                {"$set": {"summary": new_summary, "summarized_count": target_end}},
+            )
+    except Exception as e:
+        print(f"[AI Service] Lỗi rolling summary ({session_id}): {e}", flush=True)
+
 
 @router.post("/api/ai/chat")
-async def chat_consult(req: ChatRequest):
+async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
     """
     Endpoint tư vấn sức khỏe & đề xuất sản phẩm hội thoại đa lượt (Chatbot Giai đoạn 1)
     Hỗ trợ DeepSeek Flash với fallback an toàn, xử lý ảnh (Vision) và nhớ ngữ cảnh.
     """
     start_time = time.time()
     try:
+        # Kiểm tra an toàn đầu vào (Red-Flag cấp cứu, Prompt Injection) đồng nhất với endpoint kê đơn
+        if req.message:
+            guardrail = check_safety_guardrails(req.message)
+            if guardrail and (not req.image_base64 or guardrail.get("reason") != "EMPTY_OR_NOISE"):
+                warning_msg = guardrail["prescription"]["warnings"]
+                return {
+                    "success": True,
+                    "message": warning_msg,
+                    "reply": warning_msg,
+                    "drugs": [],
+                    "warnings": warning_msg,
+                    "follow_up_question": "",
+                    "disclaimer": "Lưu ý: Thông tin chỉ mang tính tham khảo. Vui lòng liên hệ bác sĩ hoặc cơ sở y tế gần nhất khi cần cấp cứu.",
+                    "image_url": "",
+                    "vision_summary": "",
+                    "rag_context_used": False,
+                    "vision_used": False,
+                    "guardrail_triggered": guardrail.get("reason"),
+                    "processing_time_sec": round(time.time() - start_time, 2),
+                }
+
         # Bước 0: Nếu có ảnh gửi kèm, trích xuất tên thuốc / hoạt chất / triệu chứng từ ảnh trước
         vision_context = ""
         if req.image_base64:
@@ -608,7 +766,20 @@ async def chat_consult(req: ChatRequest):
         recent_orders = get_user_recent_orders(req.user_id, limit=5) if req.user_id else []
         order_history_context = format_recent_orders_context(recent_orders)
 
-        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision, lịch sử đơn cũ và hồ sơ y tế chuyên sâu)
+        # Lấy Rolling Summary nếu user đã đăng nhập và có session_id
+        conversation_summary = ""
+        if req.user_id and req.session_id:
+            try:
+                sess_doc = get_chat_sessions_collection().find_one(
+                    {"user_id": req.user_id, "session_id": req.session_id},
+                    {"summary": 1},
+                )
+                if sess_doc and sess_doc.get("summary"):
+                    conversation_summary = str(sess_doc["summary"])
+            except Exception as e:
+                print(f"[AI Service] Không đọc được summary session {req.session_id}: {e}", flush=True)
+
+        # Bước 2: Gọi LLM Chatbot đa lượt (hỗ trợ cả text, vision, lịch sử đơn cũ, rolling summary và hồ sơ y tế chuyên sâu)
         history_dicts = [{"role": h.role, "content": h.content} for h in req.history]
         chat_res = await generate_chat_consultation(
             message=req.message or "Tư vấn hình ảnh đính kèm",
@@ -625,6 +796,7 @@ async def chat_consult(req: ChatRequest):
             image_base64=req.image_base64,
             vision_context=vision_context,
             order_history_context=order_history_context,
+            conversation_summary=conversation_summary,
         )
 
         # Bước 3: Enrich thông tin tồn kho và giá bán thuốc thực tế
@@ -647,6 +819,76 @@ async def chat_consult(req: ChatRequest):
         )
 
         follow_up_q = "" if str(intent_type).upper() in ("SYMPTOM_REPORT", "MEDICAL_ADVICE", "RX_REQUEST") else (chat_res.get("follow_up_question") or "")
+        disclaimer_text = chat_res.get("disclaimer") or "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ."
+        safe_image_url = _strip_base64_image(req.image_url)
+
+        # Bước 6: Lưu trực tiếp 2 tin nhắn (user + bot) vào MongoDB nếu đã đăng nhập
+        if req.user_id and req.session_id:
+            try:
+                now_ms = int(time.time() * 1000)
+                time_str = time.strftime("%H:%M", time.localtime())
+                user_msg_doc = {
+                    "id": f"user-{now_ms}",
+                    "session_id": req.session_id,
+                    "user_id": req.user_id,
+                    "sender": "user",
+                    "text": req.message or "",
+                    "image_url": safe_image_url,
+                    "vision_summary": vision_context or "",
+                    "timestamp": time_str,
+                    "created_at": now_ms,
+                }
+                bot_msg_doc = {
+                    "id": f"bot-{now_ms + 1}",
+                    "session_id": req.session_id,
+                    "user_id": req.user_id,
+                    "sender": "bot",
+                    "text": safe_reply,
+                    "drugs": safe_drugs,
+                    "warnings": final_warnings or "",
+                    "follow_up_question": follow_up_q,
+                    "disclaimer": disclaimer_text,
+                    "timestamp": time_str,
+                    "created_at": now_ms + 1,
+                }
+                get_chat_messages_collection().insert_many([user_msg_doc, bot_msg_doc])
+
+                sessions_col = get_chat_sessions_collection()
+                existing_sess = sessions_col.find_one(
+                    {"user_id": req.user_id, "session_id": req.session_id},
+                    {"title": 1},
+                )
+                auto_title = None
+                if not existing_sess or not existing_sess.get("title") or existing_sess.get("title") == "Cuộc trò chuyện mới":
+                    raw_title = (req.message or "").strip()
+                    if raw_title:
+                        auto_title = raw_title[:40] + ("..." if len(raw_title) > 40 else "")
+                    else:
+                        auto_title = "Tư vấn hình ảnh"
+
+                set_fields: dict[str, Any] = {
+                    "updated_at": now_ms + 1,
+                    "last_message_preview": safe_reply[:100],
+                }
+                if auto_title:
+                    set_fields["title"] = auto_title
+
+                sessions_col.update_one(
+                    {"user_id": req.user_id, "session_id": req.session_id},
+                    {
+                        "$set": set_fields,
+                        "$inc": {"message_count": 2},
+                        "$setOnInsert": {
+                            "created_at": now_ms,
+                            "summary": "",
+                            "summarized_count": 0,
+                        },
+                    },
+                    upsert=True,
+                )
+                background_tasks.add_task(_update_session_rolling_summary, req.user_id, req.session_id)
+            except Exception as persist_err:
+                print(f"[AI Service] Lỗi lưu chat server-side ({req.session_id}): {persist_err}", flush=True)
 
         return {
             "success": True,
@@ -657,7 +899,9 @@ async def chat_consult(req: ChatRequest):
             "checkout_action": final_checkout_action,
             "warnings": final_warnings,
             "follow_up_question": follow_up_q,
-            "disclaimer": chat_res.get("disclaimer") or "Lưu ý: Trợ lý AI chỉ hỗ trợ tìm mua thuốc không kê đơn (OTC/TPCN); triệu chứng bệnh hoặc thuốc kê đơn cần gặp dược sĩ/bác sĩ.",
+            "disclaimer": disclaimer_text,
+            "image_url": safe_image_url,
+            "vision_summary": vision_context or "",
             "rag_context_used": bool(context),
             "vision_used": bool(req.image_base64),
             "processing_time_sec": round(time.time() - start_time, 2)
@@ -670,72 +914,266 @@ class SaveSessionRequest(BaseModel):
     user_id: str
     session_id: str
     title: str
-    messages: list[dict]
+    messages: list[dict] = []
     created_at: int | None = None
     updated_at: int | None = None
+    replace_messages: bool = False
+
+
+class RenameSessionRequest(BaseModel):
+    user_id: str
+    title: str
+
 
 @router.get("/api/ai/chat/sessions")
-async def get_chat_sessions(user_id: str):
+async def get_chat_sessions(user_id: str, page: int = 1, limit: int = 20):
     """
-    Lấy danh sách các phiên trò chuyện của user từ MongoDB
+    Lấy danh sách metadata các phiên trò chuyện của user từ MongoDB (có phân trang, không tải toàn bộ messages)
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="Thiếu user_id")
     try:
+        page = max(1, page)
+        limit = max(1, min(limit, 50))
+        skip = (page - 1) * limit
+
         col = get_chat_sessions_collection()
-        docs = list(col.find({"user_id": user_id}).sort("updated_at", -1).limit(50))
+        total = col.count_documents({"user_id": user_id})
+        docs = list(
+            col.find(
+                {"user_id": user_id},
+                {
+                    "session_id": 1,
+                    "title": 1,
+                    "created_at": 1,
+                    "updated_at": 1,
+                    "message_count": 1,
+                    "last_message_preview": 1,
+                    "summary": 1,
+                    "messages": {"$slice": -1},
+                },
+            )
+            .sort("updated_at", -1)
+            .skip(skip)
+            .limit(limit)
+        )
         sessions = []
         for doc in docs:
+            legacy_msgs = doc.get("messages") or []
+            msg_count = doc.get("message_count")
+            if msg_count is None:
+                msg_count = len(legacy_msgs)
+            preview = doc.get("last_message_preview")
+            if not preview and legacy_msgs:
+                preview = str(legacy_msgs[-1].get("text") or "")[:100]
             sessions.append({
                 "id": doc.get("session_id"),
                 "title": doc.get("title") or "Cuộc trò chuyện",
                 "createdAt": doc.get("created_at") or int(time.time() * 1000),
                 "updatedAt": doc.get("updated_at") or int(time.time() * 1000),
-                "messages": doc.get("messages", [])
+                "messageCount": msg_count,
+                "lastMessagePreview": preview or "",
+                "summary": doc.get("summary") or "",
             })
-        return {"success": True, "sessions": sessions}
+        return {
+            "success": True,
+            "sessions": sessions,
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "hasMore": (skip + len(sessions)) < total,
+        }
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@router.get("/api/ai/chat/sessions/{session_id}/messages")
+async def get_chat_session_messages(
+    session_id: str,
+    user_id: str,
+    before: int | None = None,
+    limit: int = 30,
+):
+    """
+    Lazy-load tin nhắn của 1 phiên trò chuyện theo phân trang cursor (before = created_at).
+    Tương thích ngược với dữ liệu cũ lưu mảng messages trong chat_sessions.
+    """
+    if not user_id or not session_id:
+        raise HTTPException(status_code=400, detail="Thiếu user_id hoặc session_id")
+    try:
+        limit = max(1, min(limit, 100))
+        msg_col = get_chat_messages_collection()
+        query: dict[str, Any] = {"user_id": user_id, "session_id": session_id}
+        if before is not None:
+            query["created_at"] = {"$lt": before}
+
+        raw_docs = list(msg_col.find(query).sort("created_at", -1).limit(limit + 1))
+
+        # Tương thích ngược: nếu chat_messages chưa có gì ở trang đầu, đọc từ mảng messages cũ trong chat_sessions
+        if not raw_docs and before is None:
+            sess_doc = get_chat_sessions_collection().find_one(
+                {"user_id": user_id, "session_id": session_id},
+                {"messages": 1},
+            )
+            legacy = sess_doc.get("messages") if sess_doc else None
+            if isinstance(legacy, list) and legacy:
+                sliced = legacy[-limit:]
+                formatted_legacy = []
+                for idx, m in enumerate(sliced):
+                    formatted_legacy.append({
+                        "id": m.get("id") or f"legacy-{idx}",
+                        "sender": m.get("sender") or "bot",
+                        "text": m.get("text") or "",
+                        "drugs": m.get("drugs") or [],
+                        "warnings": m.get("warnings") or "",
+                        "follow_up_question": m.get("follow_up_question") or "",
+                        "disclaimer": m.get("disclaimer") or "",
+                        "imageUrl": _strip_base64_image(m.get("imageUrl") or m.get("image_url")),
+                        "visionSummary": m.get("visionSummary") or m.get("vision_summary") or "",
+                        "timestamp": m.get("timestamp") or "",
+                        "createdAt": m.get("createdAt") or m.get("created_at") or 0,
+                    })
+                return {
+                    "success": True,
+                    "messages": formatted_legacy,
+                    "hasMore": False,
+                    "oldestCreatedAt": formatted_legacy[0]["createdAt"] if formatted_legacy else None,
+                }
+
+        has_more = len(raw_docs) > limit
+        docs = raw_docs[:limit]
+        docs.reverse()
+
+        messages = []
+        for d in docs:
+            messages.append({
+                "id": d.get("id"),
+                "sender": d.get("sender") or "bot",
+                "text": d.get("text") or "",
+                "drugs": d.get("drugs") or [],
+                "warnings": d.get("warnings") or "",
+                "follow_up_question": d.get("follow_up_question") or "",
+                "disclaimer": d.get("disclaimer") or "",
+                "imageUrl": _strip_base64_image(d.get("image_url") or d.get("imageUrl")),
+                "visionSummary": d.get("vision_summary") or "",
+                "timestamp": d.get("timestamp") or "",
+                "createdAt": d.get("created_at") or 0,
+            })
+
+        oldest = messages[0]["createdAt"] if messages else None
+        return {
+            "success": True,
+            "messages": messages,
+            "hasMore": has_more,
+            "oldestCreatedAt": oldest,
+        }
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/api/ai/chat/sessions")
 async def save_chat_session(req: SaveSessionRequest):
     """
-    Lưu hoặc cập nhật phiên trò chuyện vào MongoDB
+    Lưu hoặc đồng bộ phiên trò chuyện vào 2 collection chat_sessions + chat_messages
     """
     if not req.user_id or not req.session_id:
         raise HTTPException(status_code=400, detail="Thiếu user_id hoặc session_id")
     try:
-        col = get_chat_sessions_collection()
+        sessions_col = get_chat_sessions_collection()
+        messages_col = get_chat_messages_collection()
         now = int(time.time() * 1000)
-        data = {
+
+        if req.replace_messages:
+            messages_col.delete_many({"user_id": req.user_id, "session_id": req.session_id})
+
+        if req.messages:
+            for idx, m in enumerate(req.messages):
+                msg_id = str(m.get("id") or f"msg-{now}-{idx}")
+                created_at = int(m.get("createdAt") or m.get("created_at") or (now + idx))
+                doc = {
+                    "id": msg_id,
+                    "session_id": req.session_id,
+                    "user_id": req.user_id,
+                    "sender": m.get("sender") or "bot",
+                    "text": m.get("text") or "",
+                    "drugs": m.get("drugs") or [],
+                    "warnings": m.get("warnings") or "",
+                    "follow_up_question": m.get("follow_up_question") or "",
+                    "disclaimer": m.get("disclaimer") or "",
+                    "image_url": _strip_base64_image(m.get("imageUrl") or m.get("image_url")),
+                    "vision_summary": m.get("visionSummary") or m.get("vision_summary") or "",
+                    "timestamp": m.get("timestamp") or "",
+                    "created_at": created_at,
+                }
+                messages_col.update_one(
+                    {"session_id": req.session_id, "id": msg_id},
+                    {"$set": doc},
+                    upsert=True,
+                )
+
+        actual_count = messages_col.count_documents({"user_id": req.user_id, "session_id": req.session_id})
+        last_preview = ""
+        if req.messages:
+            last_preview = str(req.messages[-1].get("text") or "")[:100]
+
+        session_set: dict[str, Any] = {
             "user_id": req.user_id,
             "session_id": req.session_id,
             "title": req.title,
-            "messages": req.messages,
-            "created_at": req.created_at or now,
-            "updated_at": req.updated_at or now
+            "updated_at": req.updated_at or now,
+            "message_count": actual_count,
         }
-        col.update_one(
+        if last_preview:
+            session_set["last_message_preview"] = last_preview
+        if req.replace_messages:
+            session_set["summary"] = ""
+            session_set["summarized_count"] = 0
+
+        sessions_col.update_one(
             {"user_id": req.user_id, "session_id": req.session_id},
-            {"$set": data},
-            upsert=True
+            {
+                "$set": session_set,
+                "$setOnInsert": {"created_at": req.created_at or now},
+            },
+            upsert=True,
         )
         return {"success": True, "session_id": req.session_id}
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@router.patch("/api/ai/chat/sessions/{session_id}")
+async def rename_chat_session(session_id: str, req: RenameSessionRequest):
+    """
+    Đổi tên phiên trò chuyện trên chat_sessions
+    """
+    if not req.user_id or not session_id:
+        raise HTTPException(status_code=400, detail="Thiếu user_id hoặc session_id")
+    try:
+        col = get_chat_sessions_collection()
+        col.update_one(
+            {"user_id": req.user_id, "session_id": session_id},
+            {"$set": {"title": req.title.strip() or "Cuộc trò chuyện", "updated_at": int(time.time() * 1000)}},
+        )
+        return {"success": True}
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.delete("/api/ai/chat/sessions/{session_id}")
 async def delete_chat_session(session_id: str, user_id: str):
     """
-    Xóa phiên trò chuyện khỏi MongoDB
+    Xóa phiên trò chuyện và toàn bộ tin nhắn khỏi MongoDB
     """
     if not user_id or not session_id:
         raise HTTPException(status_code=400, detail="Thiếu user_id hoặc session_id")
     try:
-        col = get_chat_sessions_collection()
-        col.delete_one({"user_id": user_id, "session_id": session_id})
+        get_chat_sessions_collection().delete_one({"user_id": user_id, "session_id": session_id})
+        get_chat_messages_collection().delete_many({"user_id": user_id, "session_id": session_id})
         return {"success": True}
     except Exception as e:
         traceback.print_exc()
@@ -1824,10 +2262,10 @@ class ScanSampleRequest(BaseModel):
 @router.get("/api/ai/sample-prescriptions")
 async def get_sample_prescriptions():
     """
-    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu static/dataSamplePresition
+    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu dataset/dataSamplePresition
     """
     sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "static", "dataSamplePresition"
+        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
     )
     if not os.path.exists(sample_dir):
         return {"success": True, "samples": []}
@@ -1867,7 +2305,7 @@ async def scan_sample_prescription(req: ScanSampleRequest):
     Quét trực tiếp một ảnh đơn thuốc mẫu sẵn có trong hệ thống
     """
     sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "static", "dataSamplePresition"
+        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
     )
     file_path = os.path.join(sample_dir, req.filename)
 

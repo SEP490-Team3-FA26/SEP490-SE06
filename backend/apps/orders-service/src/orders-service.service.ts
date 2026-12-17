@@ -718,8 +718,46 @@ export class OrdersServiceService implements OnModuleInit {
     }
   }
 
-  async listOrders() {
-    return this.orderModel.find().sort({ createdAt: -1 }).exec();
+  async listOrders(query?: {
+    page?: number;
+    limit?: number;
+    branchId?: string;
+    paymentStatus?: string;
+  }) {
+    // Chuẩn hóa phân trang: mặc định page=1, limit=20, trần tối đa 100 để chặn tràn tải Kafka 1MB
+    const rawPage = Number(query?.page);
+    const rawLimit = Number(query?.limit);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(Math.floor(rawLimit), 100) : 20;
+    const skip = (page - 1) * limit;
+
+    const filter: Record<string, any> = {};
+    if (query?.branchId && String(query.branchId).trim() !== '') {
+      filter.branchId = String(query.branchId).trim();
+    }
+    if (query?.paymentStatus && String(query.paymentStatus).trim() !== '') {
+      filter.paymentStatus = String(query.paymentStatus).trim();
+    }
+
+    const [data, total] = await Promise.all([
+      this.orderModel
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.orderModel.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    };
   }
 
   async getMyOrders(userId?: string, fullName?: string, phone?: string) {
@@ -758,7 +796,8 @@ export class OrdersServiceService implements OnModuleInit {
     const query = { $or: orConditions };
 
     this.logger.log(`[getMyOrders] Truy vấn đơn hàng cho userId=${cleanUserId}, fullName=${cleanName}, phone=${cleanPhone}`);
-    const results = await this.orderModel.find(query).sort({ createdAt: -1 }).lean().exec();
+    // Giới hạn tối đa 100 bản ghi gần nhất để tránh tràn kích thước gói tin Kafka
+    const results = await this.orderModel.find(query).sort({ createdAt: -1 }).limit(100).lean().exec();
 
     // Truy vấn thêm đơn bán lẻ tại quầy (POS) từ collection salesorders theo số điện thoại
     let salesOrders: any[] = [];
@@ -767,6 +806,7 @@ export class OrdersServiceService implements OnModuleInit {
         salesOrders = await this.orderModel.db.collection('salesorders')
           .find({ patientPhone: cleanPhone })
           .sort({ createdAt: -1 })
+          .limit(100)
           .toArray();
       } catch (err: any) {
         this.logger.warn(`Không thể truy vấn salesorders cho khách hàng: ${err.message}`);
@@ -2782,6 +2822,126 @@ export class OrdersServiceService implements OnModuleInit {
       this.logger.error(`[getSalesSummaryByBranch] Lỗi tổng hợp bán hàng: ${err.message}`);
       return {};
     }
+  }
+
+  /**
+   * Tổng hợp dữ liệu đơn hàng Online đã thanh toán (PAID) trong 12 tháng gần nhất
+   * kèm danh sách mã voucher đang hoạt động phục vụ phân cụm khách hàng RFM qua Kafka.
+   */
+  async aggregateOrdersForRfm(data?: {
+    sinceDate?: string;
+    chronicKeywords?: string[];
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(data?.page) || 1);
+    const limit = Math.min(2000, Math.max(1, Number(data?.limit) || 1000));
+
+    let since: Date;
+    if (data?.sinceDate) {
+      since = new Date(data.sinceDate);
+      if (Number.isNaN(since.getTime())) {
+        throw new RpcException({
+          statusCode: 400,
+          message: 'Mốc thời gian sinceDate cho tổng hợp RFM đơn hàng Online không hợp lệ',
+        });
+      }
+    } else {
+      since = new Date();
+      since.setFullYear(since.getFullYear() - 1);
+    }
+
+    const defaultChronicKeywords = [
+      'tiểu đường', 'đái tháo đường', 'huyết áp', 'tim mạch', 'mỡ máu', 'lipid', 'gout', 'gút',
+      'hen suyễn', 'copd', 'khớp', 'viêm khớp', 'thoái hóa khớp', 'metformin', 'amlodipine',
+      'losartan', 'atorvastatin', 'glucophage', 'concor', 'lipitor', 'januvia', 'micardis',
+      'plavix', 'crestor', 'rosuvastatin', 'telmisartan', 'gliclazide', 'diamicron',
+      'coversyl', 'bisoprolol', 'allopurinol', 'febuxostat',
+    ];
+    const keywords =
+      Array.isArray(data?.chronicKeywords) && data.chronicKeywords.length > 0
+        ? data.chronicKeywords.map((k) => String(k).toLowerCase())
+        : defaultChronicKeywords;
+
+    // Chỉ lấy danh sách voucher đang hoạt động ở trang đầu tiên với giới hạn an toàn
+    let voucherCodes: string[] = [];
+    if (page === 1) {
+      try {
+        const availableVouchers = await this.voucherModel
+          .find({
+            $or: [{ isActive: true }, { isActive: { $exists: false } }],
+          })
+          .select('code')
+          .limit(100)
+          .lean()
+          .exec();
+        voucherCodes = (availableVouchers || []).map((v: any) => v.code).filter(Boolean);
+      } catch (vErr: any) {
+        this.logger.warn(`Không thể truy vấn bảng vouchers trong orders-service: ${vErr?.message}`);
+      }
+    }
+
+    const [aggResult] = await this.orderModel
+      .aggregate([
+        {
+          $match: {
+            patientPhone: { $exists: true, $ne: '', $nin: ['0', '0900000000', 'GUEST_RETAIL'] },
+            paymentStatus: 'PAID',
+            createdAt: { $gte: since },
+          },
+        },
+        {
+          $group: {
+            _id: '$patientPhone',
+            fullName: { $last: '$patientName' },
+            primaryBranchId: { $last: '$branchId' },
+            lastOrderDate: { $max: '$createdAt' },
+            totalOrders: { $sum: 1 },
+            totalSpent: { $sum: '$totalAmount' },
+            itemNames: { $push: '$items.name' },
+            orderTypes: { $push: '$type' },
+          },
+        },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            data: [
+              { $sort: { _id: 1 } },
+              { $skip: (page - 1) * limit },
+              { $limit: limit },
+            ],
+          },
+        },
+      ])
+      .exec();
+
+    const total = aggResult?.total?.[0]?.count || 0;
+    const rawItems = aggResult?.data || [];
+
+    const items = rawItems.map((row: any) => {
+      const flattenedNames = (row.itemNames || []).flat().filter(Boolean).join(' ').toLowerCase();
+      const hasPrescription = Array.isArray(row.orderTypes) && row.orderTypes.includes('PRESCRIPTION');
+      const hasChronicKeywords = keywords.some((kw) => flattenedNames.includes(kw));
+      return {
+        phone: row._id,
+        fullName: row.fullName || '',
+        primaryBranchId: row.primaryBranchId || 'BR-001',
+        lastOrderDate: row.lastOrderDate,
+        totalOrders: Number(row.totalOrders || 0),
+        totalSpent: Number(row.totalSpent || 0),
+        hasPrescription,
+        hasChronicKeywords,
+      };
+    });
+
+    return {
+      items,
+      voucherCodes,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
   }
 }
 

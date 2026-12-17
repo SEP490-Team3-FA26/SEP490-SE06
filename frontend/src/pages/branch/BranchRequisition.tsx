@@ -8,6 +8,7 @@ import { purchaseRequisitionService } from "../../services/purchase/purchaseRequ
 import { medicineService } from "../../services/inventory/medicine.service";
 import { CreatePRModal } from "../../components/CreatePRModal";
 import { Pagination } from "../../components/Pagination";
+import { appDialog, appToast } from "../../utils/feedback";
 import { useSocket } from "../../hooks/useSocket";
 import { exportPrReport } from "../../utils/exportPrReport";
 
@@ -70,7 +71,14 @@ export function BranchRequisition() {
   }, []);
 
   const handleDeletePr = async (id: string) => {
-    if (!window.confirm("Bạn có chắc chắn muốn hủy/xóa yêu cầu mua hàng này không?")) {
+    const confirmed = await appDialog.confirm({
+      title: "Hủy yêu cầu mua hàng",
+      message: "Bạn có chắc chắn muốn hủy/xóa yêu cầu mua hàng này không?",
+      tone: "danger",
+      confirmText: "Xóa yêu cầu",
+      cancelText: "Hủy",
+    });
+    if (!confirmed) {
       return;
     }
     setLoading(true);
@@ -79,7 +87,7 @@ export function BranchRequisition() {
       setSuccessMsg("Đã hủy và xóa yêu cầu mua hàng thành công!");
       fetchData(currentPage, pageSize);
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message || "Lỗi khi xóa yêu cầu");
+      appToast.error(e.response?.data?.message || e.message || "Lỗi khi xóa yêu cầu");
     } finally {
       setLoading(false);
     }
@@ -141,7 +149,7 @@ export function BranchRequisition() {
   const statusBadge = (s: string) => {
     const statusMap: Record<string, { label: string; cls: string }> = {
       SUBMITTED: { label: "Đã gửi — Chờ xử lý", cls: "bg-blue-50 text-blue-700 border-blue-200" },
-      DISPATCH_PENDING: { label: "Chờ xuất kho", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+      DISPATCH_PENDING: { label: "Chờ xuất kho (Đã lập PX)", cls: "bg-sky-50 text-sky-700 border-sky-200" },
       SHIPPING: { label: "Đang giao hàng", cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
       COMPLETED: { label: "Hoàn thành ✓", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
       OUT_OF_STOCK: { label: "Hết hàng ⚠", cls: "bg-orange-50 text-orange-700 border-orange-200" },

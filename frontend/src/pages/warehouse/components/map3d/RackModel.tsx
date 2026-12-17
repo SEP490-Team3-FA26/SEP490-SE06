@@ -99,33 +99,99 @@ export const RackModel: React.FC<RackModelProps> = React.memo(({
   const placement = RACK_PLACEMENTS[rack];
   if (!placement) return null;
 
-  const { worstStatus, warningCount, totalStock } = useMemo(() => {
+  const { worstStatus, worstShelfStatus, rackHasWarning, totalStock } = useMemo(() => {
     let worst: WarehouseStatus = 'EMPTY';
-    let warnCount = 0;
+    let worstShelf: WarehouseStatus = 'EMPTY';
+    let hasWarning = false;
     let stock = 0;
 
     const rank: Record<WarehouseStatus, number> = {
-      EXPIRED: 4,
+      EXPIRED: 5,
+      QUARANTINED: 4,
       NEAR_EXPIRY: 3,
       LOW_STOCK: 2,
       NORMAL: 1,
       EMPTY: 0,
     };
 
-    shelves.forEach((s) => {
+    for (const s of shelves) {
       stock += s.totalStock || 0;
-      if (s.status === 'EXPIRED' || s.status === 'NEAR_EXPIRY' || s.status === 'LOW_STOCK') {
-        warnCount++;
+      const shelfStatus = (s.status || 'EMPTY') as WarehouseStatus;
+      if ((rank[shelfStatus] || 0) > (rank[worstShelf] || 0)) {
+        worstShelf = shelfStatus;
       }
-      if (rank[s.status] > rank[worst]) {
-        worst = s.status;
-      }
-    });
 
-    return { worstStatus: worst, warningCount: warnCount, totalStock: stock };
+      const effectiveStatus: WarehouseStatus =
+        shelfStatus === 'EXPIRED' || s.hasExpired
+          ? 'EXPIRED'
+          : shelfStatus === 'QUARANTINED' || s.hasQuarantined
+          ? 'QUARANTINED'
+          : shelfStatus === 'NEAR_EXPIRY' || s.hasNearExpiry
+          ? 'NEAR_EXPIRY'
+          : shelfStatus === 'LOW_STOCK' || s.hasLowStock
+          ? 'LOW_STOCK'
+          : shelfStatus;
+
+      if (
+        effectiveStatus === 'EXPIRED' ||
+        effectiveStatus === 'QUARANTINED' ||
+        effectiveStatus === 'NEAR_EXPIRY' ||
+        effectiveStatus === 'LOW_STOCK'
+      ) {
+        hasWarning = true;
+      }
+      if ((rank[effectiveStatus] || 0) > (rank[worst] || 0)) {
+        worst = effectiveStatus;
+      }
+    }
+
+    return { worstStatus: worst, worstShelfStatus: worstShelf, rackHasWarning: hasWarning, totalStock: stock };
   }, [shelves]);
 
-  const rackHasWarning = warningCount > 0;
+  // Chấm màu nhãn kệ ưu tiên mức cảnh báo thực tế; chữ trên tooltip tối cần màu sáng rõ và đúng bản chất
+  const tooltipStatusInfo = useMemo(() => {
+    const isMixedExpired = worstStatus === 'EXPIRED' && worstShelfStatus !== 'EXPIRED';
+    if (worstStatus === 'EXPIRED') {
+      return {
+        dotHex: '#ef4444',
+        textHex: '#fca5a5',
+        label: isMixedExpired ? 'Có lô hết hạn' : STATUS_COLORS.EXPIRED.label,
+      };
+    }
+    if (worstStatus === 'QUARANTINED') {
+      return {
+        dotHex: '#a855f7',
+        textHex: '#d8b4fe',
+        label: worstShelfStatus === 'QUARANTINED' ? STATUS_COLORS.QUARANTINED.label : 'Có lô cách ly',
+      };
+    }
+    if (worstStatus === 'NEAR_EXPIRY') {
+      return {
+        dotHex: '#f97316',
+        textHex: '#fdba74',
+        label: worstShelfStatus === 'NEAR_EXPIRY' ? STATUS_COLORS.NEAR_EXPIRY.label : 'Có lô cận date',
+      };
+    }
+    if (worstStatus === 'LOW_STOCK') {
+      return {
+        dotHex: '#eab308',
+        textHex: '#fde047',
+        label: STATUS_COLORS.LOW_STOCK.label,
+      };
+    }
+    if (worstStatus === 'EMPTY') {
+      return {
+        dotHex: '#94a3b8',
+        textHex: '#cbd5e1',
+        label: STATUS_COLORS.EMPTY.label,
+      };
+    }
+    return {
+      dotHex: STATUS_COLORS.NORMAL.hex,
+      textHex: '#38bdf8',
+      label: STATUS_COLORS.NORMAL.label,
+    };
+  }, [worstStatus, worstShelfStatus]);
   const isOverview = view.level === 'overview';
   const isCurrentRack = view.level === 'rack' && view.rack === rack;
 
@@ -300,18 +366,12 @@ export const RackModel: React.FC<RackModelProps> = React.memo(({
           >
             <span
               className="w-2 h-2 rounded-full inline-block shrink-0"
-              style={{ backgroundColor: isSearchTarget ? '#d97706' : STATUS_COLORS[worstStatus]?.hex || '#94a3b8' }}
+              style={{ backgroundColor: isSearchTarget ? '#d97706' : tooltipStatusInfo.dotHex }}
             />
             <span className="font-mono">{rack}</span>
 
-            {warningCount > 0 && (
-              <span className="bg-red-500 text-white text-[9px] px-1 rounded-full leading-tight font-semibold">
-                {warningCount}
-              </span>
-            )}
-
             {isHovered && (
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-44 bg-slate-900/95 text-white p-2 rounded-lg text-[10px] shadow-xl border border-slate-700 pointer-events-none text-left font-normal leading-normal z-50">
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-48 bg-slate-900/95 text-white p-2 rounded-lg text-[10px] shadow-xl border border-slate-700 pointer-events-none text-left font-normal leading-normal z-50">
                 <div className="font-bold text-sky-400 text-xs mb-0.5">
                   Khu {zone} · Kệ {rack}
                 </div>
@@ -319,10 +379,10 @@ export const RackModel: React.FC<RackModelProps> = React.memo(({
                   <span>Tổng tồn:</span>
                   <span className="font-semibold text-white">{totalStock.toLocaleString('vi-VN')} đv</span>
                 </div>
-                <div className="flex justify-between text-slate-300">
+                <div className="flex justify-between gap-2 text-slate-300">
                   <span>Trạng thái:</span>
-                  <span style={{ color: STATUS_COLORS[worstStatus]?.hex }}>
-                    {STATUS_COLORS[worstStatus]?.label}
+                  <span className="font-semibold text-right" style={{ color: tooltipStatusInfo.textHex }}>
+                    {tooltipStatusInfo.label}
                   </span>
                 </div>
               </div>

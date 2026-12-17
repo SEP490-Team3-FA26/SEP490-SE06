@@ -88,7 +88,8 @@ export const API_ENDPOINTS = {
     WAREHOUSE_SEARCH: '/api/medicines/warehouse-search',
     ASSIGN_LOCATION: '/api/medicines/assign-location',
     RESERVE_STOCK: '/api/medicines/reserve-stock',
-    SYNC_STOCK: '/api/medicines/sync-stock',
+    SYNC_LOCATIONS: '/api/medicines/sync-locations',
+    SYNC_STOCK: '/api/medicines/sync-locations',
     BATCH_STATUS: (batchNumber: string) => `/api/medicines/batches/${encodeURIComponent(batchNumber)}/status`,
     BIN_CAPACITY: (binLocation: string) => `/api/medicines/bin/${encodeURIComponent(binLocation)}/capacity`,
   },
@@ -116,6 +117,26 @@ export const API_ENDPOINTS = {
   INVENTORY_TRANSACTIONS: {
     LIST: '/api/inventory-transactions',
     TRACE_BATCH: (batchNo: string) => `/api/inventory-transactions/trace/${encodeURIComponent(batchNo)}`,
+  },
+
+  // 🚚 Xuất Kho Tổng Hai Giai Đoạn (Dispatch Orders & Totes)
+  DISPATCH_ORDERS: {
+    LIST: '/api/dispatch-orders',
+    CREATE: '/api/dispatch-orders',
+    CREATE_SYNC: '/api/dispatch-orders/sync',
+    DETAIL: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}`,
+    APPROVE: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/approve`,
+    REJECT: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/reject`,
+    PICK_ITEM: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/pick-item`,
+    RETURN_ITEM: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/return-item`,
+    SHORTAGE: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/shortage`,
+    STAGE: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/stage`,
+    DISPATCH: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/dispatch`,
+    CANCEL: (id: string) => `/api/dispatch-orders/${encodeURIComponent(id)}/cancel`,
+  },
+
+  TOTES: {
+    LIST: '/api/totes',
   },
 
   // 📡 IoT Sensors
@@ -146,6 +167,7 @@ export const API_ENDPOINTS = {
 
   PURCHASE_REQUISITIONS: {
     LIST: '/api/purchase-requisitions',
+    STATUS_COUNTS: '/api/purchase-requisitions/status-counts',
     CREATE: '/api/purchase-requisitions',
     DETAIL: (id: string) => `/api/purchase-requisitions/${encodeURIComponent(id)}`,
     UPDATE: (id: string) => `/api/purchase-requisitions/${encodeURIComponent(id)}`,
@@ -232,8 +254,10 @@ export const API_ENDPOINTS = {
     SCAN_OCR: '/api/ai/scan-prescription',
     VOICE_CONSULT: '/api/ai/voice-consult',
     CHAT: '/api/prescriptions/chat',
+    CHAT_UPLOAD_IMAGE: '/api/prescriptions/chat/upload-image',
     CHAT_SESSIONS: '/api/prescriptions/chat/sessions',
     CHAT_SESSION_DETAIL: (id: string) => `/api/prescriptions/chat/sessions/${encodeURIComponent(id)}`,
+    CHAT_SESSION_MESSAGES: (id: string) => `/api/prescriptions/chat/sessions/${encodeURIComponent(id)}/messages`,
     CHAT_SESSION_DELETE: (id: string) => `/api/prescriptions/chat/sessions/${encodeURIComponent(id)}`,
     ALLERGY_CHECK: '/api/prescriptions/allergy-check',
     AI_TERMS: '/api/prescriptions/ai-terms',

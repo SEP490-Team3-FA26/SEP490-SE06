@@ -106,19 +106,23 @@ describe('Kiểm thử Thống kê Lô thuốc Chi nhánh (getBatchStatsByBranch
 
   describe('4. [Batch RPC] Kiểm thử thống kê lô thuốc hàng loạt chi nhánh (getBatchStatsForBranches)', () => {
     it('[Normal Values] TC-05: Gom nhóm thành công tồn kho và số lô hết hạn cho nhiều chi nhánh trong 1 query', async () => {
-      mockBatchModel.aggregate.mockReturnValueOnce({
-        exec: jest.fn().mockResolvedValue([
-          { _id: 'BR-001', totalStock: 500, expiringCount: 2 },
-          { _id: 'BR-002', totalStock: 800, expiringCount: 0 },
-        ]),
-      });
+      mockBatchModel.aggregate
+        .mockReturnValueOnce({
+          exec: jest.fn().mockResolvedValue([
+            { _id: 'BR-001', totalStock: 500, expiringCount: 2 },
+            { _id: 'BR-002', totalStock: 800, expiringCount: 0 },
+          ]),
+        })
+        .mockReturnValueOnce({
+          exec: jest.fn().mockResolvedValue([]),
+        });
 
       const res = await service.getBatchStatsForBranches(['BR-001', 'BR-002', 'BR-003']);
 
-      expect(res['BR-001']).toEqual({ totalStock: 500, expiringCount: 2 });
-      expect(res['BR-002']).toEqual({ totalStock: 800, expiringCount: 0 });
-      expect(res['BR-003']).toEqual({ totalStock: 0, expiringCount: 0 });
-      expect(mockBatchModel.aggregate).toHaveBeenCalledTimes(1);
+      expect(res['BR-001']).toEqual({ totalStock: 500, expiringCount: 2, lowStockCount: 0, alerts: [] });
+      expect(res['BR-002']).toEqual({ totalStock: 800, expiringCount: 0, lowStockCount: 0, alerts: [] });
+      expect(res['BR-003']).toEqual({ totalStock: 0, expiringCount: 0, lowStockCount: 0, alerts: [] });
+      expect(mockBatchModel.aggregate).toHaveBeenCalledTimes(2);
     });
 
     it('[Boundary Values] TC-06: Mảng branchCodes rỗng trả về object rỗng mà không gọi database', async () => {
@@ -137,7 +141,7 @@ describe('Kiểm thử Thống kê Lô thuốc Chi nhánh (getBatchStatsByBranch
 
       const res = await service.getBatchStatsForBranches(['BR-001']);
 
-      expect(res['BR-001']).toEqual({ totalStock: 0, expiringCount: 0 });
+      expect(res['BR-001']).toEqual({ totalStock: 0, expiringCount: 0, lowStockCount: 0, alerts: [] });
       loggerSpy.mockRestore();
     });
   });

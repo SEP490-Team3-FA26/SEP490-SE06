@@ -1,7 +1,7 @@
 from transformers import pipeline
 
 
-IMAGE_PATH = "static/dataSamplePresition/mock_rx_01_respiratory.png"
+IMAGE_PATH = "dataset/dataSamplePresition/mock_rx_01_respiratory.png"
 
 
 def main():

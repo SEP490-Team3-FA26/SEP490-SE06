@@ -8,21 +8,27 @@ export interface BinData {
   binNo: number;
   medicineId: string | null;
   medicineName: string | null;
+  medicineCount?: number;
   unit: string | null;
   currentStock: number;
   maxCapacity: number;
-  status: 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'EMPTY';
+  status: 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'QUARANTINED' | 'EMPTY';
   nearestExpDate: string | null;
   hasReserveBatch: boolean;
+  hasQuarantined?: boolean;
 }
 
 export interface ShelfSummary {
   shelf: number;
-  status: 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'EMPTY';
+  status: 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'QUARANTINED' | 'EMPTY';
   totalStock: number;
   batchCount: number;
   categories?: string[];
   minExpDate?: string;
+  hasExpired?: boolean;
+  hasNearExpiry?: boolean;
+  hasLowStock?: boolean;
+  hasQuarantined?: boolean;
 }
 
 export interface RackSummary {
@@ -149,7 +155,7 @@ export const inventoryMapService = {
   },
 
   syncLocations: async () => {
-    const response = await api.post(API_ENDPOINTS.MEDICINES.SYNC_STOCK);
+    const response = await api.post(API_ENDPOINTS.MEDICINES.SYNC_LOCATIONS);
     return response.data;
   },
 

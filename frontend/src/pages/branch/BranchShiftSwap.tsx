@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { hrService, ShiftSwapRequest } from "../../services/hr/hr.service";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2, Clock, CheckCircle2, XCircle, ArrowRightLeft, AlertTriangle } from "lucide-react";
 
 export function BranchShiftSwap() {
@@ -28,12 +29,19 @@ export function BranchShiftSwap() {
   }, [filter]);
 
   const handleApprove = async (id: string) => {
-    if (window.confirm("Bạn có chắc chắn muốn duyệt yêu cầu đổi ca này? Lịch sẽ được hoán đổi ngay lập tức.")) {
+    const confirmed = await appDialog.confirm({
+      title: "Duyệt yêu cầu đổi ca",
+      message: "Bạn có chắc chắn muốn duyệt yêu cầu đổi ca này? Lịch sẽ được hoán đổi ngay lập tức.",
+      tone: "info",
+      confirmText: "Duyệt đổi ca",
+      cancelText: "Hủy",
+    });
+    if (confirmed) {
       try {
         await hrService.managerRespond(id, { response: "approved" });
         fetchRequests();
       } catch (err: any) {
-        alert(err.response?.data?.message || "Lỗi khi duyệt");
+        appToast.error(err.response?.data?.message || "Lỗi khi duyệt");
       }
     }
   };
@@ -52,7 +60,7 @@ export function BranchShiftSwap() {
       setRejectModalOpen(false);
       fetchRequests();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Lỗi khi từ chối");
+      appToast.error(err.response?.data?.message || "Lỗi khi từ chối");
     }
   };
 

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Loader2, Search, Plus, Edit2, Ban, ShieldCheck, Mail, Lock, User as UserIcon, Building2, CheckCircle2, AlertTriangle, X, Clock, CheckCheck, XCircle } from 'lucide-react';
 import { employeeService, Employee } from "../../services/admin/employee.service";
 import { branchService } from "../../services/admin/branch.service";
+import { validateEmail } from "../../utils/validation";
+import { appDialog } from "../../utils/feedback";
 
 export function Employees() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -99,19 +101,37 @@ export function Employees() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setModalError(null);
+
+    if (!formData.fullName.trim()) {
+      setModalError("Vui lòng nhập họ và tên nhân viên.");
+      return;
+    }
+
+    if (!editingEmployee) {
+      const emailCheck = validateEmail(formData.email);
+      if (!emailCheck.valid) {
+        setModalError(emailCheck.error || "Định dạng email không hợp lệ.");
+        return;
+      }
+      if (!formData.password || formData.password.length < 6) {
+        setModalError("Mật khẩu phải có ít nhất 6 ký tự.");
+        return;
+      }
+    }
+
     try {
       if (editingEmployee) {
         await employeeService.updateEmployee(editingEmployee._id, {
-          fullName: formData.fullName,
+          fullName: formData.fullName.trim(),
           role: formData.role,
           branchId: formData.branchId || undefined,
         });
       } else {
         // Admin tạo → active ngay (createdByRole = 'admin')
         await employeeService.createEmployee({
-          email: formData.email,
+          email: formData.email.trim().toLowerCase(),
           password: formData.password,
-          fullName: formData.fullName,
+          fullName: formData.fullName.trim(),
           role: formData.role,
           branchId: formData.branchId || undefined,
           createdByRole: 'admin',
@@ -125,7 +145,14 @@ export function Employees() {
   };
 
   const handleToggleBan = async (id: string) => {
-    if (window.confirm("Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?")) {
+    const confirmed = await appDialog.confirm({
+      title: 'Thay đổi trạng thái nhân viên',
+      message: 'Bạn có chắc chắn muốn thay đổi trạng thái của nhân viên này?',
+      tone: 'warning',
+      confirmText: 'Xác nhận',
+      cancelText: 'Hủy',
+    });
+    if (confirmed) {
       try {
         await employeeService.toggleBanEmployee(id);
         fetchData();
@@ -137,7 +164,14 @@ export function Employees() {
 
   const handleApprove = async (id: string, action: 'approve' | 'reject') => {
     const label = action === 'approve' ? 'phê duyệt' : 'từ chối';
-    if (window.confirm(`Bạn có chắc chắn muốn ${label} tài khoản này?`)) {
+    const confirmed = await appDialog.confirm({
+      title: action === 'approve' ? 'Phê duyệt tài khoản' : 'Từ chối tài khoản',
+      message: `Bạn có chắc chắn muốn ${label} tài khoản này?`,
+      tone: action === 'approve' ? 'info' : 'danger',
+      confirmText: action === 'approve' ? 'Phê duyệt' : 'Từ chối',
+      cancelText: 'Hủy',
+    });
+    if (confirmed) {
       try {
         await employeeService.approveEmployee(id, action);
         fetchData();

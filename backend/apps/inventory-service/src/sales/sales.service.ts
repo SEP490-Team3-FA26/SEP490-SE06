@@ -1,4 +1,4 @@
-import { Injectable, Logger, Inject, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Inject, OnModuleInit, Optional } from '@nestjs/common';
 import { RpcException, ClientKafka } from '@nestjs/microservices';
 import { InjectModel } from '@nestjs/mongoose';
 import mongoose, { Model, Types } from 'mongoose';
@@ -6,6 +6,8 @@ import { SalesOrder } from './schemas/sales-order.schema';
 import { Prescription } from './schemas/prescription.schema';
 import { Medicine } from '../medicine/schemas/medicine.schema';
 import { MedicineBatch } from '../medicine/schemas/medicine-batch.schema';
+import { MedicineLocation } from '../medicine/schemas/medicine-location.schema';
+import { syncBinLocationsStatus } from '../medicine/warehouse-location.helper';
 import { BranchInventory } from '../medicine/schemas/branch-inventory.schema';
 import { BranchStockBalance } from '../medicine/schemas/branch-stock-balance.schema';
 import { PricingService } from '../pricing/pricing.service';
@@ -17,6 +19,7 @@ import {
   getUnitFactor,
   getUnitOptions,
   isPackageOnlyUnit,
+  resolveBaseUnitLabel,
   resolveUnitPrice,
 } from './unit-pricing';
 
@@ -35,6 +38,7 @@ export class SalesService implements OnModuleInit {
     private readonly nationalPharmaService: NationalPharmaService,
     @InjectModel(InventoryTransaction.name) private readonly txnModel: Model<InventoryTransaction>,
     @Inject('KAFKA_CLIENT') private readonly kafkaClient: ClientKafka,
+    @Optional() @InjectModel(MedicineLocation.name) private readonly locationModel?: Model<MedicineLocation>,
   ) { }
 
   async onModuleInit() {
@@ -247,6 +251,7 @@ export class SalesService implements OnModuleInit {
       const selectedUnit = getSelectedUnit(medicine, item.unit);
       const unitOptions = getUnitOptions(medicine);
       const baseUnit = [...unitOptions].sort((a, b) => getUnitFactor(a) - getUnitFactor(b))[0] || selectedUnit;
+      const baseUnitLabel = resolveBaseUnitLabel(medicine, baseUnit);
       const exchangeValue = getUnitFactor(selectedUnit);
 
       // Danh sách các định dạng ID hợp lệ của thuốc
@@ -258,14 +263,26 @@ export class SalesService implements OnModuleInit {
         medIds.push(new Types.ObjectId(medIdStr));
       }
 
+      const rawBranchId = String(data.branchId || '').trim();
+      const isCentralWarehouse = !rawBranchId || rawBranchId.toUpperCase() === 'CENTRAL_WH' || rawBranchId === 'KHO_TONG';
+      const branchMatchNum = rawBranchId.match(/\d+/);
+      const canonicalBranchId = isCentralWarehouse
+        ? 'CENTRAL_WH'
+        : branchMatchNum
+        ? `BR-${String(parseInt(branchMatchNum[0], 10)).padStart(3, '0')}`
+        : rawBranchId.toUpperCase();
+      const branchCandidates = Array.from(new Set([canonicalBranchId, rawBranchId].filter(Boolean)));
+      const retailBranchFilter = branchCandidates.length === 1 ? canonicalBranchId : { $in: branchCandidates };
+
       let batches: any[] = [];
       let isBranchInventoryUsed = false;
+      let branchMarkedOutOfStock = false;
 
       // KIẾN TRÚC PHÂN TÁCH KHO VẬT LÝ:
       // Nếu bán tại chi nhánh cụ thể (không phải Kho Tổng), truy vấn trực tiếp vào collection riêng `branch_inventories`
-      if (data.branchId && data.branchId !== 'CENTRAL_WH') {
+      if (!isCentralWarehouse) {
         batches = await this.branchInvModel.find({
-          branchId: data.branchId,
+          branchId: retailBranchFilter,
           medicineId: { $in: medIds },
           status: 'ACTIVE',
           expDate: { $gte: today },
@@ -274,21 +291,29 @@ export class SalesService implements OnModuleInit {
 
         if (batches.length > 0) {
           isBranchInventoryUsed = true;
+        } else if (typeof this.balanceModel?.findOne === 'function') {
+          const bal = await this.balanceModel.findOne({
+            branchId: retailBranchFilter,
+            medicineId: { $in: medIds },
+          }).lean().exec();
+          if (bal && Number(bal.totalStock || 0) <= 0) {
+            branchMarkedOutOfStock = true;
+          }
         }
       }
 
-      // Fallback: Nếu không tìm thấy trong branch_inventories hoặc là Kho Tổng (CENTRAL_WH / đơn ONLINE)
-      if (batches.length === 0) {
-        const branchCondition = (data.branchId && data.branchId !== 'CENTRAL_WH')
-          ? { branchId: data.branchId }
+      // Fallback: Chỉ lấy Kho Tổng (CENTRAL_WH) hoặc chi nhánh legacy chưa tách sang branch_inventories
+      if (batches.length === 0 && !branchMarkedOutOfStock) {
+        const branchCondition = !isCentralWarehouse
+          ? { branchId: retailBranchFilter }
           : {
-              $or: [
-                { branchId: 'CENTRAL_WH' },
-                { branchId: null },
-                { branchId: '' },
-                { branchId: { $exists: false } }
-              ]
-            };
+            $or: [
+              { branchId: 'CENTRAL_WH' },
+              { branchId: null },
+              { branchId: '' },
+              { branchId: { $exists: false } }
+            ]
+          };
 
         batches = await this.batchModel.find({
           medicineId: { $in: medIds },
@@ -301,13 +326,20 @@ export class SalesService implements OnModuleInit {
 
       // Nếu vẫn không có lô hàng nào hợp lệ tại chi nhánh hoặc Kho Tổng
       if (batches.length === 0) {
-        const warehouseName = (data.branchId && data.branchId !== 'CENTRAL_WH') ? `Chi nhánh ${data.branchId}` : 'Kho Tổng (CENTRAL_WH)';
+        const warehouseName = !isCentralWarehouse ? `Chi nhánh ${canonicalBranchId}` : 'Kho Tổng (CENTRAL_WH)';
         throw new RpcException({
           message: `${warehouseName} không có tồn kho khả dụng cho thuốc "${medicine.name}". Vui lòng kiểm tra lại tồn kho hoặc nhập thêm hàng.`
         });
       }
 
-      let totalAvailable = batches.reduce((sum, b) => sum + b.stock, 0);
+      let totalAvailable = batches.reduce(
+        (sum, b) =>
+          sum +
+          (isBranchInventoryUsed
+            ? Number(b.stock || 0)
+            : Math.max(0, Number(b.stock || 0) - Number((b as any).reservedQty || 0))),
+        0,
+      );
 
       // Tính toán quy đổi đơn vị từ danh mục thuốc, không tin hệ số client gửi lên.
       const requestedQuantity = Number(item.quantity);
@@ -317,13 +349,15 @@ export class SalesService implements OnModuleInit {
       const baseDeductQty = Math.max(1, requestedQuantity * exchangeValue);
 
       if (totalAvailable < baseDeductQty) {
+        const sellingUnitLabel = selectedUnit.unitName || medicine.unit || 'đơn vị';
         throw new RpcException({
-          message: `Thuốc "${medicine.name}" không đủ tồn kho khả dụng (Yêu cầu quy đổi: ${baseDeductQty} ${medicine.unit || 'đơn vị'}, Khả dụng: ${totalAvailable})`
+          message: `Thuốc "${medicine.name}" không đủ tồn kho khả dụng (Yêu cầu: ${requestedQuantity} ${sellingUnitLabel} = ${baseDeductQty} ${baseUnitLabel}, Khả dụng: ${totalAvailable} ${baseUnitLabel})`
         });
       }
 
       let remainingQty = baseDeductQty;
       const allocatedBatches = [];
+      const touchedCentralLocations: any[] = [];
 
       for (const batch of batches) {
         if (remainingQty <= 0) break;
@@ -344,18 +378,36 @@ export class SalesService implements OnModuleInit {
           );
         }
 
-        const deductQty = Math.min(batch.stock, remainingQty);
+        const batchAvailable = isBranchInventoryUsed
+          ? Number(batch.stock || 0)
+          : Math.max(0, Number(batch.stock || 0) - Number((batch as any).reservedQty || 0));
+        if (batchAvailable <= 0) {
+          continue;
+        }
+        const deductQty = Math.min(batchAvailable, remainingQty);
         const stockBefore = batch.stock;
-        // Conditional atomic decrement prevents two concurrent sales from
-        // both consuming the same last units of a batch.
+        // Cập nhật nguyên tử kiểm tra tồn khả dụng (stock - reservedQty) chống bán tranh hàng trong giỏ Tote
         const inventoryModel: any = isBranchInventoryUsed ? this.branchInvModel : this.batchModel;
+        const atomicFilter: any = isBranchInventoryUsed
+          ? { _id: batch._id, status: 'ACTIVE', expDate: { $gte: today }, stock: { $gte: deductQty } }
+          : {
+            _id: batch._id,
+            status: 'ACTIVE',
+            expDate: { $gte: today },
+            $expr: {
+              $gte: [{ $subtract: ['$stock', { $ifNull: ['$reservedQty', 0] }] }, deductQty],
+            },
+          };
         const updatedBatch = await inventoryModel.findOneAndUpdate(
-          { _id: batch._id, status: 'ACTIVE', expDate: { $gte: today }, stock: { $gte: deductQty } },
+          atomicFilter,
           { $inc: { stock: -deductQty } },
           { new: true },
         ).exec();
         if (!updatedBatch) {
           throw new RpcException({ message: `Tồn kho lô ${batch.batchNo} vừa thay đổi, vui lòng thử lại` });
+        }
+        if (!isBranchInventoryUsed && (batch as any).location) {
+          touchedCentralLocations.push((batch as any).location);
         }
         remainingQty -= deductQty;
 
@@ -428,8 +480,14 @@ export class SalesService implements OnModuleInit {
           currentOpened = (boxesOpened * boxSize) - needed;
         }
       }
-      // Cập nhật tồn kho tổng của thuốc trong bảng Medicine theo số dư thực tế từ các lô ACTIVE
+      // Đồng bộ trạng thái ô khay sơ đồ kho nếu bán trực tiếp từ Kho Tổng (CENTRAL_WH)
+      if (!isBranchInventoryUsed && this.locationModel && touchedCentralLocations.length > 0) {
+        await syncBinLocationsStatus(this.batchModel, this.locationModel, touchedCentralLocations);
+      }
+
+      // Cập nhật tồn kho tổng của thuốc trong bảng Medicine theo số dư thực tế từ các lô ACTIVE tại Kho Tổng
       const activeBatchesRemaining = await this.batchModel.find({
+        branchId: 'CENTRAL_WH',
         medicineId: { $in: medIds },
         status: 'ACTIVE',
         stock: { $gt: 0 }
@@ -438,11 +496,11 @@ export class SalesService implements OnModuleInit {
 
       await this.medicineModel.updateOne(
         { _id: medicine._id },
-        { 
-          $set: { 
+        {
+          $set: {
             stock: updatedTotalStock,
             status: updatedTotalStock > 0 ? 'In Stock' : 'Out of Stock',
-            openedBoxUnits: currentOpened 
+            openedBoxUnits: currentOpened
           }
         }
       ).exec();
@@ -1046,9 +1104,9 @@ export class SalesService implements OnModuleInit {
     };
   }
 
-  async getRevenueReportData(branchId: string, period: string, dateStr: string) {
-    this.logger.log(`Generating revenue report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}`);
-    
+  async getRevenueReportData(branchId: string, period: string, dateStr: string, summaryOnly = false) {
+    this.logger.log(`Generating revenue report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}, SummaryOnly: ${summaryOnly}`);
+
     let targetDate = new Date();
     if (dateStr) {
       const parsed = new Date(dateStr);
@@ -1081,7 +1139,7 @@ export class SalesService implements OnModuleInit {
       startDate = new Date(year, quarter * 3, 1, 0, 0, 0, 0);
       endDate = new Date(year, (quarter + 1) * 3, 0, 23, 59, 59, 999);
     } else {
-      throw new RpcException({ message: 'Period không hợp lệ. Hỗ trợ: day, week, month, quarter' });
+      throw new RpcException({ message: 'Period không hợp lệ. Hỗ trợ: day, week, month, quarter', statusCode: 400 });
     }
 
     const query: any = {
@@ -1092,7 +1150,17 @@ export class SalesService implements OnModuleInit {
       query.branchId = branchId;
     }
 
-    const orders = await this.saleModel.find(query).sort({ createdAt: 1 }).exec();
+    // Chỉ chọn các trường cần thiết và dùng .lean() để tránh tải toàn bộ document nặng lên RAM
+    const selectFields = summaryOnly
+      ? 'totalAmount paymentMethod returns exchanges'
+      : 'orderCode patientName patientPhone type paymentMethod soldBy createdAt branchId totalAmount returns exchanges';
+
+    const orders = await this.saleModel
+      .find(query)
+      .select(selectFields)
+      .sort({ createdAt: 1 })
+      .lean()
+      .exec();
 
     let totalGrossRevenue = 0;
     let totalReturnedAmount = 0;
@@ -1106,7 +1174,7 @@ export class SalesService implements OnModuleInit {
 
     const details = orders.map(order => {
       const gross = order.totalAmount || 0;
-      
+
       const returned = (order.returns || []).reduce((sum, r) => {
         return sum + (r.items || []).reduce((s: number, it: any) => s + ((it.quantity || 0) * (it.price || 0)), 0);
       }, 0) + (order.exchanges || []).reduce((sum, e) => {
@@ -1130,6 +1198,9 @@ export class SalesService implements OnModuleInit {
         paymentMethodBreakdown[method].amount += net;
       }
 
+      // Khi gọi summaryOnly (Dashboard Summary) thì bỏ qua tạo object chi tiết từng đơn
+      if (summaryOnly) return null;
+
       return {
         orderId: order._id.toString(),
         orderCode: order.orderCode,
@@ -1147,6 +1218,12 @@ export class SalesService implements OnModuleInit {
       };
     });
 
+    // Giới hạn tối đa 500 đơn chi tiết qua Kafka để đảm bảo payload luôn < 1MB
+    const MAX_KAFKA_REPORT_ORDERS = 500;
+    const boundedOrders = summaryOnly
+      ? []
+      : details.slice(-MAX_KAFKA_REPORT_ORDERS);
+
     return {
       period,
       startDate: startDate.toISOString(),
@@ -1160,13 +1237,13 @@ export class SalesService implements OnModuleInit {
         netRevenue,
         paymentMethodBreakdown
       },
-      orders: details
+      orders: boundedOrders
     };
   }
 
   async getProfitReportData(branchId: string, period: string, dateStr: string) {
     this.logger.log(`Generating profit report data. Branch: ${branchId}, Period: ${period}, Date: ${dateStr}`);
-    
+
     let targetDate = new Date();
     if (dateStr) {
       const parsed = new Date(dateStr);
@@ -1225,7 +1302,7 @@ export class SalesService implements OnModuleInit {
 
     const details = orders.map(order => {
       const gross = order.totalAmount || 0;
-      
+
       const returned = (order.returns || []).reduce((sum, r) => {
         return sum + (r.items || []).reduce((s: number, it: any) => s + ((it.quantity || 0) * (it.price || 0)), 0);
       }, 0) + (order.exchanges || []).reduce((sum, e) => {
@@ -1248,7 +1325,7 @@ export class SalesService implements OnModuleInit {
         }, 0);
         orderCogs += originalItemCogs * retainedRatio;
       }
-      
+
       // Giả lập giá vốn 65% cho mặt hàng đổi mới
       orderCogs += exchangedOut * 0.65;
 
@@ -1309,11 +1386,11 @@ export class SalesService implements OnModuleInit {
 
   async getInventoryPerformance(branchId: string, startDateStr: string, endDateStr: string) {
     this.logger.log(`Generating inventory performance report. Branch: ${branchId}`);
-    
+
     let startDate = new Date();
     startDate.setDate(startDate.getDate() - 30); // Default to last 30 days
     if (startDateStr) startDate = new Date(startDateStr);
-    
+
     let endDate = new Date();
     if (endDateStr) endDate = new Date(endDateStr);
 
@@ -1329,7 +1406,8 @@ export class SalesService implements OnModuleInit {
     const topSelling = await this.saleModel.aggregate([
       { $match: query },
       { $unwind: "$items" },
-      { $group: {
+      {
+        $group: {
           _id: "$items.medicineId",
           name: { $first: "$items.name" },
           totalQuantity: { $sum: "$items.quantity" },
@@ -1343,12 +1421,12 @@ export class SalesService implements OnModuleInit {
     // 2. Slow Moving Products (Dead Stock)
     // Find medicines that have stock > 0 but were NOT in any sales order in the given period
     const activeMedicineIds = await this.saleModel.distinct("items.medicineId", query);
-    
+
     const slowMovingQuery: any = {
       stock: { $gt: 0 },
       _id: { $nin: activeMedicineIds }
     };
-    
+
     const slowMovingMedicines = await this.medicineModel
       .find(slowMovingQuery)
       .sort({ stock: -1 })
@@ -1374,6 +1452,204 @@ export class SalesService implements OnModuleInit {
         unit: m.unit || 'Hộp',
         daysInStock: Math.floor((Date.now() - new Date((m as any).createdAt).getTime()) / (1000 * 3600 * 24))
       }))
+    };
+  }
+
+  /**
+   * Tổng hợp doanh thu bán hàng tại quầy POS theo từng nhân viên trong khoảng thời gian.
+   * Phục vụ tính hoa hồng bảng lương cho user-service qua Kafka (tránh truy cập chéo DB).
+   */
+  async getStaffSalesRevenue(data: {
+    branchId: string;
+    startDate: string | Date;
+    endDate: string | Date;
+    employees: Array<{ empId: string; fullName: string; isUniqueNameInBranch?: boolean }>;
+  }): Promise<Record<string, number>> {
+    if (!data?.branchId || typeof data.branchId !== 'string' || !data.branchId.trim()) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Thiếu mã chi nhánh hợp lệ để thống kê doanh số POS nhân viên',
+      });
+    }
+
+    const start = new Date(data.startDate);
+    const end = new Date(data.endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Khoảng thời gian thống kê doanh số POS nhân viên không hợp lệ',
+      });
+    }
+
+    if (!Array.isArray(data.employees) || data.employees.length === 0) {
+      return {};
+    }
+
+    // Gom nhóm song song theo pharmacistId và theo tên người bán đối với dữ liệu cũ thiếu pharmacistId
+    const [byPharmacistId, byLegacySoldBy] = await Promise.all([
+      this.saleModel
+        .aggregate([
+          {
+            $match: {
+              branchId: data.branchId,
+              createdAt: { $gte: start, $lte: end },
+              pharmacistId: { $exists: true, $nin: [null, ''] },
+            },
+          },
+          {
+            $group: {
+              _id: '$pharmacistId',
+              revenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+            },
+          },
+        ])
+        .exec(),
+      this.saleModel
+        .aggregate([
+          {
+            $match: {
+              branchId: data.branchId,
+              createdAt: { $gte: start, $lte: end },
+              $or: [
+                { pharmacistId: null },
+                { pharmacistId: '' },
+                { pharmacistId: { $exists: false } },
+              ],
+              soldBy: { $exists: true, $nin: [null, ''] },
+            },
+          },
+          {
+            $group: {
+              _id: '$soldBy',
+              revenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+            },
+          },
+        ])
+        .exec(),
+    ]);
+
+    const pharmacistRevenueMap = new Map<string, number>();
+    for (const row of byPharmacistId || []) {
+      pharmacistRevenueMap.set(String(row._id), Number(row.revenue || 0));
+    }
+
+    const soldByRevenueMap = new Map<string, number>();
+    for (const row of byLegacySoldBy || []) {
+      soldByRevenueMap.set(String(row._id), Number(row.revenue || 0));
+    }
+
+    const result: Record<string, number> = {};
+    for (const emp of data.employees) {
+      if (!emp?.empId) continue;
+      let total = pharmacistRevenueMap.get(String(emp.empId)) || 0;
+      if (emp.isUniqueNameInBranch && emp.fullName) {
+        total += soldByRevenueMap.get(emp.fullName) || 0;
+      }
+      result[String(emp.empId)] = total;
+    }
+
+    return result;
+  }
+
+  /**
+   * Tổng hợp dữ liệu khách hàng từ đơn bán tại quầy POS trong 12 tháng gần nhất phục vụ phân cụm RFM.
+   * Hỗ trợ phân trang để đảm bảo gói tin Kafka luôn nhỏ hơn giới hạn 1MB.
+   */
+  async aggregateSalesOrdersForRfm(data?: {
+    sinceDate?: string;
+    chronicKeywords?: string[];
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(data?.page) || 1);
+    const limit = Math.min(2000, Math.max(1, Number(data?.limit) || 1000));
+
+    let since: Date;
+    if (data?.sinceDate) {
+      since = new Date(data.sinceDate);
+      if (Number.isNaN(since.getTime())) {
+        throw new RpcException({
+          statusCode: 400,
+          message: 'Mốc thời gian sinceDate cho tổng hợp RFM POS không hợp lệ',
+        });
+      }
+    } else {
+      since = new Date();
+      since.setFullYear(since.getFullYear() - 1);
+    }
+
+    const defaultChronicKeywords = [
+      'tiểu đường', 'đái tháo đường', 'huyết áp', 'tim mạch', 'mỡ máu', 'lipid', 'gout', 'gút',
+      'hen suyễn', 'copd', 'khớp', 'viêm khớp', 'thoái hóa khớp', 'metformin', 'amlodipine',
+      'losartan', 'atorvastatin', 'glucophage', 'concor', 'lipitor', 'januvia', 'micardis',
+      'plavix', 'crestor', 'rosuvastatin', 'telmisartan', 'gliclazide', 'diamicron',
+      'coversyl', 'bisoprolol', 'allopurinol', 'febuxostat',
+    ];
+    const keywords =
+      Array.isArray(data?.chronicKeywords) && data.chronicKeywords.length > 0
+        ? data.chronicKeywords.map((k) => String(k).toLowerCase())
+        : defaultChronicKeywords;
+
+    const [aggResult] = await this.saleModel
+      .aggregate([
+        {
+          $match: {
+            patientPhone: { $exists: true, $ne: '', $nin: ['0', '0900000000', 'GUEST_RETAIL'] },
+            totalAmount: { $gt: 0 },
+            createdAt: { $gte: since },
+          },
+        },
+        {
+          $group: {
+            _id: '$patientPhone',
+            fullName: { $last: '$patientName' },
+            primaryBranchId: { $last: '$branchId' },
+            lastOrderDate: { $max: '$createdAt' },
+            totalOrders: { $sum: 1 },
+            totalSpent: { $sum: '$totalAmount' },
+            itemNames: { $push: '$items.name' },
+            orderTypes: { $push: '$type' },
+          },
+        },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            data: [
+              { $sort: { _id: 1 } },
+              { $skip: (page - 1) * limit },
+              { $limit: limit },
+            ],
+          },
+        },
+      ])
+      .exec();
+
+    const total = aggResult?.total?.[0]?.count || 0;
+    const rawItems = aggResult?.data || [];
+
+    // Nén thông tin thuốc thành cờ boolean để tránh vượt trần payload Kafka 1MB
+    const items = rawItems.map((row: any) => {
+      const flattenedNames = (row.itemNames || []).flat().filter(Boolean).join(' ').toLowerCase();
+      const hasPrescription = Array.isArray(row.orderTypes) && row.orderTypes.includes('PRESCRIPTION');
+      const hasChronicKeywords = keywords.some((kw) => flattenedNames.includes(kw));
+      return {
+        phone: row._id,
+        fullName: row.fullName || '',
+        primaryBranchId: row.primaryBranchId || 'BR-001',
+        lastOrderDate: row.lastOrderDate,
+        totalOrders: Number(row.totalOrders || 0),
+        totalSpent: Number(row.totalSpent || 0),
+        hasPrescription,
+        hasChronicKeywords,
+      };
+    });
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
     };
   }
 }

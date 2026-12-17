@@ -8,6 +8,16 @@ import { Transport } from '@nestjs/microservices';
 import { exec } from 'child_process';
 import * as os from 'os';
 
+// Chặn crash process API Gateway khi phát sinh Promise rejection hoặc exception ngoài ý muốn
+process.on('unhandledRejection', (reason) => {
+  console.warn('⚠️ [API Gateway] Unhandled Rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  // Ghi log lỗi nghiêm trọng và thoát process để Docker/Orchestrator khởi động lại container sạch sẽ
+  console.error('❌ [API Gateway] Uncaught Exception — đang thoát process để khởi động lại:', err);
+  process.exit(1);
+});
+
 function checkDiskSpace(): Promise<boolean> {
   return new Promise((resolve) => {
     const isWin = os.platform() === 'win32';
@@ -60,6 +70,9 @@ async function bootstrap() {
           },
           consumer: {
             groupId: 'api-gateway-listener-group',
+            sessionTimeout: 45000,
+            heartbeatInterval: 3000,
+            rebalanceTimeout: 60000,
           },
         },
       });
@@ -87,6 +100,8 @@ async function bootstrap() {
 
       // ─── Health Check Endpoints (v5) ─────────────────────────────
       const expressApp = app.getHttpAdapter().getInstance();
+      // Tin cậy 1 lớp reverse proxy (Nginx) để req.ip phản ánh đúng IP người dùng thật
+      expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
       expressApp.use(express.json({ limit: '10mb' }));
@@ -170,6 +185,9 @@ async function bootstrap() {
           },
           consumer: {
             groupId: 'api-gw-events-consumer',
+            sessionTimeout: 45000,
+            heartbeatInterval: 3000,
+            rebalanceTimeout: 60000,
           },
         },
       });

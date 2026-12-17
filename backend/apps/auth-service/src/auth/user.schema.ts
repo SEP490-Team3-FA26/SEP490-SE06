@@ -14,10 +14,54 @@ export enum UserRole {
 
 export type UserDocument = User & Document;
 
+/**
+ * Chuẩn hóa số điện thoại Việt Nam (+84 / 84 -> 0) ở tầng Schema DB.
+ * Chuyển chuỗi rỗng thành undefined để tương thích với sparse unique index.
+ */
+function normalizePhoneForSchema(raw?: string | null): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const cleaned = String(raw).replace(/[\s.-]/g, '').trim();
+  if (!cleaned) return undefined;
+  if (cleaned.startsWith('+84') && cleaned.length === 12) {
+    return '0' + cleaned.slice(3);
+  }
+  if (cleaned.startsWith('84') && cleaned.length === 11) {
+    return '0' + cleaned.slice(2);
+  }
+  return cleaned;
+}
+
 @Schema({ timestamps: true })
 export class User extends Document {
   /** Email dùng để đăng nhập và nhận thông báo hệ thống (Duy nhất trong hệ thống) */
-  @Prop({ required: true, unique: true })
+  @Prop({
+    required: [true, 'Email là bắt buộc'],
+    unique: true,
+    lowercase: true,
+    trim: true,
+    maxlength: [254, 'Email không được vượt quá 254 ký tự'],
+    match: [
+      /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
+      'Định dạng email không hợp lệ',
+    ],
+    validate: {
+      validator: (val: string) => {
+        if (!val || val.includes('..')) return false;
+        const [, domain] = val.split('@');
+        if (
+          !domain ||
+          domain.startsWith('.') ||
+          domain.startsWith('-') ||
+          domain.endsWith('-') ||
+          domain.endsWith('.')
+        ) {
+          return false;
+        }
+        return true;
+      },
+      message: 'Email chứa ký tự liên tiếp hoặc tên miền không hợp lệ',
+    },
+  })
   email: string;
 
   /** Chuỗi băm mật khẩu (Bcrypt) phục vụ xác thực bảo mật */
@@ -25,7 +69,12 @@ export class User extends Document {
   passwordHash: string;
 
   /** Họ và tên đầy đủ của người dùng / nhân viên / dược sĩ */
-  @Prop({ required: true })
+  @Prop({
+    required: [true, 'Họ và tên là bắt buộc'],
+    trim: true,
+    minlength: [1, 'Họ và tên không được để trống'],
+    maxlength: [100, 'Họ và tên không được vượt quá 100 ký tự'],
+  })
   fullName: string;
 
   /** Phân quyền truy cập theo hệ thống RBAC (Admin, Dược sĩ, Kho, Giám đốc, Khách hàng...) */
@@ -65,7 +114,25 @@ export class User extends Document {
   isTwoFactorEnabled: boolean;
 
   /** Số điện thoại liên hệ, dùng đăng nhập và tra cứu khách hàng thân thiết tại quầy */
-  @Prop({ unique: true, sparse: true })
+  @Prop({
+    unique: true,
+    sparse: true,
+    trim: true,
+    set: normalizePhoneForSchema,
+    validate: {
+      validator: function (this: any, val?: string | null) {
+        // Không chặn tài khoản cũ khi gọi user.save() cho các trường khác mà không sửa số điện thoại
+        if (this && typeof this.isModified === 'function' && !this.isNew && !this.isModified('phone')) {
+          return true;
+        }
+        // Cho phép bỏ trống số điện thoại vì trường này không bắt buộc
+        if (val === undefined || val === null || val === '') return true;
+        return /^(03|05|07|08|09)\d{8}$/.test(val);
+      },
+      message:
+        'Số điện thoại Việt Nam không hợp lệ (phải gồm 10 chữ số, đầu 03, 05, 07, 08 hoặc 09)',
+    },
+  })
   phone?: string;
 
   /** Địa chỉ cư trú hoặc địa chỉ nhận hàng mặc định của người dùng */
@@ -209,4 +276,15 @@ export class User extends Document {
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
+
+// Bắt buộc chạy các validator tầng Schema ngay cả khi dùng findOneAndUpdate / updateOne
+UserSchema.pre('findOneAndUpdate', function (next) {
+  this.setOptions({ runValidators: true, context: 'query' });
+  next();
+});
+
+UserSchema.pre('updateOne', function (next) {
+  this.setOptions({ runValidators: true, context: 'query' });
+  next();
+});
 

@@ -19,6 +19,7 @@ import { GradientButton } from '../../components/ui/GradientButton';
 import { AnimatedTouchable } from '../../components/ui/AnimatedTouchable';
 import { showToast } from '../../components/ui/toastHelper';
 import { Employee, AuditLog } from '../../types/pharmacy.types';
+import { validateEmail, validatePhoneVN } from '../../utils/validation';
 
 export const AdminScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [activeTab, setActiveTab] = useState<'HEALTH' | 'EMPLOYEES' | 'AUDIT'>('HEALTH');
@@ -113,16 +114,28 @@ export const AdminScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const handleCreateEmployee = async () => {
-    if (!newEmpName.trim() || !newEmpEmail.trim()) {
-      showToast.error('Lỗi', 'Họ tên và Email là bắt buộc.');
+    if (!newEmpName.trim()) {
+      showToast.error('Lỗi', 'Họ tên nhân viên là bắt buộc.');
+      return;
+    }
+
+    const emailCheck = validateEmail(newEmpEmail);
+    if (!emailCheck.valid) {
+      showToast.error('Email không hợp lệ', emailCheck.error || 'Vui lòng nhập đúng định dạng email.');
+      return;
+    }
+
+    const phoneCheck = validatePhoneVN(newEmpPhone, false);
+    if (!phoneCheck.valid) {
+      showToast.error('Số điện thoại không hợp lệ', phoneCheck.error || 'Số điện thoại phải gồm 10 chữ số Việt Nam.');
       return;
     }
 
     setCreating(true);
     const res = await ApiService.createEmployee({
       name: newEmpName.trim(),
-      email: newEmpEmail.trim().toLowerCase(),
-      phone: newEmpPhone.trim(),
+      email: emailCheck.normalized,
+      phone: phoneCheck.normalized,
       role: newEmpRole,
     });
     setCreating(false);

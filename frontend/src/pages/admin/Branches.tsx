@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2, Search, MapPin, Users, Package, AlertTriangle, Clock, X, ChevronRight, Activity, RotateCcw, Building2, Bell, CheckCircle2, UserPlus, Key, Mail, Lock, Copy, Check, Eye, EyeOff } from "lucide-react";
 import { branchService } from "../../services/admin/branch.service";
 import { employeeService, Employee } from "../../services/admin/employee.service";
+import { validateEmail, validatePhoneVN, validateBranchContactVN } from "../../utils/validation";
+import { appDialog, appToast } from "../../utils/feedback";
 interface Branch {
    _id?: string;
    id: string; // branchCode
@@ -33,6 +36,13 @@ interface Branch {
 }
 
 export function Branches() {
+   const navigate = useNavigate();
+   const location = useLocation();
+   const basePath = location.pathname.startsWith("/director") ? "/director" : "/admin";
+   const goToBranchEmployees = (branchCode: string) => {
+      navigate(`${basePath}/branches/${encodeURIComponent(branchCode)}/employees`);
+   };
+
    const [searchTerm, setSearchTerm] = useState("");
    const [branches, setBranches] = useState<Branch[]>([]);
    const [loading, setLoading] = useState(true);
@@ -108,7 +118,7 @@ export function Branches() {
             });
          }
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi tạo chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi tạo chi nhánh");
       }
    };
 
@@ -127,7 +137,7 @@ export function Branches() {
             setSelectedBranch(mapped);
          }
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi cập nhật chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi cập nhật chi nhánh");
       }
    };
 
@@ -137,7 +147,7 @@ export function Branches() {
          setBranches((prev) => prev.filter((b) => b._id !== id));
          setSelectedBranch(null);
       } catch (err: any) {
-         alert(err.response?.data?.message || err.message || "Lỗi khi xóa chi nhánh");
+         appToast.error(err.response?.data?.message || err.message || "Lỗi khi xóa chi nhánh");
       }
    };
 
@@ -232,10 +242,18 @@ export function Branches() {
                            </div>
 
                            <div className="mt-5 grid grid-cols-2 gap-3 pt-4 border-t border-slate-100 content-end">
-                              <div className="flex flex-col">
-                                 <span className="text-xs text-slate-500 font-medium font-mono mb-1 flex items-center gap-1"><Users size={12} /> Nhân sự</span>
-                                 <span className="font-bold text-slate-800">{branch.stats?.employees ?? 0} người</span>
-                              </div>
+                              <button
+                                 type="button"
+                                 onClick={(e) => {
+                                    e.stopPropagation();
+                                    goToBranchEmployees(branch.branchCode);
+                                 }}
+                                 title="Bấm để chuyển sang trang xem chi tiết nhân viên"
+                                 className="flex flex-col text-left p-1.5 -m-1.5 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group/emp"
+                              >
+                                 <span className="text-xs text-slate-500 font-medium font-mono mb-1 flex items-center gap-1 group-hover/emp:text-[#0057cd]"><Users size={12} /> Nhân sự <ChevronRight size={12} /></span>
+                                 <span className="font-bold text-slate-800 group-hover/emp:text-[#0057cd]">{branch.stats?.employees ?? 0} người</span>
+                              </button>
                               <div className="flex flex-col">
                                  <span className="text-xs text-slate-500 font-medium font-mono mb-1 flex items-center gap-1"><Package size={12} /> Tồn kho</span>
                                  <span className="font-bold text-slate-800">{(branch.stats?.totalStock || 0).toLocaleString()} SP</span>
@@ -277,6 +295,10 @@ export function Branches() {
                branch={selectedBranch}
                onClose={() => setSelectedBranch(null)}
                onDelete={handleDelete}
+               onViewEmployees={(branchCode) => {
+                  setSelectedBranch(null);
+                  goToBranchEmployees(branchCode);
+               }}
             />
          )}
 
@@ -305,7 +327,7 @@ export function Branches() {
    );
 }
 
-function BranchDetailModal({ branch, onClose, onDelete }: { branch: Branch, onClose: () => void, onDelete: (id: string) => void }) {
+function BranchDetailModal({ branch, onClose, onDelete, onViewEmployees }: { branch: Branch, onClose: () => void, onDelete: (id: string) => void, onViewEmployees: (branchCode: string) => void }) {
    return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose} />
@@ -333,13 +355,20 @@ function BranchDetailModal({ branch, onClose, onDelete }: { branch: Branch, onCl
                      <button
                         onClick={async () => {
                            if (!branch._id) return;
-                           if (window.confirm(`Kích hoạt chi nhánh "${branch.name}" chính thức đi vào hoạt động?`)) {
+                           const confirmed = await appDialog.confirm({
+                              title: "Kích hoạt chi nhánh",
+                              message: `Kích hoạt chi nhánh "${branch.name}" chính thức đi vào hoạt động?`,
+                              tone: "info",
+                              confirmText: "Kích hoạt ngay",
+                              cancelText: "Hủy",
+                           });
+                           if (confirmed) {
                               try {
                                  await branchService.activateBranch(branch._id);
-                                 alert("Kích hoạt chi nhánh thành công!");
-                                 window.location.reload();
+                                 appToast.success("Kích hoạt chi nhánh thành công!");
+                                 setTimeout(() => window.location.reload(), 1200);
                               } catch (err: any) {
-                                 alert(err?.response?.data?.message || err?.message || "Lỗi khi kích hoạt chi nhánh");
+                                 appToast.error(err?.response?.data?.message || err?.message || "Lỗi khi kích hoạt chi nhánh");
                               }
                            }
                         }}
@@ -349,8 +378,16 @@ function BranchDetailModal({ branch, onClose, onDelete }: { branch: Branch, onCl
                      </button>
                   )}
                   <button
-                     onClick={() => {
-                        if (branch._id && window.confirm("Bạn có chắc chắn muốn xóa chi nhánh này?")) {
+                     onClick={async () => {
+                        if (!branch._id) return;
+                        const confirmed = await appDialog.confirm({
+                           title: "Xóa chi nhánh",
+                           message: "Bạn có chắc chắn muốn xóa chi nhánh này?",
+                           tone: "danger",
+                           confirmText: "Xóa chi nhánh",
+                           cancelText: "Hủy",
+                        });
+                        if (confirmed) {
                            onDelete(branch._id);
                         }
                      }}
@@ -414,10 +451,18 @@ function BranchDetailModal({ branch, onClose, onDelete }: { branch: Branch, onCl
                         <Activity size={18} className="text-[#0057cd]" /> Thống kê hoạt động
                      </h3>
                      <div className="grid grid-cols-2 gap-4">
-                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                           <div className="text-slate-500 text-xs font-semibold mb-1 flex items-center gap-1.5"><Users size={14} /> Nhân sự</div>
+                        <button
+                           type="button"
+                           onClick={() => onViewEmployees(branch.branchCode)}
+                           className="p-3 bg-blue-50/70 hover:bg-blue-100 rounded-xl border border-blue-200 text-left transition-colors cursor-pointer group"
+                        >
+                           <div className="text-[#0057cd] text-xs font-semibold mb-1 flex items-center justify-between">
+                              <span className="flex items-center gap-1.5"><Users size={14} /> Nhân sự</span>
+                              <ChevronRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
+                           </div>
                            <div className="text-xl font-black text-slate-900">{branch.stats.employees}</div>
-                        </div>
+                           <div className="text-[11px] font-bold text-[#0057cd] mt-0.5">Xem danh sách →</div>
+                        </button>
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
                            <div className="text-slate-500 text-xs font-semibold mb-1 flex items-center gap-1.5"><Package size={14} /> SP Tồn kho</div>
                            <div className="text-xl font-black text-slate-900">{branch.stats.totalStock.toLocaleString()}</div>
@@ -507,7 +552,7 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
    // Trạng thái cấp tài khoản quản lý mới
    const [newManagerName, setNewManagerName] = useState("");
    const [newManagerEmail, setNewManagerEmail] = useState("");
-   const [newManagerPassword, setNewManagerPassword] = useState("123456");
+   const [newManagerPassword, setNewManagerPassword] = useState("abccamon");
    const [newManagerPhone, setNewManagerPhone] = useState("");
    const [showNewPassword, setShowNewPassword] = useState(false);
 
@@ -533,45 +578,58 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
    const handleSubmit = (e: React.FormEvent) => {
       e.preventDefault();
       if (!name.trim() || !address.trim()) {
-         alert("Vui lòng điền đầy đủ tên và địa chỉ chi nhánh!");
+         appToast.warning("Vui lòng điền đầy đủ tên và địa chỉ chi nhánh!");
          return;
       }
 
       if (managerMode === "new") {
          if (!newManagerName.trim()) {
-            alert("Vui lòng nhập họ và tên Quản lý mới!");
+            appToast.warning("Vui lòng nhập họ và tên Quản lý mới!");
             return;
          }
-         if (!newManagerEmail.trim() || !newManagerEmail.includes("@")) {
-            alert("Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
+         const emailCheck = validateEmail(newManagerEmail);
+         if (!emailCheck.valid) {
+            appToast.warning(emailCheck.error || "Vui lòng nhập email đăng nhập hợp lệ cho Quản lý mới!");
             return;
          }
+         const managerPhoneCheck = validatePhoneVN(newManagerPhone, false);
+         if (!managerPhoneCheck.valid) {
+            appToast.warning(managerPhoneCheck.error || "Số điện thoại quản lý không hợp lệ (10 số VN)!");
+            return;
+         }
+         const contactCheck = validateBranchContactVN(contact, false);
+         if (!contactCheck.valid) {
+            appToast.warning(contactCheck.error || "Số điện thoại liên hệ chi nhánh không hợp lệ!");
+            return;
+         }
+         const finalContact = contactCheck.normalized || managerPhoneCheck.normalized || undefined;
          if (!newManagerPassword || newManagerPassword.length < 6) {
-            alert("Mật khẩu quản lý phải có ít nhất 6 ký tự!");
+            appToast.warning("Mật khẩu quản lý phải có ít nhất 6 ký tự!");
             return;
          }
          onCreate({
             name,
             address,
-            contact: newManagerPhone.trim() || contact.trim() || undefined,
+            contact: finalContact,
             status,
             gppNumber: gppNumber.trim() || undefined,
             gppExpiryDate: gppExpiryDate || undefined,
             image: image.trim() || undefined,
             newManager: {
                fullName: newManagerName.trim(),
-               email: newManagerEmail.trim().toLowerCase(),
+               email: emailCheck.normalized,
                password: newManagerPassword.trim(),
-               phone: newManagerPhone.trim() || undefined,
+               phone: managerPhoneCheck.normalized || undefined,
             },
          });
       } else {
          if (!manager.trim()) {
-            alert("Vui lòng chọn hoặc nhập họ tên Quản lý!");
+            appToast.warning("Vui lòng chọn hoặc nhập họ tên Quản lý!");
             return;
          }
-         if (!contact.trim()) {
-            alert("Vui lòng nhập số điện thoại liên hệ chi nhánh!");
+         const phoneCheck = validateBranchContactVN(contact, true);
+         if (!phoneCheck.valid) {
+            appToast.warning(phoneCheck.error || "Vui lòng nhập số điện thoại liên hệ chi nhánh hợp lệ!");
             return;
          }
          onCreate({
@@ -579,7 +637,7 @@ function CreateBranchModal({ onClose, onCreate }: { onClose: () => void; onCreat
             address,
             manager,
             managerId: managerId || undefined,
-            contact: contact.trim(),
+            contact: phoneCheck.normalized,
             status,
             gppNumber: gppNumber.trim() || undefined,
             gppExpiryDate: gppExpiryDate || undefined,
@@ -895,7 +953,7 @@ function EditBranchModal({ branch, onClose, onUpdate }: { branch: Branch; onClos
    const handleSubmit = (e: React.FormEvent) => {
       e.preventDefault();
       if (!name.trim() || !address.trim() || !manager.trim() || !contact.trim()) {
-         alert("Vui lòng điền đầy đủ các thông tin bắt buộc!");
+         appToast.warning("Vui lòng điền đầy đủ các thông tin bắt buộc!");
          return;
       }
       if (branch._id) {
@@ -1093,7 +1151,7 @@ function CreatedAccountModal({
 Chi nhánh: ${account.branchName || ''} (${account.branchCode || ''})
 Họ và tên: ${account.fullName}
 Email đăng nhập: ${account.email}
-Mật khẩu: ${account.password || '123456'}
+Mật khẩu: ${account.password || 'abccamon'}
 Đăng nhập tại: ${window.location.origin}/login`;
 
       navigator.clipboard.writeText(text);
@@ -1134,7 +1192,7 @@ Mật khẩu: ${account.password || '123456'}
                   <div className="h-px bg-slate-200/60" />
                   <div>
                      <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Mật khẩu đăng nhập</span>
-                     <p className="text-sm font-mono font-bold text-emerald-600 select-all">{account.password || '123456'}</p>
+                     <p className="text-sm font-mono font-bold text-emerald-600 select-all">{account.password || 'abccamon'}</p>
                   </div>
                </div>
 

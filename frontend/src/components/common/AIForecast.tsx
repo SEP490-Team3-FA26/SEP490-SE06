@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { reportService, supplierService, purchaseOrderService } from "../../services";
+import { appToast } from "../../utils/feedback";
 import { Loader2,  
   Sparkles, 
   ShoppingCart, 
@@ -314,7 +315,7 @@ export function AIForecast() {
     }
 
     if (selectedItems.length === 0) {
-      alert("Tất cả mặt hàng trong kho hiện đã đủ số lượng, không có sản phẩm nào cần nhập.");
+      appToast.info("Tất cả mặt hàng trong kho hiện đã đủ số lượng, không có sản phẩm nào cần nhập.");
       return;
     }
 
@@ -362,7 +363,7 @@ export function AIForecast() {
       });
 
       if (itemsPayload.length === 0) {
-        alert("Không tìm thấy sản phẩm hợp lệ để khởi tạo đơn hàng.");
+        appToast.warning("Không tìm thấy sản phẩm hợp lệ để khởi tạo đơn hàng.");
         setIsSubmittingPo(false);
         return;
       }
@@ -374,7 +375,7 @@ export function AIForecast() {
 
       setAutoPoSuccess(resData);
     } catch (err: any) {
-      alert(err.response?.data?.message || err.message || "Lỗi khi tự động sinh đơn PO nháp");
+      appToast.error(err.response?.data?.message || err.message || "Lỗi khi tự động sinh đơn PO nháp");
     } finally {
       setIsSubmittingPo(false);
     }
@@ -391,7 +392,7 @@ export function AIForecast() {
     const itemsToPrefill = selectedItems.length > 0 ? selectedItems : forecast.recommendations.filter(it => it.suggestedOrderQty > 0).slice(0, 10);
     
     if (itemsToPrefill.length === 0) {
-      alert("Không có sản phẩm nào cần yêu cầu báo giá.");
+      appToast.warning("Không có sản phẩm nào cần yêu cầu báo giá.");
       return;
     }
 

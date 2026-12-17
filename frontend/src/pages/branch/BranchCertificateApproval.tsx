@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { appToast } from '../../utils/feedback';
 import {
   Award,
   Search,
@@ -152,7 +153,7 @@ export function BranchCertificateApproval() {
       fetchData();
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Phê duyệt thất bại');
+      appToast.error(err.response?.data?.message || 'Phê duyệt thất bại');
     } finally {
       setIsSubmittingApproval(false);
     }
@@ -168,7 +169,7 @@ export function BranchCertificateApproval() {
   const handleConfirmReject = async () => {
     if (!rejectingCert) return;
     if (!rejectionReason.trim()) {
-      alert('Vui lòng chọn hoặc nhập lý do từ chối hồ sơ');
+      appToast.warning('Vui lòng chọn hoặc nhập lý do từ chối hồ sơ');
       return;
     }
     try {
@@ -181,7 +182,7 @@ export function BranchCertificateApproval() {
       fetchData();
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Thao tác từ chối thất bại');
+      appToast.error(err.response?.data?.message || 'Thao tác từ chối thất bại');
     } finally {
       setIsSubmittingReject(false);
     }

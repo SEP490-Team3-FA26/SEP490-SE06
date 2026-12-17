@@ -55,8 +55,8 @@ export class BranchService {
       this.logger.warn(`[BranchService] Lỗi thống kê nhân sự chi nhánh: ${err.message}`);
     }
 
-    // 2. Lấy thống kê tồn kho thực tế và lô sắp hết hạn qua Batch Kafka RPC (1 message duy nhất)
-    let statsMap: Record<string, { totalStock: number; expiringCount: number }> = {};
+    // 2. Lấy thống kê tồn kho thực tế, lô sắp hết hạn và danh sách cảnh báo qua Batch Kafka RPC (1 message duy nhất)
+    let statsMap: Record<string, { totalStock: number; expiringCount: number; lowStockCount?: number; alerts?: any[] }> = {};
     if (this.inventoryClient && branchCodes.length > 0) {
       try {
         const statsRes: any = await lastValueFrom(
@@ -65,11 +65,13 @@ export class BranchService {
           )
         );
         if (statsRes && typeof statsRes === 'object') {
-          // Hỗ trợ cả map { [branchCode]: { totalStock, expiringCount } } lẫn fallback { totalStock, expiringCount }
+          // Hỗ trợ cả map { [branchCode]: { totalStock, expiringCount, lowStockCount, alerts } } lẫn fallback đơn lẻ
           if (branchCodes.length === 1 && 'totalStock' in statsRes && !statsRes[branchCodes[0]]) {
             statsMap[branchCodes[0]] = {
               totalStock: statsRes.totalStock || 0,
               expiringCount: statsRes.expiringCount || 0,
+              lowStockCount: statsRes.lowStockCount,
+              alerts: Array.isArray(statsRes.alerts) ? statsRes.alerts : undefined,
             };
           } else {
             statsMap = statsRes;
@@ -109,17 +111,20 @@ export class BranchService {
 
     return branches.map((branch) => {
       const code = branch.branchCode;
+      const stats: { totalStock: number; expiringCount: number; lowStockCount?: number; alerts?: any[] } =
+        statsMap[code] || localBatchStats.get(code) || { totalStock: 0, expiringCount: 0 };
       const employeeCount = employeeCountMap.get(code) || 0;
-      const stats = statsMap[code] || localBatchStats.get(code) || { totalStock: 0, expiringCount: 0 };
 
       return {
         ...branch,
         stats: {
           employees: employeeCount,
           totalStock: stats.totalStock || 0,
-          lowStock: branch.stats?.lowStock || 0,
+          lowStock: typeof stats.lowStockCount === 'number' ? stats.lowStockCount : (branch.stats?.lowStock || 0),
           expiring: stats.expiringCount || 0,
         },
+        // Ưu tiên danh sách cảnh báo realtime từ inventory-service; fallback về alerts lưu trong DB nếu mất kết nối RPC
+        alerts: Array.isArray(stats.alerts) ? stats.alerts : (branch.alerts || []),
       };
     });
   }
@@ -267,7 +272,11 @@ export class BranchService {
   async handleLowStockAlert(data: { branchId: string; medicineId: string; medicineName: string; currentStock: number; minStock: number; timestamp: string }) {
     this.logger.warn(`Received low stock alert for branch ${data.branchId}: ${data.medicineName} (${data.currentStock} < ${data.minStock})`);
 
-    const branch = await this.branchModel.findById(data.branchId).exec();
+    // Hỗ trợ tra cứu chi nhánh theo cả MongoDB _id lẫn mã chi nhánh branchCode
+    const query = Types.ObjectId.isValid(data.branchId)
+      ? { _id: data.branchId }
+      : { branchCode: data.branchId };
+    const branch = await this.branchModel.findOne(query).exec();
     if (!branch) return;
 
     const newAlert = {

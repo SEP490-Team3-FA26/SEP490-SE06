@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Loader2, Plus, Edit2, CheckCircle2, X, AlertTriangle, Clock, Play, Square, Circle, MapPin } from "lucide-react";
 import { hrService, WorkShift } from "../../services/hr/hr.service";
 import { BranchLocationModal } from "../../components/branch/BranchLocationModal";
+import { appToast } from "../../utils/feedback";
 
 export function BranchShiftManagement() {
   const [shifts, setShifts] = useState<WorkShift[]>([]);
@@ -71,7 +72,7 @@ export function BranchShiftManagement() {
       handleCloseModal();
       fetchShifts();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Lưu thất bại");
+      appToast.error(err.response?.data?.message || "Lưu thất bại");
     }
   };
 
@@ -80,7 +81,7 @@ export function BranchShiftManagement() {
       await hrService.toggleShift(id);
       fetchShifts();
     } catch (err: any) {
-      alert("Lỗi khi thay đổi trạng thái");
+      appToast.error("Lỗi khi thay đổi trạng thái");
     }
   };
 
@@ -91,7 +92,7 @@ export function BranchShiftManagement() {
       await hrService.createShift({ name: "Ca Chiều", startTime: "14:00", endTime: "22:00", color: "#F97316", isActive: true } as any);
       fetchShifts();
     } catch (err: any) {
-      alert("Lỗi khởi tạo");
+      appToast.error("Lỗi khởi tạo");
     }
   };
 

@@ -11,6 +11,9 @@
 
 // Mock các thư viện react-native và socket.io-client
 jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'ios',
+  },
   AppState: {
     addEventListener: jest.fn(() => ({ remove: jest.fn() })),
   },

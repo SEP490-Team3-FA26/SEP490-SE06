@@ -33,7 +33,6 @@
     "build:all": "nest build api-gateway -b swc && nest build auth-service -b swc && nest build user-service -b swc && nest build inventory-service -b swc && nest build supplier-service -b swc && nest build orders-service -b swc",
     "start:all:prod": "npx concurrently --kill-others \"node dist/apps/api-gateway/main\" \"node dist/apps/auth-service/main\" \"node dist/apps/user-service/main\" \"node dist/apps/inventory-service/main\" \"node dist/apps/supplier-service/main\" \"node dist/apps/orders-service/main\"",
     "db:seed-rfm-search": "node scripts/calculate-rfm-and-search-seed.js",
-    "db:seed-dev-users": "node scripts/seed-dev-users.js",
     "db:migrate-cloud-to-vps": "node scripts/migrate-mongo-cloud-to-vps.js",
     "db:migrate-cloud-split": "cross-env MODE=split node scripts/migrate-mongo-cloud-to-vps.js",
     "db:verify-vps": "node scripts/verify-migration-checksum.js",

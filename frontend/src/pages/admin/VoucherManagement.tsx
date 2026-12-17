@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { appDialog } from "../../utils/feedback";
 import { Loader2, Tag,
   Search,
   Plus,
@@ -488,7 +489,14 @@ export function VoucherManagement() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm("Bạn có chắc chắn muốn vô hiệu hóa vĩnh viễn mã khuyến mãi này?")) return;
+    const confirmed = await appDialog.confirm({
+      title: 'Vô hiệu hóa mã khuyến mãi',
+      message: 'Bạn có chắc chắn muốn vô hiệu hóa vĩnh viễn mã khuyến mãi này?',
+      tone: 'danger',
+      confirmText: 'Vô hiệu hóa',
+      cancelText: 'Hủy',
+    });
+    if (!confirmed) return;
     await deleteVoucher(id);
   };
 

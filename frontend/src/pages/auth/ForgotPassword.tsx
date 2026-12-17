@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Mail } from "lucide-react";
 import { authService } from "../../services/auth/auth.service";
+import { validateEmail } from "../../utils/validation";
 
 export function ForgotPassword() {
   const navigate = useNavigate();
@@ -14,17 +15,24 @@ export function ForgotPassword() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting.current) return;
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || "Định dạng email không hợp lệ.");
+      return;
+    }
+
     isSubmitting.current = true;
     setLoading(true);
     setError("");
     setSuccess("");
 
     try {
-      await authService.forgotPassword(email);
+      await authService.forgotPassword(emailCheck.normalized);
 
       setSuccess("Mã xác nhận đã được gửi đến email của bạn! Đang chuyển hướng...");
       setTimeout(() => {
-        navigate(`/auth/reset-password?email=${encodeURIComponent(email)}`);
+        navigate(`/auth/reset-password?email=${encodeURIComponent(emailCheck.normalized)}`);
       }, 2000);
     } catch (err: any) {
       setError(err.message);

@@ -1,6 +1,7 @@
 import { Controller, Post, Get, Body, Param, Query, Inject, OnModuleInit, UseGuards, Req, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { ClientKafka, RpcException } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
+import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -93,6 +94,9 @@ export class SalesController implements OnModuleInit {
       const branch = data.branchId || 'all';
       await this.cacheManager.del(`reports:seasonal-analysis:${branch}:${currentMonth}`);
       await this.cacheManager.del(`reports:seasonal-analysis:all:${currentMonth}`);
+      if (!data.branchId || data.branchId === 'CENTRAL_WH') {
+        await bumpWarehouseMapCacheVersion(this.cacheManager);
+      }
       console.log(`🗑️ [Cache Evict] Evicted seasonal analysis cache for branch ${branch}`);
     } catch (err) {
       console.error('Lỗi xóa cache trong SalesController:', err);

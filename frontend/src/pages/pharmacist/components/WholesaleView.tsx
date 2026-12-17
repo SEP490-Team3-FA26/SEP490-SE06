@@ -5,6 +5,7 @@ import {
 import { medicineService } from "../../../services/inventory/medicine.service";
 import { orderService } from "../../../services/sales/order.service";
 import { VietQRCode } from "../../../components/common/VietQRCode";
+import { appToast } from "../../../utils/feedback";
 
 // Helper to decode JWT token to extract branchId and user info
 function getBranchInfoFromToken() {
@@ -128,7 +129,7 @@ export default function WholesaleView() {
     if (existing) {
       setCart(cart.map(it => it.medicineId === medId ? { ...it, quantity: it.quantity + 10 } : it));
       if (existing.quantity + 10 > (med.stock || 0)) {
-        alert(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho khả dụng (${med.stock || 0} ${med.unit || 'hộp'})!`);
+        appToast.warning(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho khả dụng (${med.stock || 0} ${med.unit || 'hộp'})!`);
       }
     } else {
       setCart([...cart, {
@@ -144,7 +145,7 @@ export default function WholesaleView() {
       }]);
 
       if ((med.stock || 0) <= 0) {
-        alert(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0).`);
+        appToast.warning(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0).`);
       }
     }
     setSearchQuery("");
@@ -156,7 +157,7 @@ export default function WholesaleView() {
     if (!item) return;
 
     if (qty > item.stock) {
-      alert(`Chỉ còn ${item.stock} sản phẩm khả dụng trong kho.`);
+      appToast.warning(`Chỉ còn ${item.stock} sản phẩm khả dụng trong kho.`);
       qty = item.stock;
     }
     if (qty < 1) qty = 1;
@@ -209,7 +210,7 @@ export default function WholesaleView() {
           if (data.status === "PAID") {
             setPayosPolling(false);
             setShowPayOSModal(false);
-            alert("Thanh toán PayOS thành công!");
+            appToast.success("Thanh toán PayOS thành công!");
 
             const saleRes = data.saleResult || data;
             setInvoiceData(saleRes.data || saleRes);
@@ -234,7 +235,7 @@ export default function WholesaleView() {
       if (data.status === "PAID") {
         setPayosPolling(false);
         setShowPayOSModal(false);
-        alert("Thanh toán PayOS thành công!");
+        appToast.success("Thanh toán PayOS thành công!");
 
         const saleRes = data.saleResult || data;
         setInvoiceData(saleRes.data || saleRes);
@@ -244,11 +245,11 @@ export default function WholesaleView() {
         setAgentPhone("");
         setAgentAddress("");
       } else {
-        alert("Hệ thống chưa ghi nhận được thanh toán. Vui lòng chuyển khoản lại hoặc đợi vài giây.");
+        appToast.warning("Hệ thống chưa ghi nhận được thanh toán. Vui lòng chuyển khoản lại hoặc đợi vài giây.");
       }
     } catch (err) {
       console.error(err);
-      alert("Lỗi kiểm tra trạng thái thanh toán.");
+      appToast.error("Lỗi kiểm tra trạng thái thanh toán.");
     }
   };
 

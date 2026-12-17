@@ -1,0 +1,1806 @@
+// WDP301 Pharmacy - Full MongoDB DBML (7 Instances: Ports 27018-27024)
+// Merged Live MongoDB + Mongoose Schemas. Copy to https://dbdiagram.io
+
+Project WDP301_Pharmacy {
+  database_type: 'MongoDB'
+  Note: '7 MongoDB Microservice Instances (Ports 27018-27024)'
+}
+
+// ==========================================
+// Instance: wdp301_auth (Port 27018)
+// ==========================================
+TableGroup wdp301_auth {
+  wdp301_auth.users
+  wdp301_auth.verificationtokens
+}
+
+Table wdp301_auth.users [Note: '230 docs'] {
+  _id ObjectId [pk]
+  email String
+  passwordHash String
+  fullName String
+  role String
+  isActive Boolean
+  isEmailVerified Boolean
+  createdAt Date
+  updatedAt Date
+  address String
+  phone String
+  branchId Null_or_String
+  accumulatedPoints Int
+  allergicIngredients Array
+  allergicMedicines Array_or_Array_String
+  allergies Array_or_Array_String
+  annualLeaveBalance Int
+  baseSalary Int
+  biometricDevices Array_or_Array_Object
+  certificateAllowance Int
+  chronicConditions Array_or_Array_String
+  hasCompletedHealthOnboarding Boolean
+  isApproved String
+  isBranchPIC Boolean
+  isTwoFactorEnabled Boolean
+  points Int
+  tier String
+  usedAnnualLeave Int
+  branchName Null_or_String
+  highestDegree Null_or_String
+  practiceCertificateNumber Null_or_String
+  loyaltyOperationKeys Array_or_Array_String
+  newsletter Object
+  targetGroup String
+  department String
+  bloodType Null
+  medicalNotes Null
+  privacyAgreed Boolean
+  privacyPolicyVersion String
+  privacyAgreedAt Date
+  avatarUrl String
+  googleId String
+}
+
+Table wdp301_auth.verificationtokens [Note: '23 docs'] {
+  _id ObjectId [pk]
+  token String
+  type String
+  expiresAt Date
+  isUsed Boolean
+  userId String
+  createdAt Date
+  updatedAt Date
+}
+
+// ==========================================
+// Instance: wdp301_user (Port 27019)
+// ==========================================
+TableGroup wdp301_user {
+  wdp301_user.attendances
+  wdp301_user.audit_logs
+  wdp301_user.branch_feedbacks
+  wdp301_user.branches
+  wdp301_user.carts
+  wdp301_user.customer_segments
+  wdp301_user.emailcampaigns
+  wdp301_user.emaildeliverylogs
+  wdp301_user.leave_requests
+  wdp301_user.medicinebatches
+  wdp301_user.medicines
+  wdp301_user.orders
+  wdp301_user.payrolls
+  wdp301_user.salesorders
+  wdp301_user.shift_handovers
+  wdp301_user.shift_swap_requests
+  wdp301_user.staff_notifications
+  wdp301_user.staff_transfer_requests
+  wdp301_user.staffcertificates
+  wdp301_user.users
+  wdp301_user.wishlists
+  wdp301_user.work_schedules
+  wdp301_user.work_shifts
+}
+
+Table wdp301_user.attendances [Note: '123 docs'] {
+  _id ObjectId [pk]
+  employeeId ObjectId
+  date String
+  shiftId String
+  branchId String
+  checkInDistanceMeters Int
+  checkInLatitude Double_or_Null
+  checkInLongitude Double_or_Null
+  checkInTime Date_or_Null
+  checkOutLatitude Double_or_Null
+  checkOutLongitude Double_or_Null
+  checkOutTime Date_or_Null
+  createdAt Date
+  employeeName String
+  employeeRole String
+  isMockLocation Boolean
+  note String
+  shiftName String
+  status String
+  updatedAt Date
+  handoverId Null_or_ObjectId
+  isHandoverCompleted Boolean
+  isHandoverSubmitted Boolean
+}
+
+Table wdp301_user.audit_logs [Note: '19813 docs'] {
+  _id ObjectId [pk]
+  auditEventId String
+  correlationId String
+  requestId String
+  sessionId Null
+  userId Null_or_String
+  username String
+  role String
+  branchId Null_or_String
+  module String
+  actionCode String
+  actionName String
+  eventType String
+  entityType Null_or_String
+  entityId Null_or_String
+  entityName Null_or_String
+  entityVersion Null
+  diff Null
+  summary String
+  payload Object
+  endpoint String
+  method String
+  ip String
+  userAgent String
+  browser String
+  os String
+  device String
+  status String
+  severity String
+  error Null_or_String
+  retentionPolicy String
+  retentionYears Int
+  storageTier String
+  legalHold Boolean
+  createdAt Date
+  retentionExpiresAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.branch_feedbacks [Note: '15456 docs'] {
+  _id ObjectId [pk]
+  orderId String
+  orderCode String
+  branchId String
+  branchName String
+  customerPhone String
+  customerName String
+  customerTier String
+  rating Int
+  tags Array_String
+  comment String
+  images Array
+  rewardPointsEarned Int
+  issuedVoucherCode String
+  isNegative Boolean
+  status String
+  createdAt Date
+  updatedAt Date
+  resolution Object
+}
+
+Table wdp301_user.branches [Note: '12 docs'] {
+  _id ObjectId [pk]
+  branchCode String
+  name String
+  address String
+  image String
+  status String
+  manager String
+  contact String
+  stats Object
+  alerts Array_or_Array_Object
+  createdAt Date
+  updatedAt Date
+  checkInRadiusMeters Int
+  latitude Double
+  longitude Double
+  gppNumber String
+  gppExpiryDate Date
+  managerId String
+  gppIssueDate Date
+  activatedAt Date
+  activatedBy String
+}
+
+Table wdp301_user.carts [Note: '29 docs'] {
+  _id ObjectId [pk]
+  userId String
+  items Array_or_Array_Object
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.customer_segments [Note: '91 docs'] {
+  _id ObjectId [pk]
+  phone String
+  avgOrderValue Int
+  customerType String
+  fScore Int
+  fullName String
+  lastEvaluatedAt Date
+  lastOrderDate Date
+  mScore Int
+  predictedRefillDate Date_or_Null
+  primaryBranchId String
+  rScore Int
+  recencyDays Int
+  recommendedVoucher String
+  rfmScoreStr String
+  segment String
+  totalOrders12M Int
+  totalSpent12M Int
+}
+
+Table wdp301_user.emailcampaigns [Note: '9 docs'] {
+  _id ObjectId [pk]
+  title String
+  subject String
+  bannerUrl String
+  greetingText String
+  mainContentHtml String
+  ctaButtonText String
+  ctaButtonUrl String
+  targetAudience String
+  sendMode String
+  scheduledAt Date
+  status String
+  featuredProducts Array
+  stats Object
+  createdAt Date
+  updatedAt Date
+  startedAt Date
+  completedAt Date
+  termsAndConditions String
+  createdBy ObjectId_or_String
+  preheader String
+  voucherCode String
+  discountSummary String
+  promotionEndDate Date_or_Null
+  promotionId String
+  promotionStartDate Date
+}
+
+Table wdp301_user.emaildeliverylogs [Note: '230 docs'] {
+  _id ObjectId [pk]
+  campaignId ObjectId
+  email String
+  attempts Int
+  createdAt Date
+  customerName String
+  status String
+  unsubscribeToken String
+  updatedAt Date
+  userId ObjectId
+  lastError Null_or_String
+  resendMessageId String
+  sentAt Date
+}
+
+Table wdp301_user.leave_requests [Note: '11 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  requesterId ObjectId
+  requesterName String
+  requesterRole String
+  leaveType String
+  shiftDate String
+  shiftId String
+  shiftName String
+  startTime String
+  endTime String
+  shiftsCount Int
+  reason String
+  attachmentUrl Null_or_String
+  status String
+  managerId Null_or_String
+  managerName Null_or_String
+  managerNote Null_or_String
+  managerRespondedAt Date_or_Null
+  isWarningGppUnderstaffed Boolean
+  cancelReason Null_or_String
+  cancelledAt Date_or_Null
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.medicinebatches [Note: '0 docs'] {
+  _id ObjectId [pk]
+}
+
+Table wdp301_user.medicines [Note: '0 docs'] {
+  _id ObjectId [pk]
+}
+
+Table wdp301_user.orders [Note: '21746 docs'] {
+  _id ObjectId [pk]
+  orderCode Int
+  patientName String
+  patientPhone String
+  shippingAddress String
+  items Array_Object
+  totalAmount Int
+  paymentMethod String
+  paymentStatus String
+  type String
+  payosPaymentLinkId String
+  createdAt Date
+  updatedAt Date
+  earnedPoints Int
+  pointsDiscount Int
+  redeemedPoints Int
+  voucherDiscount Int
+  branchId String
+  voucherCode String
+  patientEmail String
+  userId String
+  note String
+  notes String
+  customerRole String
+  role String
+  isGuest Boolean
+  isAiAssisted Boolean
+  soldBy String
+  auditFlag Boolean
+  cashierVoucherDailyCount Int
+  idempotencyKey String
+}
+
+Table wdp301_user.payrolls [Note: '6 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  month Int
+  year Int
+  approvedAt Null
+  approvedBy Null
+  calculatedBy ObjectId
+  calculatedByName String
+  createdAt Date
+  items Array_Object
+  notes String
+  paidAt Null
+  status String
+  submittedAt Null
+  submittedBy Null
+  totalGross Int
+  totalNet Int
+  updatedAt Date
+  mealAllowanceRate Int
+}
+
+Table wdp301_user.salesorders [Note: '33220 docs'] {
+  _id ObjectId [pk]
+  prescriptionId String
+  prescriptionCode String
+  items Array_Object
+  totalAmount Int
+  paymentMethod String
+  type String
+  patientName String
+  patientPhone String
+  soldBy String
+  createdAt Date
+  updatedAt Date
+  branchId String
+  exchanges Array_or_Array_Object
+  returns Array_or_Array_Object
+  orderCode Int
+  redeemedPoints Int
+  earnedPoints Int
+  customerRole String
+  role String
+  isGuest Boolean
+  voucherDiscount Int
+  auditFlag Boolean
+  cashierVoucherDailyCount Int
+  nationalFacilityCode String
+  nationalSyncStatus String
+  nationalSyncMessage String
+  retentionPolicy String
+  retentionYears Int
+  storageTier String
+  legalHold Boolean
+  nationalSyncedAt Date
+  retentionExpiresAt Date
+  nationalSyncCode String
+  pharmacistId String
+}
+
+Table wdp301_user.shift_handovers [Note: '51 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  shiftId String
+  shiftName String
+  handoverDate String
+  outgoingPharmacistId ObjectId
+  outgoingPharmacistName String
+  incomingPharmacistId Null
+  incomingPharmacistName Null
+  attendanceId ObjectId
+  openingFloat Int
+  systemCashSales Int
+  systemDigitalSales Int
+  systemOrderCount Int
+  pettyExpenses Int
+  expectedCashAmount Int
+  actualCashAmount Int
+  cashDiscrepancy Int
+  discrepancyReason String
+  cashDenominations Object
+  retainedFloatForNextShift Int
+  safeDropAmount Int
+  controlledDrugsHandover Array_or_Array_Object
+  pendingOrdersNote String
+  generalShiftNotes String
+  status String
+  submittedAt Date
+  acceptedAt Null
+  managerOrPeerNote String
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.shift_swap_requests [Note: '7 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  requesterId String
+  requesterName String
+  requesterShiftDate Date
+  requesterShiftId String
+  requesterShiftName String
+  targetId String
+  targetName String
+  targetShiftDate Date
+  targetShiftId String
+  targetShiftName String
+  reason String
+  status String
+  createdAt Date
+  updatedAt Date
+  targetRespondedAt Date
+  targetResponse String
+  managerId String
+  managerRespondedAt Date
+  managerResponse String
+  targetRejectReason String
+}
+
+Table wdp301_user.staff_notifications [Note: '143 docs'] {
+  _id ObjectId [pk]
+  recipientId String
+  branchId String
+  type String
+  title String
+  message String
+  relatedId String
+  isRead Boolean
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.staff_transfer_requests [Note: '8 docs'] {
+  _id ObjectId [pk]
+  employeeId String
+  employeeName String
+  employeeEmail String
+  fromBranchId String
+  toBranchId String
+  requesterId String
+  requesterName String
+  status String
+  note String
+  createdAt Date
+  updatedAt Date
+  resolvedAt Date
+  resolvedBy String
+  responseNote String
+}
+
+Table wdp301_user.staffcertificates [Note: '10 docs'] {
+  _id ObjectId [pk]
+  userId ObjectId
+  userFullName String
+  userEmail String
+  branchId String
+  certificateType String
+  certificateNumber String
+  issuedBy String
+  issueDate String
+  expiryDate Null_or_String
+  purpose String
+  frontImageUrl String
+  backImageUrl Null_or_String
+  status String
+  rejectionReason String
+  monthlyAllowance Int
+  isBranchPIC Boolean
+  verifiedBy Null_or_ObjectId
+  verifiedByName Null_or_String
+  verifiedAt Date_or_Null
+  submittedAt Date
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.users [Note: '228 docs'] {
+  _id ObjectId [pk]
+  email String
+  passwordHash String
+  fullName String
+  role String
+  isActive Boolean
+  isEmailVerified Boolean
+  createdAt Date
+  updatedAt Date
+  address String
+  phone String
+  branchId Null_or_String
+  accumulatedPoints Int
+  allergicIngredients Array
+  allergicMedicines Array_or_Array_String
+  allergies Array_or_Array_String
+  annualLeaveBalance Int
+  baseSalary Int
+  biometricDevices Array_or_Array_Object
+  certificateAllowance Int
+  chronicConditions Array_or_Array_String
+  hasCompletedHealthOnboarding Boolean
+  isApproved String
+  isBranchPIC Boolean
+  isTwoFactorEnabled Boolean
+  points Int
+  tier String
+  usedAnnualLeave Int
+  branchName Null_or_String
+  newsletter Object
+  privacyAgreed Boolean
+  targetGroup String
+  highestDegree Null_or_String
+  practiceCertificateNumber Null_or_String
+  loyaltyOperationKeys Array_or_Array_String
+  department String
+  bloodType Null
+  medicalNotes Null
+  privacyPolicyVersion Null
+  privacyAgreedAt Null
+  avatarUrl String
+  googleId String
+}
+
+Table wdp301_user.wishlists [Note: '14 docs'] {
+  _id ObjectId [pk]
+  userId String
+  items Array_or_Array_Object
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_user.work_schedules [Note: '34 docs'] {
+  _id ObjectId [pk]
+  branchId Null_or_String
+  weekStart Date
+  assignments Array_or_Array_Object
+  createdAt Date
+  publishedBy String
+  status String
+  updatedAt Date
+  weekEnd Date
+  publishedAt Date
+}
+
+Table wdp301_user.work_shifts [Note: '26 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  name String
+  startTime String
+  endTime String
+  color String
+  isActive Boolean
+  createdAt Date
+  updatedAt Date
+}
+
+// ==========================================
+// Instance: wdp301_orders (Port 27020)
+// ==========================================
+TableGroup wdp301_orders {
+  wdp301_orders.expenses
+  wdp301_orders.marketingcampaigns
+  wdp301_orders.medicines
+  wdp301_orders.orders
+  wdp301_orders.payment_reconciliations
+  wdp301_orders.payment_vouchers
+  wdp301_orders.payment_webhook_logs
+  wdp301_orders.salesorders
+  wdp301_orders.users
+  wdp301_orders.voucher_otps
+  wdp301_orders.vouchers
+}
+
+Table wdp301_orders.expenses [Note: '0 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  branchName String
+  category String
+  title String
+  amount Double
+  transactionDate Date
+  notes String
+  createdBy String
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_orders.marketingcampaigns [Note: '3 docs'] {
+  _id ObjectId [pk]
+  code String
+  budget Int
+  channel String
+  costs Array_Object
+  endDate Date
+  name String
+  notes String
+  startDate Date
+  status String
+  totalCost Int
+  voucherCodes Array_String
+}
+
+Table wdp301_orders.medicines [Note: '2334 docs'] {
+  _id ObjectId [pk]
+  name String
+  link String
+  image String
+  images Array_or_Array_String
+  cong_dung String
+  cach_dung String
+  tac_dung_phu String
+  luu_y String
+  bao_quan String
+  thong_tin_chi_tiet Object
+  category String
+  source String
+  drug_classification String
+  status String
+  unit String
+  supplierId String
+  active_ingredient String
+  dosage_form String
+  manufacturer String
+  price Int
+  registration_number String
+  barcode String
+  sku String
+  stock Int
+  priceTiers Array_or_Array_Object
+  reorderPoint Int
+  safetyStock Int
+  openedBoxUnits Int
+  updatedAt Date
+  units Array_Object
+  baseUnit String
+  boxCapacity Int
+  subUnit String
+  aliases Array_or_Array_String
+  batchNo String
+  country_of_origin String
+  expiry_date Date
+  importer_address String
+  importer_name String
+  storage_condition String
+  nationalDrugId String
+  nationalLastUpdateTime String
+  prescription_status Int
+  special_control_type Int
+  is_medicine Boolean
+  national_drug_code String
+  national_drug_id String
+  national_sync_status String
+  national_synced_at Date
+  averageRating Double_or_Int
+  reviewCount Int
+  prices Array_Object
+  is_prescription Boolean
+  requires_consultation Boolean
+  routes Array
+  createdAt Date
+  batches Array_Object
+  genericName String
+  originalId Int
+}
+
+Table wdp301_orders.orders [Note: '21752 docs'] {
+  _id ObjectId [pk]
+  orderCode Int
+  patientName String
+  patientPhone String
+  shippingAddress String
+  items Array_Object
+  totalAmount Int
+  paymentMethod String
+  paymentStatus String
+  type String
+  payosPaymentLinkId String
+  createdAt Date
+  updatedAt Date
+  earnedPoints Int
+  pointsDiscount Int
+  redeemedPoints Int
+  voucherDiscount Int
+  branchId String
+  voucherCode String
+  patientEmail String
+  userId String
+  note String
+  notes String
+  customerRole String
+  role String
+  isGuest Boolean
+  isAiAssisted Boolean
+  soldBy String
+  pharmacistId String
+  auditFlag Boolean
+  cashierVoucherDailyCount Int
+  idempotencyKey String
+  aiAuditCode String
+  consultationId String
+  pharmacistApprovedBy String
+  flagReason String
+  approvedBy String
+  approvedAt Date
+}
+
+Table wdp301_orders.payment_reconciliations [Note: '0 docs'] {
+  _id ObjectId [pk]
+  orderId ObjectId
+  orderCode Int
+  branchId String
+  cashierId String
+  expectedAmount Double
+  actualAmount Double
+  differenceAmount Double
+  toleranceApplied Boolean
+  status String
+  bankTransactionId String
+  bankCode String
+  reconciledAt Date
+  settlementBatchId String
+}
+
+Table wdp301_orders.payment_vouchers [Note: '0 docs'] {
+  _id ObjectId [pk]
+  voucherCode String
+  branchId String
+  branchName String
+  recipientType String
+  supplierId String
+  supplierName String
+  purchaseOrderId String
+  amount Double
+  paymentMethod String
+  status String
+  description String
+  notes String
+  createdBy String
+  createdByName String
+  transactionDate Date
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_orders.payment_webhook_logs [Note: '0 docs'] {
+  _id ObjectId [pk]
+  gatewayProvider String
+  transactionId String
+  orderCode Int
+  amount Double
+  currency String
+  accountNumber String
+  counterAccountBankId String
+  description String
+  paymentTime Date
+  signatureVerified Boolean
+  rawPayload Object
+  processingStatus String
+}
+
+Table wdp301_orders.salesorders [Note: '33220 docs'] {
+  _id ObjectId [pk]
+  prescriptionId String
+  prescriptionCode String
+  items Array_Object
+  totalAmount Int
+  paymentMethod String
+  type String
+  patientName String
+  patientPhone String
+  soldBy String
+  createdAt Date
+  updatedAt Date
+  branchId String
+  exchanges Array_or_Array_Object
+  returns Array_or_Array_Object
+  orderCode Int
+  redeemedPoints Int
+  earnedPoints Int
+  customerRole String
+  role String
+  isGuest Boolean
+  voucherDiscount Int
+  auditFlag Boolean
+  cashierVoucherDailyCount Int
+  nationalFacilityCode String
+  nationalSyncStatus String
+  nationalSyncMessage String
+  retentionPolicy String
+  retentionYears Int
+  storageTier String
+  legalHold Boolean
+  nationalSyncedAt Date
+  retentionExpiresAt Date
+  nationalSyncCode String
+  pharmacistId String
+}
+
+Table wdp301_orders.users [Note: '216 docs'] {
+  _id ObjectId [pk]
+  email String
+  passwordHash String
+  fullName String
+  role String
+  isActive Boolean
+  isEmailVerified Boolean
+  createdAt Date
+  updatedAt Date
+  address String
+  phone String
+  branchId Null_or_String
+  accumulatedPoints Int
+  allergicIngredients Array
+  allergicMedicines Array_or_Array_String
+  allergies Array_or_Array_String
+  annualLeaveBalance Int
+  baseSalary Int
+  biometricDevices Array_or_Array_Object
+  certificateAllowance Int
+  chronicConditions Array_or_Array_String
+  hasCompletedHealthOnboarding Boolean
+  isApproved String
+  isBranchPIC Boolean
+  isTwoFactorEnabled Boolean
+  points Int
+  tier String
+  usedAnnualLeave Int
+  branchName Null_or_String
+  highestDegree Null_or_String
+  practiceCertificateNumber Null_or_String
+  loyaltyOperationKeys Array_or_Array_String
+  newsletter Object
+  targetGroup String
+  department String
+  bloodType Null
+  medicalNotes Null
+}
+
+Table wdp301_orders.voucher_otps [Note: '0 docs'] {
+  _id ObjectId [pk]
+}
+
+Table wdp301_orders.vouchers [Note: '16 docs'] {
+  _id ObjectId [pk]
+  code String
+  discountType String
+  discountValue Int
+  minOrderValue Int
+  startDate Date
+  expiryDate Date
+  usageLimit Int_or_Null
+  usedCount Int
+  isActive Boolean
+  createdAt Date
+  updatedAt Date
+  maxDiscountValue Int
+  endDate Date
+  maxDiscountAmount Int
+  minOrderAmount Int
+  name String
+  ruleType String
+  buyCondition Object
+  giftReward Object
+  comboCondition Object
+}
+
+// ==========================================
+// Instance: wdp301_inventory (Port 27021)
+// ==========================================
+TableGroup wdp301_inventory {
+  wdp301_inventory.branch_inventories
+  wdp301_inventory.branch_stock_balances
+  wdp301_inventory.branchpricelists
+  wdp301_inventory.chat_sessions
+  wdp301_inventory.dispatchorders
+  wdp301_inventory.goodsreceiptnotes
+  wdp301_inventory.inspection_records
+  wdp301_inventory.inspectionrecords
+  wdp301_inventory.inventorychecks
+  wdp301_inventory.inventorytransactions
+  wdp301_inventory.medicinebatches
+  wdp301_inventory.medicinelocations
+  wdp301_inventory.medicines
+  wdp301_inventory.prescriptions
+  wdp301_inventory.processedrequests
+  wdp301_inventory.product_reviews
+  wdp301_inventory.purchaseorders
+  wdp301_inventory.purchaserequisitions
+  wdp301_inventory.quotas
+  wdp301_inventory.reports
+  wdp301_inventory.requestforquotations
+  wdp301_inventory.salesorders
+  wdp301_inventory.search_histories
+  wdp301_inventory.sensor_stations
+  wdp301_inventory.sensor_telemetries
+  wdp301_inventory.stocktransfers
+  wdp301_inventory.totes
+}
+
+Table wdp301_inventory.branch_inventories [Note: '10805 docs'] {
+  _id ObjectId [pk]
+  medicineId String
+  branchId String
+  batchNo String
+  expDate Date
+  stock Int
+  status String
+  createdAt Date
+  updatedAt Date
+  cabinetLocation Object
+  importPrice Int
+  openedStock Int
+  expiryDiscountPrice Double
+}
+
+Table wdp301_inventory.branch_stock_balances [Note: '409 docs'] {
+  _id ObjectId [pk]
+  medicineId String
+  branchId String
+  createdAt Date
+  lastSyncedAt Date
+  reservedStock Int
+  safetyStock Int
+  status String
+  totalStock Int
+  updatedAt Date
+}
+
+Table wdp301_inventory.branchpricelists [Note: '5 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  medicineId String
+  createdAt Date
+  isActive Boolean
+  retailPrice Int
+  updatedAt Date
+  wholesalePrice Int_or_Null
+  wholesaleTiers Array_or_Array_Object
+  updatedBy String
+  minStock Int
+}
+
+Table wdp301_inventory.chat_sessions [Note: '25 docs'] {
+  _id ObjectId [pk]
+  user_id String
+  session_id String
+  created_at Int
+  messages Array_Object
+  title String
+  updated_at Int
+}
+
+Table wdp301_inventory.dispatchorders [Note: '5 docs'] {
+  _id ObjectId [pk]
+  dispatchCode String
+  type String
+  status String
+  fromBranchId String
+  referenceId String
+  referenceCode String
+  toBranchId String
+  toBranchName String
+  hasControlledDrugs Boolean
+  createdBy String
+  createdByName String
+  pickingList Array_Object
+  picks Array_Object
+  returnLogs Array
+  toteCodes Array_String
+  totalPicked Int
+  isStale Boolean
+  notes String
+  version Int
+  createdAt Date
+  updatedAt Date
+  approvalNote String
+  approvedAt Date
+  approvedBy String
+  approvedByName String
+  approvedByRole String
+  lastActivityAt Date
+  toteCode String
+  toteId String
+  stagedAt Date
+  stagedBy String
+  dispatchedAt Date
+  dispatchedBy String
+  dispatchedByName String
+  handoverRecipient Object
+  stockTransferCode String
+  stockTransferId String
+}
+
+Table wdp301_inventory.goodsreceiptnotes [Note: '8458 docs'] {
+  _id ObjectId [pk]
+  poId String
+  items Array_Object
+  totalAmount Int
+  status String
+  receivedBy String
+  createdAt Date
+  updatedAt Date
+  discrepancyReason String
+  nationalSyncStatus String
+  nationalFacilityCode String
+  nationalSyncCode String
+  nationalSyncMessage String
+  nationalSyncedAt Date
+  branchId String
+  vatInvoiceNumber String
+  supplierName String
+}
+
+Table wdp301_inventory.inspection_records [Note: '54 docs'] {
+  _id ObjectId [pk]
+  receiptId String
+  receiptItemId String
+  medicineId String
+  expectedQty Int
+  aiCount Int
+  actualQty Int_or_Null
+  difference Int
+  status String
+  evidenceImage String
+  rawAiResponse Object
+  verifiedBy Null_or_String
+  createdAt Date
+  verifiedAt Date
+}
+
+Table wdp301_inventory.inspectionrecords [Note: '8428 docs'] {
+  _id ObjectId [pk]
+  grnId String
+  items Array_Object
+  status String
+  inspectedBy String
+  createdAt Date
+  updatedAt Date
+  approvedBy String
+}
+
+Table wdp301_inventory.inventorychecks [Note: '14 docs'] {
+  _id ObjectId [pk]
+  checkCode String
+  status String
+  items Array_Object
+  performedBy String
+  notes String
+  createdAt Date
+  updatedAt Date
+  branchId String
+  nationalSyncStatus String
+  nationalFacilityCode String
+  nationalSyncCode String
+  nationalSyncMessage String
+  nationalSyncedAt Date
+  approvedAt Date
+  approvedBy String
+}
+
+Table wdp301_inventory.inventorytransactions [Note: '79102 docs'] {
+  _id ObjectId [pk]
+  type String
+  medicineId String
+  medicineName String
+  batchNo String
+  quantityChange Int
+  stockBefore Int
+  stockAfter Int
+  referenceId String
+  referenceType String
+  performedBy String
+  notes String
+  createdAt Date
+  updatedAt Date
+  batchId String
+  branchId String
+  reservedBefore Int
+  reservedAfter Int
+  gs1Scanned Boolean
+}
+
+Table wdp301_inventory.medicinebatches [Note: '20659 docs'] {
+  _id ObjectId [pk]
+  medicineId String
+  batchNo String
+  expDate Date
+  stock Int
+  status String
+  createdAt Date
+  updatedAt Date
+  branchId String
+  importPrice Int
+  openedStock Int
+  reservedQty Int
+  location Object
+  expiryDiscountPrice Double
+}
+
+Table wdp301_inventory.medicinelocations [Note: '963 docs'] {
+  _id ObjectId [pk]
+  medicineId String
+  medicineName String
+  unit String
+  zone String
+  rack String
+  shelf Int
+  bin Int
+  maxCapacity Int
+  createdAt Date
+  updatedAt Date
+  binStatus String
+  currentStock Int
+}
+
+Table wdp301_inventory.medicines [Note: '2335 docs'] {
+  _id ObjectId [pk]
+  name String
+  link String
+  image String
+  images Array_or_Array_String
+  cong_dung String
+  cach_dung String
+  tac_dung_phu String
+  luu_y String
+  bao_quan String
+  thong_tin_chi_tiet Object
+  category String
+  source String
+  drug_classification String
+  status String
+  unit String
+  supplierId String
+  active_ingredient String
+  dosage_form String
+  manufacturer String
+  price Int
+  registration_number String
+  barcode String
+  sku String
+  stock Int
+  priceTiers Array_or_Array_Object
+  reorderPoint Int
+  safetyStock Int
+  openedBoxUnits Int
+  updatedAt Date
+  units Array_or_Array_Object
+  baseUnit String
+  boxCapacity Int
+  subUnit String
+  aliases Array_or_Array_String
+  batchNo String
+  country_of_origin String
+  expiry_date Date
+  importer_address String
+  importer_name String
+  storage_condition String
+  nationalDrugId String
+  nationalLastUpdateTime String
+  prescription_status Int
+  special_control_type Int
+  is_medicine Boolean
+  national_drug_code String
+  national_drug_id String
+  national_sync_status String
+  national_synced_at Date
+  averageRating Double_or_Int
+  reviewCount Int
+  prices Array_Object
+  is_prescription Boolean
+  requires_consultation Boolean
+  routes Array
+  createdAt Date
+  batches Array_Object
+  genericName String
+  originalId Int
+  brand String
+  country String
+  old_registration_number String
+  strength String
+}
+
+Table wdp301_inventory.prescriptions [Note: '9 docs'] {
+  _id ObjectId [pk]
+  prescriptionCode String
+  patientName String
+  patientAge Int
+  patientGender String
+  patientPhone String
+  doctorName String
+  doctorSpecialty String
+  hospitalName String
+  hospitalCode String
+  items Array_Object
+  status String
+  updatedAt Date
+  createdAt Date
+}
+
+Table wdp301_inventory.processedrequests [Note: '5 docs'] {
+  _id ObjectId [pk]
+  idempotencyKey String
+  action String
+  dispatchOrderId String
+  responseSnapshot Object
+  processedAt Date
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.product_reviews [Note: '15461 docs'] {
+  _id ObjectId [pk]
+  medicineId String
+  medicineName String
+  orderId String
+  orderCode String
+  userId String
+  reviewerName String
+  reviewerPhone String
+  rating Int
+  comment String
+  images Array_or_Array_String
+  tags Array_String
+  status String
+  isVerifiedPurchase Boolean
+  helpfulCount Int
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.purchaseorders [Note: '8530 docs'] {
+  _id ObjectId [pk]
+  supplierId String
+  items Array_Object
+  totalAmount Int
+  status String
+  createdBy String
+  createdAt Date
+  updatedAt Date
+  expectedIncoming Int
+  paymentType String
+  linkedPrId String
+  linkedPrCodes Array_or_Array_String
+  linkedPrIds Array_or_Array_String
+  poCode String
+  branchId String
+}
+
+Table wdp301_inventory.purchaserequisitions [Note: '8571 docs'] {
+  _id ObjectId [pk]
+  prCode String
+  branchId String
+  branchName String
+  items Array_Object
+  reason String
+  notes String
+  status String
+  createdBy String
+  createdAt Date
+  updatedAt Date
+  consolidatedBy String
+  approvedAt Date
+  approvedBy String
+  isUrgent Boolean
+  isAiGenerated Boolean
+  totalEstimatedCost Int
+  isManagerResponsible Boolean
+  rejectionReason String
+  linkedPoId String
+  warehouseSubmittedBy String
+  warehouseSubmittedAt Date
+  aiConfidence Double
+  aiReason String
+  aiAnalysisVersion String
+}
+
+Table wdp301_inventory.quotas [Note: '5 docs'] {
+  _id ObjectId [pk]
+  branchId String
+  branchName String
+  cycle String
+  totalBudget Int
+  usedAmount Int
+  status String
+  note String
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.reports [Note: '69 docs'] {
+  _id ObjectId [pk]
+  reportCode String
+  name String
+  type String
+  format String
+  size String
+  status String
+  author String
+  downloadUrl String
+  branchId String
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.requestforquotations [Note: '18 docs'] {
+  _id ObjectId [pk]
+  rfqCode String
+  createdAt Date
+  deadline Date
+  items Array_Object
+  minShelfLifeMonths Int
+  notes String
+  quotations Array_or_Array_Object
+  requiredPaymentTermDays Int
+  status String
+  targetSuppliers Array_Object
+  title String
+  updatedAt Date
+  awardedAt Date
+  awardedSupplierId String
+  awardedSupplierName String
+  branchId String
+  createdBy String
+  createdByName String
+  awardedPoId String
+}
+
+Table wdp301_inventory.salesorders [Note: '33222 docs'] {
+  _id ObjectId [pk]
+  prescriptionId String
+  prescriptionCode String
+  items Array_Object
+  totalAmount Int
+  paymentMethod String
+  type String
+  patientName String
+  patientPhone String
+  soldBy String
+  createdAt Date
+  updatedAt Date
+  branchId String
+  exchanges Array_or_Array_Object
+  returns Array_or_Array_Object
+  orderCode Int
+  pharmacistId String
+  redeemedPoints Int
+  earnedPoints Int
+  customerRole String
+  role String
+  isGuest Boolean
+  voucherDiscount Int
+  auditFlag Boolean
+  cashierVoucherDailyCount Int
+  nationalFacilityCode String
+  nationalSyncStatus String
+  nationalSyncMessage String
+  retentionPolicy String
+  retentionYears Int
+  storageTier String
+  legalHold Boolean
+  nationalSyncedAt Date
+  retentionExpiresAt Date
+  nationalSyncCode String
+  voucherCode String
+  flagReason String
+  immutableHash String
+  traceabilityId String
+}
+
+Table wdp301_inventory.search_histories [Note: '4 docs'] {
+  _id ObjectId [pk]
+  deviceId String
+  keyword String
+  category String
+  resultsCount Int
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.sensor_stations [Note: '3 docs'] {
+  _id ObjectId [pk]
+  deviceId String
+  name String
+  targetType String
+  targetId String
+  tempMin Int
+  tempMax Int
+  humMax Int
+  isActive Boolean
+  createdAt Date
+  updatedAt Date
+  lastMetrics Object
+  lastSeenAt Date
+}
+
+Table wdp301_inventory.sensor_telemetries [Note: '3713 docs'] {
+  _id ObjectId [pk]
+  deviceId String
+  targetType String
+  targetId String
+  timestamp Int
+  measuredAt Date
+  seq Int
+  metrics Object
+  diagnostics Object
+  status Object
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_inventory.stocktransfers [Note: '8344 docs'] {
+  _id ObjectId [pk]
+  transferCode String
+  prId String
+  prCode String
+  fromBranchId String
+  toBranchId String
+  toBranchName String
+  items Array_Object
+  status String
+  shippedBy String
+  shippedAt Date
+  createdAt Date
+  updatedAt Date
+  receivedAt Date
+  receivedBy String
+  outOfStockMedicineIds Array
+  notes String
+}
+
+Table wdp301_inventory.totes [Note: '10 docs'] {
+  _id ObjectId [pk]
+  toteCode String
+  createdAt Date
+  currentDispatchCode Null
+  currentDispatchOrderId Null
+  label String
+  lockedAt Null
+  lockedBy Null
+  status String
+  updatedAt Date
+}
+
+// ==========================================
+// Instance: wdp301_supplier (Port 27022)
+// ==========================================
+TableGroup wdp301_supplier {
+  wdp301_supplier.suppliercredittransactions
+  wdp301_supplier.suppliers
+}
+
+Table wdp301_supplier.suppliercredittransactions [Note: '4 docs'] {
+  _id ObjectId [pk]
+  supplierId String
+  type String
+  amount Int
+  balanceBefore Int
+  balanceAfter Int
+  referenceId String
+  referenceType String
+  dueDate Date
+  notes String
+  performedBy String
+  createdAt Date
+  updatedAt Date
+}
+
+Table wdp301_supplier.suppliers [Note: '17 docs'] {
+  _id ObjectId [pk]
+  name String
+  contact_info String
+  business_registration_number String
+  gdp_certificate_number String
+  gdp_expiry_date Date
+  status String
+  createdAt Date
+  updatedAt Date
+  contactPerson String
+  phone String
+  salesRep Object
+  creditLimit Int
+  currentDebt Int
+  paymentTermDays Int
+}
+
+// ==========================================
+// Instance: wdp301_gateway (Port 27023)
+// ==========================================
+TableGroup wdp301_gateway {
+  wdp301_gateway.chat_sessions
+  wdp301_gateway.consultation_audio_records
+  wdp301_gateway.device_tokens
+  wdp301_gateway.iot_alerts
+  wdp301_gateway.notifications
+  wdp301_gateway.prescription_ocr_logs
+  wdp301_gateway.sensor_stations
+}
+
+Table wdp301_gateway.chat_sessions [Note: '29 docs'] {
+  _id ObjectId [pk]
+  user_id String
+  session_id String
+  created_at Double
+  messages Array_Object
+  title String
+  updated_at Double
+}
+
+Table wdp301_gateway.consultation_audio_records [Note: '47 docs'] {
+  _id ObjectId [pk]
+  consultationId String
+  branchId String
+  audioUrl String
+  audioDuration Int
+  transcription String
+  aiOriginalSuggestion Object
+  pharmacistFinalDecision Object
+  pharmacistAgreement Boolean
+  pharmacistInfo Object
+  status String
+  createdAt Date
+  updatedAt Date
+  auditCode String
+  orderCode Int
+}
+
+Table wdp301_gateway.device_tokens [Note: '45 docs'] {
+  _id ObjectId [pk]
+  pushToken String
+  branchId Null_or_String
+  createdAt Date
+  deviceModel String
+  isActive Boolean
+  lastActiveAt Date
+  platform String
+  role String
+  tokenType String
+  updatedAt Date
+  userId String
+}
+
+Table wdp301_gateway.iot_alerts [Note: '185 docs'] {
+  _id ObjectId [pk]
+  alertCode String
+  deviceId String
+  stationName String
+  targetType String
+  targetId String
+  metricType String
+  currentValue Double_or_Int
+  thresholdValue Int
+  severity String
+  status String
+  triggeredAt Date
+  createdAt Date
+  updatedAt Date
+  acknowledgedBy String
+  acknowledgedAt Date
+  resolvedAt Date
+}
+
+Table wdp301_gateway.notifications [Note: '34170 docs'] {
+  _id ObjectId [pk]
+  type String
+  targetRoom String
+  message String
+  readBy Array_or_Array_String
+  poId String
+  grnId String
+  itemsCount Int
+  totalAmount Int
+  receivedBy String
+  createdAt Date
+  updatedAt Date
+  prId String
+  prCode String
+  branchId String
+  branchName String
+  createdBy String
+  supplierName String
+  transferId String
+  transferCode String
+  dispatchOrderId String
+  dispatchCode String
+  approvedBy String
+  rejectionReason String
+}
+
+Table wdp301_gateway.prescription_ocr_logs [Note: '18 docs'] {
+  _id ObjectId [pk]
+  scanId String
+  branchId String
+  imageUrls Array_String
+  patient Object
+  doctor Object
+  rawExtractedItems Array_Object
+  pharmacistAdjustedItems Array_Object
+  hasAdjustments Boolean
+  adjustmentSummary String
+  confidenceScore Double
+  pharmacistInfo Object
+  status String
+  createdAt Date
+  updatedAt Date
+  auditCode String
+  orderCode Int
+}
+
+Table wdp301_gateway.sensor_stations [Note: '0 docs'] {
+  _id ObjectId [pk]
+}
+
+// ==========================================
+// Instance: wdp301_national_pharma (Port 27024)
+// ==========================================
+TableGroup wdp301_national_pharma {
+  wdp301_national_pharma.national_drugs
+  wdp301_national_pharma.national_facilities
+  wdp301_national_pharma.national_transactions
+}
+
+Table wdp301_national_pharma.national_drugs [Note: '2331 docs'] {
+  _id ObjectId [pk]
+  id String
+  active_pharmaceutical_ingredient String
+  approval_date String
+  drug_group_id String
+  expiry_date Date_or_String
+  last_update_time String
+  manufacturer Object
+  name String
+  old_registration_number Null
+  packagings Array_Object
+  prescription_status Int
+  registration_number String
+  routes Array_Object
+  source_medicine_id ObjectId
+  special_control_type Int
+  strength String
+  updatedAt Date
+}
+
+Table wdp301_national_pharma.national_facilities [Note: '5 docs'] {
+  _id ObjectId [pk]
+  facility_code String
+  address String
+  branch_code String
+  facility_type String
+  gpp_certified Boolean
+  gsp_certified Boolean
+  manager_name String
+  name String
+  phone String
+  practice_license_code String
+  status String
+  tax_code String
+  updatedAt Date
+}
+
+Table wdp301_national_pharma.national_transactions [Note: '34765 docs'] {
+  _id ObjectId [pk]
+  transaction_id String
+  transaction_type String
+  transaction_date String
+  reason String
+  supplier_id Null_or_String
+  source_store_id Null
+  source_warehouse_id Null
+  target_store_id Null_or_String
+  target_warehouse_id Null_or_String
+  reference_number String
+  practice_license_code String
+  facility_code String
+  note String
+  items Array_Object
+  status String
+  processing_status String
+  created_at Date
+  is_violation Boolean
+  violation_reason Null_or_String
+  store_id Null
+  warehouse_id Null
+}
+
+// ==========================================
+// Relationships (Intra-DB & Cross-Service)
+// ==========================================
+Ref: wdp301_auth.verificationtokens.userId > wdp301_auth.users._id
+Ref: wdp301_user.users.branchId > wdp301_user.branches._id
+Ref: wdp301_user.attendances.branchId > wdp301_user.branches._id
+Ref: wdp301_user.attendances.employeeId > wdp301_user.users._id
+Ref: wdp301_user.attendances.shiftId > wdp301_user.work_shifts._id
+Ref: wdp301_user.shift_handovers.attendanceId > wdp301_user.attendances._id
+Ref: wdp301_user.shift_handovers.branchId > wdp301_user.branches._id
+Ref: wdp301_user.payrolls.branchId > wdp301_user.branches._id
+Ref: wdp301_user.leave_requests.branchId > wdp301_user.branches._id
+Ref: wdp301_user.leave_requests.requesterId > wdp301_user.users._id
+Ref: wdp301_user.shift_swap_requests.branchId > wdp301_user.branches._id
+Ref: wdp301_user.work_schedules.branchId > wdp301_user.branches._id
+Ref: wdp301_user.work_shifts.branchId > wdp301_user.branches._id
+Ref: wdp301_user.staffcertificates.branchId > wdp301_user.branches._id
+Ref: wdp301_user.staffcertificates.userId > wdp301_user.users._id
+Ref: wdp301_user.staff_transfer_requests.fromBranchId > wdp301_user.branches._id
+Ref: wdp301_user.staff_transfer_requests.toBranchId > wdp301_user.branches._id
+Ref: wdp301_user.audit_logs.branchId > wdp301_user.branches._id
+Ref: wdp301_user.branch_feedbacks.branchId > wdp301_user.branches._id
+Ref: wdp301_user.customer_segments.primaryBranchId > wdp301_user.branches._id
+Ref: wdp301_user.carts.userId > wdp301_user.users._id
+Ref: wdp301_user.wishlists.userId > wdp301_user.users._id
+Ref: wdp301_user.staff_notifications.recipientId > wdp301_user.users._id
+Ref: wdp301_user.staff_notifications.branchId > wdp301_user.branches._id
+Ref: wdp301_user.emaildeliverylogs.campaignId > wdp301_user.emailcampaigns._id
+Ref: wdp301_orders.orders.userId > wdp301_auth.users._id
+Ref: wdp301_orders.orders.branchId > wdp301_user.branches._id
+Ref: wdp301_orders.orders.voucherCode > wdp301_orders.vouchers.code
+Ref: wdp301_orders.payment_reconciliations.orderId > wdp301_orders.orders._id
+Ref: wdp301_orders.payment_reconciliations.orderCode > wdp301_orders.orders.orderCode
+Ref: wdp301_orders.payment_webhook_logs.orderCode > wdp301_orders.orders.orderCode
+Ref: wdp301_orders.payment_vouchers.branchId > wdp301_user.branches._id
+Ref: wdp301_orders.payment_vouchers.supplierId > wdp301_supplier.suppliers._id
+Ref: wdp301_orders.expenses.branchId > wdp301_user.branches._id
+Ref: wdp301_inventory.medicines.supplierId > wdp301_supplier.suppliers._id
+Ref: wdp301_inventory.medicinebatches.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.medicinebatches.branchId > wdp301_user.branches._id
+Ref: wdp301_inventory.medicinelocations.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.branch_inventories.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.branch_inventories.branchId > wdp301_user.branches._id
+Ref: wdp301_inventory.branch_stock_balances.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.branch_stock_balances.branchId > wdp301_user.branches._id
+Ref: wdp301_inventory.branchpricelists.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.inventorytransactions.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.inventorytransactions.batchId > wdp301_inventory.medicinebatches._id
+Ref: wdp301_inventory.product_reviews.medicineId > wdp301_inventory.medicines._id
+Ref: wdp301_inventory.product_reviews.orderCode > wdp301_inventory.salesorders.orderCode
+Ref: wdp301_inventory.purchaserequisitions.branchId > wdp301_user.branches._id
+Ref: wdp301_inventory.purchaserequisitions.linkedPoId > wdp301_inventory.purchaseorders._id
+Ref: wdp301_inventory.purchaseorders.supplierId > wdp301_supplier.suppliers._id
+Ref: wdp301_inventory.goodsreceiptnotes.poId > wdp301_inventory.purchaseorders._id
+Ref: wdp301_inventory.inspectionrecords.grnId > wdp301_inventory.goodsreceiptnotes._id
+Ref: wdp301_inventory.inspection_records.receiptId > wdp301_inventory.goodsreceiptnotes._id
+Ref: wdp301_inventory.requestforquotations.awardedPoId > wdp301_inventory.purchaseorders._id
+Ref: wdp301_inventory.stocktransfers.prId > wdp301_inventory.purchaserequisitions._id
+Ref: wdp301_inventory.dispatchorders.stockTransferId > wdp301_inventory.stocktransfers._id
+Ref: wdp301_inventory.dispatchorders.toteId > wdp301_inventory.totes._id
+Ref: wdp301_inventory.processedrequests.dispatchOrderId > wdp301_inventory.dispatchorders._id
+Ref: wdp301_inventory.salesorders.prescriptionId > wdp301_inventory.prescriptions._id
+Ref: wdp301_inventory.sensor_telemetries.deviceId > wdp301_inventory.sensor_stations.deviceId
+Ref: wdp301_supplier.suppliercredittransactions.supplierId > wdp301_supplier.suppliers._id
+Ref: wdp301_gateway.iot_alerts.deviceId > wdp301_inventory.sensor_stations.deviceId
+Ref: wdp301_gateway.notifications.branchId > wdp301_user.branches._id
+Ref: wdp301_national_pharma.national_drugs.source_medicine_id > wdp301_inventory.medicines._id
+Ref: wdp301_national_pharma.national_transactions.facility_code > wdp301_national_pharma.national_facilities.facility_code

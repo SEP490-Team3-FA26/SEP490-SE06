@@ -335,30 +335,22 @@ export function IncomingOrdersTab({
             }
             if (!Array.isArray(hits) || hits.length === 0) return;
 
-            // 1. Ưu tiên 1: Lô MAIN hoặc vị trí quy hoạch cố định GSP (không phải RESERVE)
-            let targetHit = hits.find(
+            // Chỉ auto-fill khi thuốc đã có vị trí MAIN cố định theo quy hoạch GSP (không tự điền vào RESERVE)
+            const targetHit = hits.find(
               h => h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.unassigned && !h.isReserve
-            ) || hits.find(h => h.location && h.location.zone && h.location.zone !== 'RESERVE');
+            ) || hits.find(h => h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.isReserve);
 
-            // 2. Ưu tiên 2: Nếu chưa có kệ MAIN nhưng thuốc đang nằm ở Khu Kệ Dự Trữ (RESERVE), trỏ chính xác đến vị trí RESERVE của thuốc!
-            if (!targetHit?.location) {
-              targetHit = hits.find(
-                h => h.location && (h.location.zone === 'RESERVE' || h.isReserve)
-              );
-            }
+            if (!targetHit?.location) return; // Chưa có kệ MAIN → giữ cấu hình mặc định hoặc để backend tự phân bổ ô trống GSP
 
-            if (!targetHit?.location) return; // Thuốc hoàn toàn chưa có vị trí → giữ nguyên
-
-            const isReserve = (targetHit.location.zone || '').toUpperCase() === 'RESERVE' || targetHit.isReserve;
             const loc = {
-              zone: isReserve ? 'RESERVE' : (targetHit.location.zone || 'A'),
-              rack: targetHit.location.rack || (isReserve ? 'RES1' : 'A1'),
+              zone: targetHit.location.zone || 'A',
+              rack: targetHit.location.rack || 'A1',
               shelf: Number(targetHit.location.shelf || 1),
               bin: Number(targetHit.location.bin || 1),
-              slotType: isReserve ? ('RESERVE' as const) : ('MAIN' as const),
+              slotType: 'MAIN' as const,
             };
             updated[mId] = { ...updated[mId], location: loc };
-            console.log(`📍 [Auto-fill thành công] ${medicineName} → ${isReserve ? 'Khu Dự Trữ' : 'Khu'} ${loc.zone} / Kệ ${loc.rack} / Tầng ${loc.shelf} / Thùng B${loc.bin}`);
+            console.log(`📍 [Auto-fill thành công] ${medicineName} → Khu ${loc.zone} / Kệ ${loc.rack} / Tầng ${loc.shelf} / Thùng B${loc.bin}`);
           } catch (err) {
             console.warn(`[Auto-fill lỗi] Không thể tra cứu vị trí cho thuốc ${medicineName}:`, err);
           }

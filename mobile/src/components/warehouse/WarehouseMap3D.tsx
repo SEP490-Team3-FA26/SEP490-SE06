@@ -35,6 +35,7 @@ const ZONE_METAS: Record<string, { bg: string; border: string; text: string; lab
   D: { bg: 'rgba(2, 132, 199, 0.12)', border: '#0284C7', text: '#0369A1', label: 'Tiêu hóa', icon: '🫀' },
   E: { bg: 'rgba(139, 92, 246, 0.12)', border: '#8B5CF6', text: '#7C3AED', label: 'Thực phẩm chức năng', icon: '🌿' },
   F: { bg: 'rgba(100, 116, 139, 0.12)', border: '#64748B', text: '#475569', label: 'Vật tư y tế', icon: '🩺' },
+  RESERVE: { bg: 'rgba(245, 158, 11, 0.14)', border: '#D97706', text: '#B45309', label: 'Khu Dự Trữ', icon: '📦' },
 };
 
 // =========================================================================
@@ -175,7 +176,9 @@ const Rack3D = React.memo<Rack3DProps>(({
         {rack.shelves?.map((shelf: any, sIdx: number) => {
           const shelfNum = shelf.shelf || shelf.shelfNum || shelf.tier || sIdx + 1;
           const targetId = `${zoneKey}-${rackId}-${shelfNum}`;
-          const isHighlighted = highlightedTarget === targetId;
+          const isHighlighted =
+            highlightedTarget === targetId ||
+            (highlightedTarget ? highlightedTarget.startsWith(`bin-${targetId}-`) : false);
 
           return (
             <ShelfTier3D
@@ -215,16 +218,19 @@ export const WarehouseMap3D: React.FC<WarehouseMap3DProps> = ({
 }) => {
   const [cameraMode, setCameraMode] = useState<'3D_ISOMETRIC' | '3D_FRONT'>('3D_ISOMETRIC');
 
-  // Lọc phân khu hiển thị
+  // Lọc phân khu hiển thị (hỗ trợ cả zoneId và zone)
   const filteredZones = useMemo(() => {
     if (selectedZoneFilter === 'ALL') return zones;
-    return zones.filter((z) => (z.zoneId || '').toUpperCase() === selectedZoneFilter.toUpperCase());
+    return zones.filter(
+      (z: any) => String(z.zoneId || z.zone || '').toUpperCase() === selectedZoneFilter.toUpperCase(),
+    );
   }, [zones, selectedZoneFilter]);
 
-  // Phân tích vị trí đích đang highlight
+  // Phân tích vị trí đích đang highlight (hỗ trợ cả "A-A1-2" lẫn "bin-A-A1-2-1")
   const targetInfo = useMemo(() => {
     if (!highlightedTarget) return null;
-    const parts = highlightedTarget.split('-');
+    const cleaned = highlightedTarget.startsWith('bin-') ? highlightedTarget.slice(4) : highlightedTarget;
+    const parts = cleaned.split('-');
     if (parts.length >= 3) {
       return {
         zone: parts[0],
@@ -311,7 +317,7 @@ export const WarehouseMap3D: React.FC<WarehouseMap3DProps> = ({
             Tất cả khu (A-F)
           </Text>
         </TouchableOpacity>
-        {['A', 'B', 'C', 'D', 'E', 'F'].map((zKey) => {
+        {['A', 'B', 'C', 'D', 'E', 'F', 'RESERVE'].map((zKey) => {
           const zMeta = ZONE_METAS[zKey] || ZONE_METAS['A'];
           const isActive = selectedZoneFilter === zKey;
           return (
@@ -324,7 +330,7 @@ export const WarehouseMap3D: React.FC<WarehouseMap3DProps> = ({
               ]}
             >
               <Text style={[styles.zonePillText, isActive && { color: '#FFFFFF', fontWeight: 'bold' }]}>
-                {zMeta.icon} Khu {zKey}
+                {zMeta.icon} {zKey === 'RESERVE' ? 'Dự Trữ' : `Khu ${zKey}`}
               </Text>
             </TouchableOpacity>
           );
@@ -339,9 +345,9 @@ export const WarehouseMap3D: React.FC<WarehouseMap3DProps> = ({
           <Text style={styles.aisleGuideText}>Lối Đi Xe Nâng / Thủ Kho · Hành Lang Chuẩn GSP</Text>
         </View>
 
-        {filteredZones.map((zone, zIdx) => {
-          const zoneKey = zone.zoneId || `Z${zIdx}`;
-          const meta = ZONE_METAS[zone.zoneId] || ZONE_METAS['A'];
+        {filteredZones.map((zone: any, zIdx) => {
+          const zoneKey = zone.zoneId || zone.zone || `Z${zIdx}`;
+          const meta = ZONE_METAS[zoneKey] || ZONE_METAS['A'];
 
           return (
             <View key={`3d_zone_${zoneKey}_${zIdx}`} style={[styles.zone3DWrapper, { borderColor: meta.border }]}>
@@ -350,18 +356,20 @@ export const WarehouseMap3D: React.FC<WarehouseMap3DProps> = ({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={{ fontSize: 16 }}>{meta.icon}</Text>
                   <Text style={[styles.zone3DTitle, { color: meta.text }]}>
-                    {zone.name || `Khu ${zone.zoneId || zoneKey} - ${meta.label}`}
+                    {zone.name || zone.label || `Khu ${zoneKey} - ${meta.label}`}
                   </Text>
                 </View>
                 <View style={[styles.zone3DTag, { borderColor: meta.border }]}>
-                  <Text style={[styles.zone3DTagText, { color: meta.text }]}>{zone.category}</Text>
+                  <Text style={[styles.zone3DTagText, { color: meta.text }]}>
+                    {zone.category || (Array.isArray(zone.categories) ? zone.categories.join(', ') : meta.label)}
+                  </Text>
                 </View>
               </View>
 
               {/* Danh sách các Kệ 3D trong khu */}
               <View style={styles.racks3DGrid}>
                 {zone.racks?.map((rack: any, rIdx: number) => {
-                  const rId = rack.rackId || rack.id || rack.code || rack.rack || `${zoneKey}${rIdx + 1}`;
+                  const rId = rack.rackId || rack.rack || rack.id || rack.code || `${zoneKey}${rIdx + 1}`;
                   return (
                     <Rack3D
                       key={`rack_card_${zoneKey}_${rId}_${rIdx}`}

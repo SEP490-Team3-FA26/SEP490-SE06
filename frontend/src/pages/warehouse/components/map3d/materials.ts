@@ -119,7 +119,7 @@ export const binEdgeLineMaterial = new THREE.LineBasicMaterial({
   opacity: 0.22,
 });
 
-const statuses: WarehouseStatus[] = ['NORMAL', 'LOW_STOCK', 'NEAR_EXPIRY', 'EXPIRED', 'EMPTY'];
+const statuses: WarehouseStatus[] = ['NORMAL', 'LOW_STOCK', 'NEAR_EXPIRY', 'EXPIRED', 'QUARANTINED', 'EMPTY'];
 
 export const statusNormalMaterials: Record<WarehouseStatus, THREE.MeshLambertMaterial> = {} as any;
 export const statusDimMaterials: Record<WarehouseStatus, THREE.MeshLambertMaterial> = {} as any;

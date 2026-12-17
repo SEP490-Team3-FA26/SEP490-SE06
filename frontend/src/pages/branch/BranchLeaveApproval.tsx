@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { hrService, LeaveRequest, LeaveType } from "../../services/hr/hr.service";
+import { appDialog, appToast } from "../../utils/feedback";
 import { Loader2, CalendarDays, Clock, CheckCircle2, XCircle, AlertTriangle, FileText, User, ShieldAlert, Search, Filter } from 'lucide-react';
 
 const LEAVE_TYPE_CONFIG: Record<LeaveType, { label: string; badgeClass: string }> = {
@@ -61,7 +62,15 @@ export function BranchLeaveApproval() {
       ? `CẢNH BÁO ĐỊNH BIÊN GPP: Sau khi duyệt cho ${leave.requesterName}, ca trực ${leave.shiftName} ngày ${leave.shiftDate} sẽ bị thiếu người trực! Bạn có chắc chắn muốn duyệt và sẽ tự điều phối người thay thế?`
       : `Bạn có chắc chắn muốn phê duyệt đơn xin nghỉ ca của ${leave.requesterName}?`;
 
-    if (window.confirm(confirmMsg)) {
+    const confirmed = await appDialog.confirm({
+      title: leave.isWarningGppUnderstaffed ? "Cảnh báo định biên GPP" : "Phê duyệt đơn xin nghỉ",
+      message: confirmMsg,
+      tone: leave.isWarningGppUnderstaffed ? "warning" : "info",
+      confirmText: "Phê duyệt",
+      cancelText: "Hủy",
+    });
+
+    if (confirmed) {
       try {
         setActionLoading(true);
         await hrService.respondLeave(leave._id, {
@@ -70,7 +79,7 @@ export function BranchLeaveApproval() {
         });
         await fetchRequests();
       } catch (err: any) {
-        alert(err.response?.data?.message || "Lỗi khi duyệt đơn");
+        appToast.error(err.response?.data?.message || "Lỗi khi duyệt đơn");
       } finally {
         setActionLoading(false);
       }
@@ -88,7 +97,7 @@ export function BranchLeaveApproval() {
     if (!selectedLeave) return;
 
     if (!rejectReason.trim()) {
-      alert("Vui lòng nhập lý do từ chối đơn");
+      appToast.warning("Vui lòng nhập lý do từ chối đơn");
       return;
     }
 
@@ -101,7 +110,7 @@ export function BranchLeaveApproval() {
       setRejectModalOpen(false);
       await fetchRequests();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Lỗi khi từ chối đơn");
+      appToast.error(err.response?.data?.message || "Lỗi khi từ chối đơn");
     } finally {
       setActionLoading(false);
     }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { appDialog, appToast } from '../../utils/feedback';
 import {
   Award,
   Plus,
@@ -241,14 +242,21 @@ export function StaffCertificateSection({ userRole }: Props) {
   };
 
   const handleDeleteCert = async (certId: string) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa hồ sơ văn bằng này không?')) return;
+    const confirmed = await appDialog.confirm({
+      title: 'Xóa hồ sơ văn bằng',
+      message: 'Bạn có chắc chắn muốn xóa hồ sơ văn bằng này không?',
+      tone: 'danger',
+      confirmText: 'Xóa hồ sơ',
+      cancelText: 'Hủy',
+    });
+    if (!confirmed) return;
     try {
       await certificateService.deleteCertificate(certId);
       setSuccess('Đã xóa hồ sơ thành công');
       fetchCertificates();
       setTimeout(() => setSuccess(null), 3000);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Xóa hồ sơ thất bại');
+      appToast.error(err.response?.data?.message || 'Xóa hồ sơ thất bại');
     }
   };
 

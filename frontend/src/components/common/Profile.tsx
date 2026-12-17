@@ -3,6 +3,7 @@ import { User, Phone, Mail, MapPin, Lock, Edit2, Save, X, Eye, EyeOff, CheckCirc
 import { useNavigate } from 'react-router-dom';
 import { authService, branchService, userService } from '../../services';
 import { notifyAuthTokenChanged } from '../../utils/authEvents';
+import { validatePhoneVN } from '../../utils/validation';
 import { StaffCertificateSection } from '../profile/StaffCertificateSection';
 import { StaffPayslipSection } from '../profile/StaffPayslipSection';
 
@@ -121,12 +122,17 @@ export function Profile() {
       setProfileError('Họ và tên không được để trống.');
       return;
     }
+    const phoneCheck = validatePhoneVN(editData.phone, false);
+    if (!phoneCheck.valid) {
+      setProfileError(phoneCheck.error || 'Số điện thoại không hợp lệ.');
+      return;
+    }
     setIsSaving(true);
     setProfileError('');
     try {
       await userService.updateProfile({
         fullName: editData.fullName.trim(),
-        phone: editData.phone.trim(),
+        phone: phoneCheck.normalized,
         address: editData.address.trim(),
       });
       setProfile(prev => ({ ...prev, ...editData }));
@@ -150,6 +156,7 @@ export function Profile() {
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError('');
+    if (!oldPassword.trim()) { setPasswordError('Vui lòng nhập mật khẩu hiện tại.'); return; }
     if (newPassword.length < 6) { setPasswordError('Mật khẩu mới phải có ít nhất 6 ký tự.'); return; }
     if (newPassword !== confirmPassword) { setPasswordError('Mật khẩu xác nhận không khớp.'); return; }
     setIsChangingPassword(true);

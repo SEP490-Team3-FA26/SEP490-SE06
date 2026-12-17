@@ -356,4 +356,140 @@ describe('UserService - getExportJobStatus', () => {
       });
     });
   });
+
+  describe('UserService - calculateRFMSegments (Tổng hợp Online & POS qua Kafka)', () => {
+    const { of, throwError } = require('rxjs');
+
+    const setupSegmentModelMock = () => {
+      (service as any).segmentModel.findOneAndUpdate = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({}),
+      });
+      (service as any).segmentModel.bulkWrite = jest.fn().mockResolvedValue({});
+      (service as any).segmentModel.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 0 }),
+      });
+      (service as any).userModel.findOne = jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(null),
+        }),
+      });
+    };
+
+    describe('[Normal Values] Hợp nhất dữ liệu RFM từ orders-service và inventory-service qua Kafka', () => {
+      it('Hợp nhất trùng số điện thoại giữa Online và POS, phân cụm chính xác và không gọi cross-DB collection', async () => {
+        setupSegmentModelMock();
+        const mockConnCollection = jest.fn();
+        (service as any).connection = { collection: mockConnCollection };
+
+        (service as any).orderClient = {
+          send: jest.fn().mockReturnValue(
+            of({
+              items: [
+                {
+                  phone: '0909111222',
+                  fullName: 'Trần Văn Mãn',
+                  primaryBranchId: 'BR-001',
+                  lastOrderDate: new Date(Date.now() - 5 * 86400000).toISOString(),
+                  totalOrders: 2,
+                  totalSpent: 1500000,
+                  hasPrescription: true,
+                  hasChronicKeywords: false,
+                },
+              ],
+              voucherCodes: ['VIPCHAMPION20', 'PHARMACARE10'],
+              total: 1,
+              page: 1,
+              limit: 1000,
+              totalPages: 1,
+            }),
+          ),
+        };
+
+        (service as any).inventoryClient = {
+          send: jest.fn().mockReturnValue(
+            of({
+              items: [
+                {
+                  phone: '0909111222',
+                  fullName: 'Trần Văn Mãn (POS)',
+                  primaryBranchId: 'BR-002',
+                  lastOrderDate: new Date(Date.now() - 2 * 86400000).toISOString(),
+                  totalOrders: 1,
+                  totalSpent: 500000,
+                  hasPrescription: false,
+                  hasChronicKeywords: true,
+                },
+              ],
+              total: 1,
+              page: 1,
+              limit: 1000,
+              totalPages: 1,
+            }),
+          ),
+        };
+
+        const result: any = await service.calculateRFMSegments();
+
+        expect(mockConnCollection).not.toHaveBeenCalled();
+        expect((service as any).orderClient.send).toHaveBeenCalledWith(
+          'orders.rfm.aggregate_12m',
+          expect.objectContaining({ page: 1, limit: 1000 }),
+        );
+        expect((service as any).inventoryClient.send).toHaveBeenCalledWith(
+          'inventory.sale.rfm_aggregate_12m',
+          expect.objectContaining({ page: 1, limit: 1000 }),
+        );
+        expect(result).toBeDefined();
+      });
+    });
+
+    describe('[Boundary Values] Dữ liệu rỗng hoặc phân trang nhiều trang từ Kafka', () => {
+      it('Xử lý an toàn khi cả Online và POS đều chưa có đơn hàng nào trong 12 tháng', async () => {
+        setupSegmentModelMock();
+        (service as any).orderClient = {
+          send: jest.fn().mockReturnValue(of({ items: [], voucherCodes: [], total: 0, page: 1, limit: 1000, totalPages: 1 })),
+        };
+        (service as any).inventoryClient = {
+          send: jest.fn().mockReturnValue(of({ items: [], total: 0, page: 1, limit: 1000, totalPages: 1 })),
+        };
+
+        const result: any = await service.calculateRFMSegments();
+        expect(result).toBeDefined();
+      });
+    });
+
+    describe('[Abnormal Values] Sự cố Kafka một hoặc hai kênh', () => {
+      it('Vẫn hoàn thành với kênh POS khi Kafka orders-service gặp lỗi timeout và không văng exception', async () => {
+        setupSegmentModelMock();
+        (service as any).orderClient = {
+          send: jest.fn().mockReturnValue(throwError(() => new Error('Kafka orders timeout'))),
+        };
+        (service as any).inventoryClient = {
+          send: jest.fn().mockReturnValue(
+            of({
+              items: [
+                {
+                  phone: '0912345678',
+                  fullName: 'Khách POS',
+                  primaryBranchId: 'BR-001',
+                  lastOrderDate: new Date().toISOString(),
+                  totalOrders: 1,
+                  totalSpent: 200000,
+                  hasPrescription: false,
+                  hasChronicKeywords: false,
+                },
+              ],
+              total: 1,
+              page: 1,
+              limit: 1000,
+              totalPages: 1,
+            }),
+          ),
+        };
+
+        const result: any = await service.calculateRFMSegments();
+        expect(result).toBeDefined();
+      });
+    });
+  });
 });

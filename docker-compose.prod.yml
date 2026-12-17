@@ -103,6 +103,10 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 24
       KAFKA_LOG_CLEANUP_POLICY: 'delete'
       KAFKA_LOG_SEGMENT_DELETE_DELAY_MS: 60000
+      # Đồng bộ trần gói tin Kafka Broker lên 10MB khớp với producer (chặn lỗi MESSAGE_TOO_LARGE)
+      KAFKA_MESSAGE_MAX_BYTES: 10485760
+      KAFKA_REPLICA_FETCH_MAX_BYTES: 10485760
+      KAFKA_MAX_REQUEST_SIZE: 10485760
     healthcheck:
       test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 1"]
       interval: 10s
@@ -137,6 +141,33 @@ services:
           memory: 384m
     networks: [wdp301-network]
 
+  minio:
+    image: wdp301-minio:latest
+    labels: *project-log-labels
+    container_name: wdp301-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-wdp301admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-Wdp301MinioStrongPass!}
+      TZ: "Asia/Ho_Chi_Minh"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks:
+      wdp301-network:
+        aliases:
+          - minio-svc
+
   # ──────────────────────────────────────────────────────────
   # Bounded Context Services (NestJS Microservices)
   # ──────────────────────────────────────────────────────────
@@ -149,8 +180,20 @@ services:
     environment:
       <<: *backend-env
       PORT: 4000
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio-svc:9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://abcpharmacy.store}
+      S3_IMAGES_BUCKET: ${S3_IMAGES_BUCKET_LOCAL:-wdp-report}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-wdp301admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-Wdp301MinioStrongPass!}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health > /dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health > /dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 8
@@ -183,12 +226,13 @@ services:
     command: node dist/apps/inventory-service/main.js
     environment:
       <<: *backend-env
-      NODE_OPTIONS: "--max-old-space-size=512"
+      # Giữ V8 heap dưới ngưỡng container memory limit (1g) để tránh Linux OOM Killer
+      NODE_OPTIONS: "--max-old-space-size=768"
       CSDLDUOC_BASE_URL: ${CSDLDUOC_BASE_URL:-http://localhost:4005/v2}
     deploy:
       resources:
         limits:
-          memory: 512m
+          memory: 1g
     depends_on:
       kafka:
         condition: service_healthy
@@ -206,6 +250,14 @@ services:
     <<: *backend-common
     container_name: wdp301-orders
     command: node dist/apps/orders-service/main.js
+    environment:
+      <<: *backend-env
+      # Giữ V8 heap ở mức 512MB (0.5GB), dưới ngưỡng container memory limit (640m) để tránh Linux OOM Killer
+      NODE_OPTIONS: "--max-old-space-size=512"
+    deploy:
+      resources:
+        limits:
+          memory: 640m
 
   # 7. AI Service — self-hosted, no third-party API (Pre-built image)
   ai-service:
@@ -218,8 +270,6 @@ services:
       - path: .env
         required: false
       - path: backend/.env
-        required: false
-      - path: backend/apps/ai-service/.env
         required: false
     environment:
       QDRANT_HOST: qdrant
@@ -378,7 +428,8 @@ services:
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=7d'
+      - '--storage.tsdb.retention.time=3d'
+      - '--storage.tsdb.retention.size=512MB'
       - '--storage.tsdb.wal-compression'
       - '--web.enable-lifecycle'
     volumes:
@@ -390,7 +441,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 128m
+          memory: 256m
     networks: [wdp301-network]
 
   grafana:
@@ -430,5 +481,6 @@ networks:
 volumes:
   redis_data:
   qdrant_data:
+  minio_data:
   prometheus_data:
   simulator_data:

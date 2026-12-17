@@ -4,7 +4,7 @@
 // Chuẩn hóa kích thước hình học để 10 thùng/tầng khớp tuyệt đối trong lòng kệ
 // ============================================================================
 
-export type WarehouseStatus = 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'EMPTY';
+export type WarehouseStatus = 'NORMAL' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'EXPIRED' | 'QUARANTINED' | 'EMPTY';
 
 export interface ShelfSummary {
   shelf: number;
@@ -13,6 +13,10 @@ export interface ShelfSummary {
   batchCount?: number;
   categories?: string[];
   minExpDate?: string;
+  hasExpired?: boolean;
+  hasNearExpiry?: boolean;
+  hasLowStock?: boolean;
+  hasQuarantined?: boolean;
 }
 
 export interface RackSummary {
@@ -99,6 +103,14 @@ export const STATUS_COLORS: Record<WarehouseStatus, {
     badgeBg: '#FEE2E2',
     badgeText: '#B91C1C',
     border: '#fca5a5',
+  },
+  QUARANTINED: {
+    hex: '#a855f7',
+    num: 0xa855f7,
+    label: 'Đang cách ly',
+    badgeBg: '#F3E8FF',
+    badgeText: '#7E22CE',
+    border: '#d8b4fe',
   },
   EMPTY: {
     hex: '#cbd5e1',

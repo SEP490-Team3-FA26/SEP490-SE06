@@ -2,6 +2,7 @@ import { BadGatewayException, BadRequestException, Controller, Post, Patch, Get,
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
+import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 import { filterAndDeduplicatePredictions } from '../common/vision-nms.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
@@ -173,9 +174,7 @@ export class GoodsReceiptController implements OnModuleInit {
       const branch = (grnData && grnData.branchId) || 'all';
       await this.cacheManager.del(`reports:seasonal-analysis:${branch}:${currentMonth}`);
       await this.cacheManager.del(`reports:seasonal-analysis:all:${currentMonth}`);
-      await this.cacheManager.del('medicines:warehouse-map');
-      await this.cacheManager.del('medicines:reserve-batches:CENTRAL_WH');
-      await this.cacheManager.del('medicines:reserve-batches:all');
+      await bumpWarehouseMapCacheVersion(this.cacheManager);
       console.log(`🗑️ [Cache Evict] Evicted seasonal analysis & warehouse map cache on GRN approval for branch ${branch}`);
     } catch (err) {
       console.error('Lỗi xóa cache trong GoodsReceiptController:', err);
@@ -470,7 +469,9 @@ export class GoodsReceiptController implements OnModuleInit {
 
   @Post('approve')
   async approveGoodsReceipt(@Body() data: any) {
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.approve', data);
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.grn.approve', data);
+    await bumpWarehouseMapCacheVersion(this.cacheManager);
+    return result;
   }
 
   @Get('inspections/all')

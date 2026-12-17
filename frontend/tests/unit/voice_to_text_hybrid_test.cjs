@@ -12,52 +12,32 @@
  */
 
 const assert = require('assert');
+const path = require('path');
+const fs = require('fs');
+const vm = require('vm');
+const esbuild = require('esbuild');
 
-// 1. Hàm thuần ghép chuỗi văn bản nhận diện giọng nói
-function combineTranscript(baseText, newTranscript) {
-  const base = (baseText || "").trim();
-  const transcript = (newTranscript || "").trim();
-  if (!base) return transcript;
-  if (!transcript) return base;
-  return `${base} ${transcript}`;
+// Biên dịch và nạp trực tiếp module thật từ src/utils/voiceInputHelpers.ts để kiểm thử mã nguồn thật
+function loadVoiceHelpers() {
+  const filePath = path.resolve(__dirname, '../../src/utils/voiceInputHelpers.ts');
+  const source = fs.readFileSync(filePath, 'utf8');
+  const transformed = esbuild.transformSync(source, {
+    loader: 'ts',
+    format: 'cjs',
+    target: 'es2020',
+  });
+  const mod = { exports: {} };
+  vm.runInNewContext(transformed.code, { module: mod, exports: mod.exports }, { filename: 'voiceInputHelpers.ts' });
+  return mod.exports;
 }
 
-// 2. Hàm thuần xác định xem có cần kích hoạt tầng Whisper AI Backend hay không
-function shouldFallbackToWhisper(hasWebSpeechResult, audioBlobSize, minAudioSize = 500) {
-  // Nếu Web Speech API đã nhận diện thành công trên trình duyệt (như Chrome), không cần gọi Whisper Backend
-  if (hasWebSpeechResult) return false;
-  // Nếu Web Speech không có kết quả (Brave, Firefox, Safari) và dung lượng file ghi âm đủ lớn (> 500 bytes)
-  if (audioBlobSize > minAudioSize) return true;
-  return false;
-}
-
-// 3. Hàm thuần xác định thông điệp lỗi Microphone / Voice Input
-function getVoiceErrorMessage(errorCode) {
-  switch (errorCode) {
-    case 'not-allowed':
-    case 'NotAllowedError':
-    case 'PermissionDeniedError':
-      return "Vui lòng cấp quyền truy cập Microphone trong trình duyệt.";
-    case 'no-speech':
-      return null; // Không cần báo lỗi ồn ào khi người dùng tạm thời chưa nói
-    case 'audio-too-small':
-      return "Không nhận diện được giọng nói. Vui lòng nói to và thử lại.";
-    case 'network-stt-failed':
-      return "Không thể xử lý âm thanh từ máy chủ AI.";
-    case 'unsupported-browser':
-      return "Trình duyệt không hỗ trợ microphone hoặc ghi âm.";
-    default:
-      return "Không nhận diện được giọng nói. Vui lòng thử lại.";
-  }
-}
-
-// 4. Hàm thuần chuẩn hóa kết quả phản hồi từ Backend AI Whisper
-function parseTranscribeResponse(response) {
-  if (!response) return "";
-  if (typeof response === "string") return response.trim();
-  const text = response.text || response.transcribed_text || "";
-  return text.trim();
-}
+const {
+  combineTranscript,
+  shouldFallbackToWhisper,
+  getVoiceErrorMessage,
+  parseTranscribeResponse,
+  getAudioUploadFilename,
+} = loadVoiceHelpers();
 
 console.log("🧪 BẮT ĐẦU CHẠY KIỂM THỬ VOICE-TO-TEXT HYBRID...\n");
 
@@ -143,4 +123,10 @@ assert.strictEqual(parseTranscribeResponse({}), "");
 assert.strictEqual(parseTranscribeResponse({ text: "   " }), "");
 console.log("  ✅ Test 3.5: Phòng vệ an toàn với dữ liệu backend bất thường (Fail-safe)");
 
-console.log("\n🎉 TẤT CẢ 13/13 BÀI KIỂM THỬ VOICE-TO-TEXT HYBRID ĐÃ VƯỢT QUA 100%!");
+// Test 3.6: Chọn đuôi file upload khớp với MIME type (hỗ trợ Safari audio/mp4)
+assert.strictEqual(getAudioUploadFilename("audio/mp4"), "voice_input.mp4");
+assert.strictEqual(getAudioUploadFilename("audio/webm;codecs=opus"), "voice_input.webm");
+assert.strictEqual(getAudioUploadFilename(""), "voice_input.webm");
+console.log("  ✅ Test 3.6: Khớp đuôi file upload theo MIME type (Safari mp4 / Chrome webm)");
+
+console.log("\n🎉 TẤT CẢ 14/14 BÀI KIỂM THỬ VOICE-TO-TEXT HYBRID ĐÃ VƯỢT QUA 100%!");

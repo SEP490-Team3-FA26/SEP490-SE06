@@ -2780,7 +2780,7 @@ export const CustomerScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
 
                   {/* Luân Chuyển Hàng Hóa Toàn Mạng Lưới */}
                   <AnimatedTouchable
-                    style={[styles.accountMenuItemRow, styles.accountMenuItemLast]}
+                    style={styles.accountMenuItemRow}
                     onPress={() => navigation.navigate('DirectorScreen')}
                   >
                     <View style={[styles.accountMenuItemIconBox, { backgroundColor: '#F0F9FF' }]}>
@@ -2789,6 +2789,21 @@ export const CustomerScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                     <View style={{ flex: 1 }}>
                       <Text style={styles.accountMenuItemTitle}>Luân Chuyển Hàng Hóa Toàn Mạng Lưới</Text>
                       <Text style={styles.directorMenuSubtitle}>Điều phối tồn kho liên chi nhánh & kho tổng GSP</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                  </AnimatedTouchable>
+
+                  {/* Vận Hành & Quản Lý Chi Nhánh */}
+                  <AnimatedTouchable
+                    style={[styles.accountMenuItemRow, styles.accountMenuItemLast]}
+                    onPress={() => navigation.navigate('BranchScreen')}
+                  >
+                    <View style={[styles.accountMenuItemIconBox, { backgroundColor: '#F0F9FF' }]}>
+                      <Ionicons name="storefront-outline" size={18} color="#0284C7" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.accountMenuItemTitle}>Vận Hành & Quản Lý Chi Nhánh</Text>
+                      <Text style={styles.directorMenuSubtitle}>Truy cập toàn bộ chức năng Quản lý Chi nhánh (Kho, Ca trực, Lương)</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
                   </AnimatedTouchable>

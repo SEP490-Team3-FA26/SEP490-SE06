@@ -8,6 +8,7 @@ import { medicineService } from "../../../services/inventory/medicine.service";
 import { orderService } from "../../../services/sales/order.service";
 import { prescriptionService } from "../../../services/sales/prescription.service";
 import { voucherService } from "../../../services/sales/voucher.service";
+import { appDialog } from "../../../utils/feedback";
 import api from "../../../services/core/api";
 import { useCustomerRFM } from "../../../hooks/useCustomerRFM";
 import { reconciliationService } from "../../../services/sales/reconciliation.service";
@@ -29,6 +30,7 @@ import {
   getUnitFactor,
   getUnitPrice,
   isPackageOnlyUnit,
+  resolveBaseUnitLabel,
 } from "../../../utils/medicineUnits";
 
 // Helper to decode JWT token to extract branchId and user info
@@ -76,6 +78,9 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
   const [isScanActive, setIsScanActive] = useState(true);
   const scanBufferRef = useRef<string>("");
   const lastKeyTimeRef = useRef<number>(0);
+  // Hàng đợi tuần tự hóa quét Barcode chống race condition & bộ nhớ đệm tra cứu siêu tốc 0ms
+  const scanQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const barcodeCacheRef = useRef<Map<string, { res: any; timestamp: number }>>(new Map());
 
   // Pharmacist Filter States
   const [selectedCategory, setSelectedCategory] = useState("");
@@ -965,6 +970,21 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
     if (!barcode || barcode.trim().length < 3) return;
     const cleanBarcode = barcode.trim();
     setLastScannedCode(cleanBarcode);
+
+    // Đưa vào hàng đợi tuần tự hóa để các lượt quét dồn dập (ví dụ quét liên tục 3 miếng cao dán)
+    // được xử lý đúng thứ tự, cộng dồn số lượng chính xác trên cùng dòng sản phẩm, không tách lẻ
+    scanQueueRef.current = scanQueueRef.current
+      .then(async () => {
+        await processBarcodeScanned(cleanBarcode);
+      })
+      .catch((err) => {
+        console.error("Lỗi hàng đợi xử lý barcode:", err);
+      });
+
+    return scanQueueRef.current;
+  };
+
+  const processBarcodeScanned = async (cleanBarcode: string) => {
     setIsBarcodeLoading(true);
 
     // ==========================================
@@ -1013,7 +1033,20 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
     try {
       const { branchId } = getBranchInfoFromToken();
-      const res = await medicineService.getByBarcode(cleanBarcode, branchId || '');
+
+      // Kiểm tra bộ nhớ đệm (cache) trong vòng 60 giây để quét liên tục tức thì 0ms
+      const now = Date.now();
+      const cached = barcodeCacheRef.current.get(cleanBarcode);
+      let res: any;
+
+      if (cached && now - cached.timestamp < 60000) {
+        res = cached.res;
+      } else {
+        res = await medicineService.getByBarcode(cleanBarcode, branchId || '');
+        if (res && res.found && res.medicine) {
+          barcodeCacheRef.current.set(cleanBarcode, { res, timestamp: now });
+        }
+      }
 
       if (!res || !res.found || !res.medicine) {
         showToast(`❌ Không tìm thấy thuốc khớp mã: ${cleanBarcode}`, "error");
@@ -1045,29 +1078,63 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
       } catch (e) { }
 
       const medId = med.id || med._id;
-      const existing = cart.find(it => (it.id || it._id) === medId);
+      const unitOptions = buildUnitOptions(med);
+      const selectedUnitObj = res.matchedUnit || getDefaultUnitOption(med);
+      const baseUnit = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+      const targetUnitName = (selectedUnitObj.unitName || med.unit || '').trim();
 
-      if (existing) {
-        const nextBaseQty = (existing.quantity + 1) * getUnitFactor({
-          unitName: existing.selectedUnit || existing.unit,
-          exchangeValue: existing.exchangeValue,
+      let isStockExceeded = false;
+      let wasAccumulated = false;
+      let newQty = 1;
+      let updatedCartSnapshot: any[] = [];
+
+      setCart((prev) => {
+        // Tìm xem trong giỏ hàng đã có dòng sản phẩm này chưa (khớp medId và đơn vị tính)
+        const existingIndex = prev.findIndex((it) => {
+          const isSameId = (it.id || it._id) === medId;
+          if (!isSameId) return false;
+          const currentUnit = (it.selectedUnit || it.unit || '').trim();
+          if (currentUnit && targetUnitName) {
+            return currentUnit.toLowerCase() === targetUnitName.toLowerCase();
+          }
+          return true;
         });
-        if (nextBaseQty > totalStock) {
-          showToast(`⚠️ Đã đạt số lượng tồn khả dụng tối đa (${totalStock}) của chi nhánh!`, "warning");
-          return;
-        }
-        setCart(cart.map(it => (it.id || it._id) === medId ? { ...it, quantity: it.quantity + 1 } : it));
-        showToast(`⚡ Quét mã: Đã tăng số lượng "${med.name}" (+1)!`, "success");
-      } else {
-        const unitOptions = buildUnitOptions(med);
-        const selectedUnitObj = res.matchedUnit || getDefaultUnitOption(med);
-        const baseUnit = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
 
-        setCart(prev => [
-          ...prev,
-          {
+        if (existingIndex >= 0) {
+          const existing = prev[existingIndex];
+          const nextQty = (Number(existing.quantity) || 1) + 1;
+          const factor = getUnitFactor({
+            unitName: existing.selectedUnit || existing.unit,
+            exchangeValue: existing.exchangeValue,
+          });
+          const nextBaseQty = nextQty * factor;
+
+          if (nextBaseQty > totalStock) {
+            isStockExceeded = true;
+            updatedCartSnapshot = prev;
+            return prev;
+          }
+
+          wasAccumulated = true;
+          newQty = nextQty;
+
+          const nextCart = [...prev];
+          nextCart[existingIndex] = {
+            ...existing,
+            stock: totalStock,
+            quantity: nextQty,
+          };
+          updatedCartSnapshot = nextCart;
+          return nextCart;
+        } else {
+          // Thêm mới một dòng sản phẩm vào giỏ hàng (đồng bộ chuẩn tồn kho chi nhánh totalStock)
+          wasAccumulated = false;
+          newQty = 1;
+
+          const newItem = {
             ...med,
             id: medId,
+            stock: totalStock,
             baseUnit,
             unitOptions,
             selectedUnit: selectedUnitObj.unitName,
@@ -1084,13 +1151,29 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
             dosageInstructions: buildRetailDosageInstruction({
               unitName: selectedUnitObj.unitName,
               dosageForm: med.dosage_form,
+              medicineName: med.name,
               baseUnitName: baseUnit,
-            })
-          }
-        ]);
+            }),
+          };
+          updatedCartSnapshot = [...prev, newItem];
+          return updatedCartSnapshot;
+        }
+      });
 
+      if (isStockExceeded) {
+        showToast(`⚠️ Đã đạt số lượng tồn khả dụng tối đa (${totalStock}) của chi nhánh!`, "warning");
+        return;
+      }
+
+      if (wasAccumulated) {
+        showToast(`⚡ Quét mã: Đã tăng số lượng "${med.name}" (${newQty} ${targetUnitName})!`, "success");
+      } else {
         const fefoTag = fefoBatch ? ` [Lô FEFO: ${fefoBatch.batchNo}]` : '';
-        showToast(`⚡ Quét thành công: Đã thêm "${med.name}"${fefoTag}!`, "success");
+        showToast(`⚡ Quét thành công: Đã thêm "${med.name}" (${targetUnitName})${fefoTag}!`, "success");
+      }
+
+      if (appliedVoucher && updatedCartSnapshot.length > 0) {
+        revalidatePosVoucher(updatedCartSnapshot);
       }
     } catch (err: any) {
       console.error("Lỗi tra cứu Barcode:", err);
@@ -1237,42 +1320,67 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
   const addToCart = (med: any) => {
     const medId = med.id || med._id;
-    const existing = cart.find(it => (it.id || it._id) === medId);
-    if (existing) {
-      const nextBaseQty = (existing.quantity + 1) * getUnitFactor({
-        unitName: existing.selectedUnit || existing.unit,
-        exchangeValue: existing.exchangeValue,
-      });
-      if (nextBaseQty > (med.stock || 0)) {
-        showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${med.unit || 'viên'})!`, "warning");
-        return;
-      }
-      setCart(cart.map(it => (it.id || it._id) === medId ? { ...it, quantity: it.quantity + 1 } : it));
-    } else {
-      const unitOptions = buildUnitOptions(med);
-      const defaultUnit = getDefaultUnitOption(med);
-      const baseUnit = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
-      const dosePerTime = 1;
-      const timesPerDay = 2;
-      const durationDays = 7;
-      const dailyDose = dosePerTime * timesPerDay;
-      const qty = calculateRetailQuantity({
-        unit: defaultUnit,
-        dailyDose,
-        durationDays,
-      });
-      const dosageInstructions = buildRetailDosageInstruction({
-        unitName: defaultUnit.unitName,
-        dosageForm: med.dosage_form,
-        dosePerTime,
-        timesPerDay,
-        durationDays,
-        baseUnitName: baseUnit,
+    const unitOptions = buildUnitOptions(med);
+    const defaultUnit = getDefaultUnitOption(med);
+    const baseUnit = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+    const targetUnitName = (defaultUnit.unitName || med.unit || '').trim();
+
+    let isStockExceeded = false;
+    let wasAccumulated = false;
+    let newQty = 1;
+    let updatedCartSnapshot: any[] = [];
+
+    setCart((prev) => {
+      const existingIndex = prev.findIndex((it) => {
+        const isSameId = (it.id || it._id) === medId;
+        if (!isSameId) return false;
+        const currentUnit = (it.selectedUnit || it.unit || '').trim();
+        if (currentUnit && targetUnitName) {
+          return currentUnit.toLowerCase() === targetUnitName.toLowerCase();
+        }
+        return true;
       });
 
-      setCart([
-        ...cart,
-        {
+      if (existingIndex >= 0) {
+        const existing = prev[existingIndex];
+        const nextQty = (Number(existing.quantity) || 1) + 1;
+        const factor = getUnitFactor({
+          unitName: existing.selectedUnit || existing.unit,
+          exchangeValue: existing.exchangeValue,
+        });
+        const nextBaseQty = nextQty * factor;
+        if (nextBaseQty > (med.stock || 0)) {
+          isStockExceeded = true;
+          updatedCartSnapshot = prev;
+          return prev;
+        }
+        wasAccumulated = true;
+        newQty = nextQty;
+        const nextCart = [...prev];
+        nextCart[existingIndex] = { ...existing, quantity: nextQty };
+        updatedCartSnapshot = nextCart;
+        return nextCart;
+      } else {
+        const dosePerTime = 1;
+        const timesPerDay = 2;
+        const durationDays = 7;
+        const dailyDose = dosePerTime * timesPerDay;
+        const qty = calculateRetailQuantity({
+          unit: defaultUnit,
+          dailyDose,
+          durationDays,
+        });
+        const dosageInstructions = buildRetailDosageInstruction({
+          unitName: defaultUnit.unitName,
+          dosageForm: med.dosage_form,
+          medicineName: med.name,
+          dosePerTime,
+          timesPerDay,
+          durationDays,
+          baseUnitName: baseUnit,
+        });
+
+        const newItem = {
           ...med,
           id: medId,
           baseUnit: baseUnit,
@@ -1287,13 +1395,26 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
           durationDays,
           dailyDose,
           dosageInstructions,
-        }
-      ]);
+        };
+        updatedCartSnapshot = [...prev, newItem];
+        return updatedCartSnapshot;
+      }
+    });
 
+    if (isStockExceeded) {
+      showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${med.unit || 'viên'})!`, "warning");
+    } else if (wasAccumulated) {
+      showToast(`Đã tăng số lượng "${med.name}" lên ${newQty}!`, "success");
+    } else {
       if ((med.stock || 0) <= 0) {
         showToast(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0). Vui lòng tìm thuốc thay thế hoặc điều chuyển kho!`, "warning");
       }
     }
+
+    if (appliedVoucher && updatedCartSnapshot.length > 0) {
+      revalidatePosVoucher(updatedCartSnapshot);
+    }
+
     setSearchQuery("");
     setSearchResults([]);
     setShowAlternativesModal(false);
@@ -1385,6 +1506,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: buildRetailDosageInstruction({
           unitName: opt.unitName,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: it.dosePerTime || 1,
           timesPerDay: it.timesPerDay || 2,
           durationDays: it.durationDays || 7,
@@ -1415,6 +1537,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         updated.dosageInstructions = buildRetailDosageInstruction({
           unitName: updated.selectedUnit || updated.unit,
           dosageForm: updated.dosage_form,
+          medicineName: updated.name,
           dosePerTime: dPerTime,
           timesPerDay: tPerDay,
           durationDays: dDays,
@@ -1445,6 +1568,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: presetText || buildRetailDosageInstruction({
           unitName: it.selectedUnit || it.unit,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: dPerTime,
           timesPerDay: tPerDay,
           durationDays: days,
@@ -1622,6 +1746,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
         dosageInstructions: buildRetailDosageInstruction({
           unitName: it.selectedUnit || it.unit,
           dosageForm: it.dosage_form,
+          medicineName: it.name,
           dosePerTime: it.dosePerTime || 1,
           timesPerDay: it.timesPerDay || 2,
           durationDays: newDays,
@@ -2077,7 +2202,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
                 const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                 const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                const baseUnitName = med.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+                const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
 
                 return (
                   <button
@@ -2181,8 +2306,15 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm("Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này?")) {
+                onClick={async () => {
+                  const confirmed = await appDialog.confirm({
+                    title: "Hủy xác nhận thẩm định",
+                    message: "Bạn có chắc chắn muốn hủy xác nhận thẩm định của đơn thuốc AI này?",
+                    tone: "warning",
+                    confirmText: "Hủy xác nhận",
+                    cancelText: "Đóng",
+                  });
+                  if (confirmed) {
                     setAiPharmacistConfirmation(null);
                     showToast("Đã hủy xác nhận thẩm định đơn thuốc AI.", "warning");
                   }
@@ -2332,7 +2464,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 const boxCap = it.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
                 const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                 const openedUnits = it.openedBoxUnits !== undefined ? it.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                const baseUnitName = it.baseUnit || getBaseUnitOption(unitOptions).unitName || 'đơn vị';
+                const baseUnitName = it.baseUnit || resolveBaseUnitLabel(it, getBaseUnitOption(unitOptions));
 
                 const factor = getUnitFactor({ unitName: it.selectedUnit || it.unit, exchangeValue: it.exchangeValue });
                 const requiredBaseQty = it.quantity * factor;

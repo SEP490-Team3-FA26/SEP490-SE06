@@ -22,6 +22,7 @@ describe('Order Management - OrdersServiceController (Report 5: F02 & F03)', () 
     validateVoucher: jest.fn(),
     getShiftSalesAggregation: jest.fn(),
     getPharmacistKpiAggregation: jest.fn(),
+    aggregateOrdersForRfm: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -392,6 +393,105 @@ describe('Order Management - OrdersServiceController (Report 5: F02 & F03)', () 
       expect(res.idempotentReplay).toBe(true);
       expect(res.orderCode).toBe(888999);
       expect(mockOrderModel.findOne).toHaveBeenCalledWith({ idempotencyKey: 'SIM-COD-UNIQUE-KEY-001' });
+    });
+  });
+
+  describe('[Kafka RFM] aggregateOrdersForRfm - Tổng hợp đơn Online PAID & Voucher qua Kafka', () => {
+    const createRealOrdersService = (mockOrderModel: any, mockVoucherModel: any) =>
+      new OrdersServiceService(
+        mockOrderModel,
+        mockVoucherModel,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        { get: jest.fn().mockReturnValue('mock-key') } as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+    describe('[Normal Values] Controller và Service tổng hợp đúng đơn PAID kèm voucher', () => {
+      it('Controller ủy quyền đúng topic orders.rfm.aggregate_12m và Service trả về dữ liệu nén kèm voucherCodes', async () => {
+        const expected = {
+          items: [{ phone: '0901112223', totalOrders: 3, totalSpent: 1200000, hasChronicKeywords: true, hasPrescription: false }],
+          voucherCodes: ['VIP20'],
+          total: 1,
+          page: 1,
+          limit: 1000,
+          totalPages: 1,
+        };
+        mockOrdersService.aggregateOrdersForRfm.mockResolvedValue(expected);
+        expect(await controller.aggregateOrdersForRfm({ page: 1 })).toEqual(expected);
+
+        const realService = createRealOrdersService(
+          {
+            aggregate: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([
+                {
+                  total: [{ count: 1 }],
+                  data: [
+                    {
+                      _id: '0901112223',
+                      fullName: 'Khách Online',
+                      primaryBranchId: 'BR-001',
+                      lastOrderDate: new Date('2026-11-10T00:00:00.000Z'),
+                      totalOrders: 3,
+                      totalSpent: 1200000,
+                      itemNames: [['Glucophage 850mg tiểu đường']],
+                      orderTypes: ['ONLINE'],
+                    },
+                  ],
+                },
+              ]),
+            }),
+          },
+          {
+            find: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                limit: jest.fn().mockReturnValue({
+                  lean: jest.fn().mockReturnValue({
+                    exec: jest.fn().mockResolvedValue([{ code: 'VIP20' }]),
+                  }),
+                }),
+              }),
+            }),
+          },
+        );
+
+        const res = await realService.aggregateOrdersForRfm({ page: 1, limit: 1000 });
+        expect(res.voucherCodes).toEqual(['VIP20']);
+        expect(res.items[0].phone).toBe('0901112223');
+        expect(res.items[0].hasChronicKeywords).toBe(true);
+      });
+    });
+
+    describe('[Boundary Values] Phân trang trang 2 không truy vấn lại bảng vouchers', () => {
+      it('Bỏ qua truy vấn voucher khi page > 1 và giới hạn limit trần tối đa 2000', async () => {
+        const mockVoucherFind = jest.fn();
+        const realService = createRealOrdersService(
+          {
+            aggregate: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([{ total: [], data: [] }]),
+            }),
+          },
+          { find: mockVoucherFind },
+        );
+
+        const res = await realService.aggregateOrdersForRfm({ page: 2, limit: 9999 });
+        expect(mockVoucherFind).not.toHaveBeenCalled();
+        expect(res.page).toBe(2);
+        expect(res.limit).toBe(2000);
+        expect(res.items).toEqual([]);
+      });
+    });
+
+    describe('[Abnormal Values] Tham số ngày sai định dạng', () => {
+      it('Ném RpcException 400 khi sinceDate không hợp lệ', async () => {
+        const realService = createRealOrdersService({ aggregate: jest.fn() }, { find: jest.fn() });
+        await expect(realService.aggregateOrdersForRfm({ sinceDate: 'invalid-date' })).rejects.toThrow(RpcException);
+      });
     });
   });
 });

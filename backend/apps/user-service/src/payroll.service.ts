@@ -1,22 +1,35 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, Optional, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { RpcException } from '@nestjs/microservices';
+import { ClientKafka, RpcException } from '@nestjs/microservices';
+import { lastValueFrom, timeout } from 'rxjs';
 import { Payroll, PayrollDocument, PayrollStatus, PayrollItem } from './schemas/payroll.schema';
 import { Attendance, AttendanceDocument } from './schemas/attendance.schema';
 import { User, UserDocument } from '../../auth-service/src/auth/user.schema';
 import { StaffCertificate, StaffCertificateDocument, CertificateStatus } from './schemas/staff-certificate.schema';
-import { SalesOrder } from '../../inventory-service/src/sales/schemas/sales-order.schema';
 
 @Injectable()
-export class PayrollService {
+export class PayrollService implements OnModuleInit {
+  private readonly logger = new Logger(PayrollService.name);
+
   constructor(
     @InjectModel(Payroll.name) private readonly payrollModel: Model<PayrollDocument>,
     @InjectModel(Attendance.name) private readonly attendanceModel: Model<AttendanceDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(StaffCertificate.name) private readonly certificateModel: Model<StaffCertificateDocument>,
-    @InjectModel(SalesOrder.name) private readonly salesOrderModel: Model<SalesOrder>,
+    @Optional() @Inject('INVENTORY_SERVICE') private readonly inventoryClient?: ClientKafka,
   ) {}
+
+  async onModuleInit() {
+    if (this.inventoryClient) {
+      try {
+        this.inventoryClient.subscribeToResponseOf('inventory.sale.revenue_by_staff');
+        await this.inventoryClient.connect();
+      } catch (err: any) {
+        this.logger.warn(`[PayrollService] Không thể kết nối Kafka Inventory client: ${err?.message}`);
+      }
+    }
+  }
 
   /**
    * Tính toán bảng lương dự thảo (Draft) cho toàn bộ nhân sự chi nhánh trong tháng
@@ -68,6 +81,44 @@ export class PayrollService {
     const endDateTime = new Date(`${endDateStr}T23:59:59.999Z`);
 
     const standardShifts = 26; // Định mức 26 ca/tháng chuẩn ngành Dược
+
+    // 3.1 Tổng hợp doanh số POS theo nhân viên một lần duy nhất qua Kafka (loại bỏ N+1 và truy cập chéo DB)
+    const nameCounts = new Map<string, number>();
+    for (const e of employees as any[]) {
+      const normalized = String(e.fullName || '').trim().toLowerCase();
+      nameCounts.set(normalized, (nameCounts.get(normalized) || 0) + 1);
+    }
+
+    let staffSalesRevenueMap: Record<string, number> = {};
+    if (this.inventoryClient) {
+      try {
+        const staffPayload = (employees as any[]).map((e) => {
+          const normalized = String(e.fullName || '').trim().toLowerCase();
+          return {
+            empId: (e._id as any).toString(),
+            fullName: e.fullName || '',
+            isUniqueNameInBranch: nameCounts.get(normalized) === 1,
+          };
+        });
+        const response = await lastValueFrom(
+          this.inventoryClient
+            .send('inventory.sale.revenue_by_staff', {
+              branchId,
+              startDate: startDateTime.toISOString(),
+              endDate: endDateTime.toISOString(),
+              employees: staffPayload,
+            })
+            .pipe(timeout(15000)),
+        );
+        if (response && typeof response === 'object') {
+          staffSalesRevenueMap = response as Record<string, number>;
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `[calculateMonthlyPayroll] Không thể lấy doanh số POS từ inventory-service qua Kafka: ${err?.message}`,
+        );
+      }
+    }
 
     // 4. Tính toán cho từng nhân viên
     const payrollItems: PayrollItem[] = [];
@@ -163,33 +214,8 @@ export class PayrollService {
       // 4.5 Phụ cấp ca đêm (nếu có ca làm việc đêm): tạm tính 0 nếu không có ca đêm
       const nightShiftAllowance = 0;
 
-      // 4.6 Doanh số bán hàng POS cá nhân và Hoa hồng (1.0%)
-      const isUniqueNameInBranch =
-        employees.filter(
-          (e: any) =>
-            String(e.fullName || '').trim().toLowerCase() ===
-            String(emp.fullName || '').trim().toLowerCase(),
-        ).length === 1;
-      const sales = await this.salesOrderModel
-        .find({
-          branchId,
-          createdAt: { $gte: startDateTime, $lte: endDateTime },
-          ...(isUniqueNameInBranch
-            ? {
-                $or: [
-                  { pharmacistId: empId },
-                  { pharmacistId: { $in: [null, undefined, ''] }, soldBy: emp.fullName },
-                ],
-              }
-            : { pharmacistId: empId }),
-        })
-        .lean()
-        .exec();
-
-      let personalSalesRevenue = 0;
-      for (const s of sales) {
-        personalSalesRevenue += s.totalAmount || 0;
-      }
+      // 4.6 Doanh số bán hàng POS cá nhân và Hoa hồng (1.0%) lấy từ inventory-service qua Kafka
+      const personalSalesRevenue = Number(staffSalesRevenueMap[empId] || 0);
       const commissionRate = 1.0; // 1%
       const commissionAmount = Math.round(personalSalesRevenue * 0.01);
 

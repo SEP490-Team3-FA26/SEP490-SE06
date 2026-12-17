@@ -109,6 +109,7 @@ export class ReportController implements OnModuleInit {
           branchId: targetBranchId,
           period: "month",
           date: reportDate,
+          summaryOnly: true,
         }),
         sendKafkaMessage(this.inventoryClient, "inventory.medicine.stats", {
           branchId: targetBranchId,
@@ -128,7 +129,8 @@ export class ReportController implements OnModuleInit {
       }
 
       const totalRevenue = revenueData.summary?.netRevenue || 0;
-      const totalOrders = revenueData.orders?.length || 0;
+      const totalOrders =
+        revenueData.summary?.totalOrders ?? revenueData.orders?.length ?? 0;
       const avgOrder =
         totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
 

@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Delete,
   Param,
   Inject,
@@ -27,12 +28,19 @@ import {
 } from "../common/kafka.helper";
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
 import { OptionalJwtAuthGuard } from "../guards/optional-jwt-auth.guard";
+import { RolesGuard } from "../guards/roles.guard";
+import { Roles } from "../decorators/roles.decorator";
+import { CloudinaryStorageService } from "../storage/cloudinary-storage.service";
 
 @Controller("api/prescriptions")
 export class PrescriptionController implements OnModuleInit {
+  // Giới hạn tần suất gọi endpoint transcribe (chống spam đốt quota Groq Whisper)
+  private readonly transcribeRateLimits = new Map<string, { count: number; resetAt: number }>();
+
   constructor(
     @Inject("INVENTORY_SERVICE") private readonly inventoryClient: ClientKafka,
     @Optional() @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
+    @Optional() private readonly cloudinaryStorageService?: CloudinaryStorageService,
   ) {}
 
   async onModuleInit() {
@@ -58,7 +66,7 @@ export class PrescriptionController implements OnModuleInit {
     return configured || "http://localhost:8000";
   }
 
-  private getInternalHeaders(includeJsonContentType = true): Record<string, string> {
+  private getInternalHeaders(includeJsonContentType = true, req?: any): Record<string, string> {
     const headers: Record<string, string> = {
       "X-Internal-Token":
         process.env.INTERNAL_SERVICE_TOKEN ||
@@ -67,6 +75,16 @@ export class PrescriptionController implements OnModuleInit {
     };
     if (includeJsonContentType) {
       headers["Content-Type"] = "application/json";
+    }
+    if (req?.user) {
+      const uid = req.user.sub || req.user.id || req.user._id;
+      const uname = req.user.fullName || req.user.name || req.user.email || uid;
+      const urole = req.user.role;
+      const ubranch = req.user.branchId || req.user.branch_id;
+      if (uid) headers["x-user-id"] = String(uid);
+      if (uname) headers["x-user-name"] = encodeURIComponent(String(uname));
+      if (urole) headers["x-user-role"] = String(urole);
+      if (ubranch) headers["x-branch-id"] = String(ubranch);
     }
     return headers;
   }
@@ -77,6 +95,7 @@ export class PrescriptionController implements OnModuleInit {
   async scanPrescriptionImages(
     @UploadedFiles() files: Express.Multer.File[],
     @Body("branch_id") branchId?: string,
+    @Req() req?: any,
   ) {
     if (!files || files.length === 0) {
       throw new HttpException(
@@ -103,7 +122,7 @@ export class PrescriptionController implements OnModuleInit {
         `${aiServiceHost}/api/ai/scan-prescription-v2`,
         {
           method: "POST",
-          headers: this.getInternalHeaders(false),
+          headers: this.getInternalHeaders(false, req),
           body: formData,
           signal: controller.signal,
         },
@@ -112,7 +131,7 @@ export class PrescriptionController implements OnModuleInit {
         const aiUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
         return await fetch(`${aiUrl}/api/ai/scan-prescription-v2`, {
           method: "POST",
-          headers: this.getInternalHeaders(false),
+          headers: this.getInternalHeaders(false, req),
           body: formData,
           signal: controller.signal,
         });
@@ -150,7 +169,7 @@ export class PrescriptionController implements OnModuleInit {
   @Post("scan")
   @UseGuards(OptionalJwtAuthGuard)
   @UseInterceptors(FileInterceptor("file"))
-  async scanPrescriptionLegacy(@UploadedFile() file: Express.Multer.File) {
+  async scanPrescriptionLegacy(@UploadedFile() file: Express.Multer.File, @Req() req?: any) {
     if (!file) {
       throw new HttpException(
         "Vui lòng cung cấp file ảnh đơn thuốc",
@@ -169,7 +188,7 @@ export class PrescriptionController implements OnModuleInit {
         `${aiServiceHost}/api/ai/scan-prescription`,
         {
           method: "POST",
-          headers: this.getInternalHeaders(false),
+          headers: this.getInternalHeaders(false, req),
           body: formData,
         },
       ).catch(async () => {
@@ -473,7 +492,12 @@ export class PrescriptionController implements OnModuleInit {
 
   @Post("transcribe")
   @UseGuards(OptionalJwtAuthGuard)
-  @UseInterceptors(FileInterceptor("audio"))
+  @UseInterceptors(
+    FileInterceptor("audio", {
+      // Giới hạn dung lượng file ghi âm tối đa 10MB để bảo vệ bộ nhớ và quota AI
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
   async quickTranscribe(
     @UploadedFile() file: Express.Multer.File,
     @Req() req?: any,
@@ -486,12 +510,43 @@ export class PrescriptionController implements OnModuleInit {
       // Cho phép tiếp tục thực hiện bóc tách âm thanh sang chữ
     }
 
+    // Kiểm tra rate-limit theo userId hoặc IP (tối đa 12 lần / 60 giây)
+    const forwardedHeader = req?.headers?.["x-forwarded-for"];
+    const forwardedIp = Array.isArray(forwardedHeader)
+      ? forwardedHeader[0]
+      : typeof forwardedHeader === "string"
+        ? forwardedHeader.split(",")[0]?.trim()
+        : undefined;
+    const clientKey = String(
+      req?.user?.userId || req?.user?.sub || req?.ip || forwardedIp || "anonymous",
+    );
+    const now = Date.now();
+    if (this.transcribeRateLimits.size > 2000) {
+      for (const [key, entry] of this.transcribeRateLimits.entries()) {
+        if (now >= entry.resetAt) this.transcribeRateLimits.delete(key);
+      }
+    }
+    const rateEntry = this.transcribeRateLimits.get(clientKey);
+    if (rateEntry && now < rateEntry.resetAt) {
+      if (rateEntry.count >= 12) {
+        throw new HttpException(
+          "Bạn thao tác nhận diện giọng nói quá nhanh, vui lòng thử lại sau ít giây.",
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      rateEntry.count += 1;
+    } else {
+      this.transcribeRateLimits.set(clientKey, { count: 1, resetAt: now + 60_000 });
+    }
+
     if (!file) {
       throw new HttpException(
         "Vui lòng cung cấp file ghi âm",
         HttpStatus.BAD_REQUEST,
       );
     }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
     try {
       const formData = new FormData();
       const blob = new Blob([new Uint8Array(file.buffer)], {
@@ -502,8 +557,9 @@ export class PrescriptionController implements OnModuleInit {
       const aiServiceHost = this.getAiServiceHost();
       const response = await fetch(`${aiServiceHost}/api/ai/transcribe`, {
         method: "POST",
-        headers: this.getInternalHeaders(false),
+        headers: this.getInternalHeaders(false, req),
         body: formData,
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -513,10 +569,18 @@ export class PrescriptionController implements OnModuleInit {
       return await response.json();
     } catch (err: any) {
       if (err instanceof HttpException) throw err;
+      if (err?.name === "AbortError") {
+        throw new HttpException(
+          "Yêu cầu nhận diện giọng nói quá thời gian chờ, vui lòng thử lại.",
+          HttpStatus.GATEWAY_TIMEOUT,
+        );
+      }
       throw new HttpException(
         err.message || "Lỗi bóc tách âm thanh từ AI Service",
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -560,13 +624,13 @@ export class PrescriptionController implements OnModuleInit {
       const aiServiceHost = this.getAiServiceHost();
       const response = await fetch(`${aiServiceHost}/api/ai/symptom-consult`, {
         method: "POST",
-        headers: this.getInternalHeaders(true),
+        headers: this.getInternalHeaders(true, req),
         body: JSON.stringify(payload),
       }).catch(async () => {
         const aiUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
         return await fetch(`${aiUrl}/api/ai/symptom-consult`, {
           method: "POST",
-          headers: this.getInternalHeaders(true),
+          headers: this.getInternalHeaders(true, req),
           body: JSON.stringify(payload),
         });
       });
@@ -722,6 +786,32 @@ export class PrescriptionController implements OnModuleInit {
     };
   }
 
+  @Post("chat/upload-image")
+  @UseGuards(JwtAuthGuard)
+  async uploadChatImage(
+    @Req() req: any,
+    @Body() body: { image_base64?: string },
+  ) {
+    const userId = req.user?.sub;
+    const base64 = body?.image_base64?.trim();
+    if (!base64 || !base64.startsWith("data:image")) {
+      throw new HttpException("Ảnh tải lên không hợp lệ", HttpStatus.BAD_REQUEST);
+    }
+    if (!this.cloudinaryStorageService) {
+      throw new HttpException("Dịch vụ lưu trữ ảnh chưa sẵn sàng", HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    const uploaded = await this.cloudinaryStorageService.uploadImage({
+      base64,
+      category: "chat-attachments",
+      userId,
+    });
+    return {
+      success: true,
+      url: uploaded.url,
+      isCloudinary: uploaded.isCloudinary,
+    };
+  }
+
   @Post("chat")
   @UseGuards(OptionalJwtAuthGuard)
   async chatConsult(
@@ -776,6 +866,29 @@ export class PrescriptionController implements OnModuleInit {
           }))
         : [];
 
+      const userId = req?.user?.sub || null;
+      const sessionId = body.session_id || body.sessionId || null;
+      let uploadedImageUrl: string | null = null;
+
+      // Chỉ upload ảnh lên Cloudinary cho user đã đăng nhập; guest chỉ giữ trong trình duyệt
+      if (userId && hasImage && body.image_base64) {
+        if (body.image_base64.startsWith("http://") || body.image_base64.startsWith("https://")) {
+          uploadedImageUrl = body.image_base64;
+        } else if (this.cloudinaryStorageService) {
+          try {
+            const uploaded = await this.cloudinaryStorageService.uploadImage({
+              base64: body.image_base64,
+              category: "chat-attachments",
+              userId,
+            });
+            uploadedImageUrl = uploaded.url;
+          } catch {
+            // Không chặn luồng tư vấn AI nếu Cloudinary tạm lỗi
+            uploadedImageUrl = null;
+          }
+        }
+      }
+
       const sanitizedPayload = {
         user_id: req?.user?.sub || null,
         message: cleanMessage,
@@ -789,18 +902,21 @@ export class PrescriptionController implements OnModuleInit {
         blood_type: body.blood_type || null,
         medical_notes: cleanNotes,
         image_base64: hasImage ? body.image_base64 : null,
+        user_id: userId,
+        session_id: sessionId,
+        image_url: uploadedImageUrl,
       };
 
       const aiServiceHost = this.getAiServiceHost();
       const response = await fetch(`${aiServiceHost}/api/ai/chat`, {
         method: "POST",
-        headers: this.getInternalHeaders(true),
+        headers: this.getInternalHeaders(true, req),
         body: JSON.stringify(sanitizedPayload),
       }).catch(async () => {
         const aiUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
         return await fetch(`${aiUrl}/api/ai/chat`, {
           method: "POST",
-          headers: this.getInternalHeaders(true),
+          headers: this.getInternalHeaders(true, req),
           body: JSON.stringify(sanitizedPayload),
         });
       });
@@ -827,22 +943,59 @@ export class PrescriptionController implements OnModuleInit {
 
   @Get("chat/sessions")
   @UseGuards(JwtAuthGuard)
-  async getChatSessions(@Req() req: any) {
+  async getChatSessions(
+    @Req() req: any,
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+  ) {
     try {
       const userId = req.user?.sub;
       if (!userId) {
-        return { success: true, sessions: [] };
+        return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
       }
       const aiServiceHost = this.getAiServiceHost();
-      const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions?user_id=${userId}`, {
+      const params = new URLSearchParams({ user_id: String(userId) });
+      if (page) params.set("page", page);
+      if (limit) params.set("limit", limit);
+      const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions?${params.toString()}`, {
         headers: this.getInternalHeaders(false),
       });
       if (!response.ok) {
-        return { success: true, sessions: [] };
+        return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
       }
       return await response.json();
     } catch (error) {
-      return { success: true, sessions: [] };
+      return { success: true, sessions: [], total: 0, page: 1, limit: 20, hasMore: false };
+    }
+  }
+
+  @Get("chat/sessions/:sessionId/messages")
+  @UseGuards(JwtAuthGuard)
+  async getChatSessionMessages(
+    @Req() req: any,
+    @Param("sessionId") sessionId: string,
+    @Query("before") before?: string,
+    @Query("limit") limit?: string,
+  ) {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: true, messages: [], hasMore: false };
+      }
+      const aiServiceHost = this.getAiServiceHost();
+      const params = new URLSearchParams({ user_id: String(userId) });
+      if (before) params.set("before", before);
+      if (limit) params.set("limit", limit);
+      const response = await fetch(
+        `${aiServiceHost}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`,
+        { headers: this.getInternalHeaders(false) },
+      );
+      if (!response.ok) {
+        return { success: true, messages: [], hasMore: false };
+      }
+      return await response.json();
+    } catch {
+      return { success: true, messages: [], hasMore: false };
     }
   }
 
@@ -855,13 +1008,39 @@ export class PrescriptionController implements OnModuleInit {
         return { success: false, message: "Yêu cầu đăng nhập" };
       }
       const aiServiceHost = this.getAiServiceHost();
+
+      // Chuyển các ảnh base64 từ phiên guest lên Cloudinary trước khi lưu MongoDB
+      const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+      const sanitizedMessages = await Promise.all(
+        rawMessages.map(async (m: any) => {
+          const img = m?.imageUrl || m?.image_url;
+          if (typeof img === "string" && img.startsWith("data:image")) {
+            if (this.cloudinaryStorageService) {
+              try {
+                const uploaded = await this.cloudinaryStorageService.uploadImage({
+                  base64: img,
+                  category: "chat-attachments",
+                  userId,
+                });
+                return { ...m, imageUrl: uploaded.url };
+              } catch {
+                return { ...m, imageUrl: undefined };
+              }
+            }
+            return { ...m, imageUrl: undefined };
+          }
+          return m;
+        }),
+      );
+
       const payload = {
         user_id: userId,
         session_id: body.session_id || body.id,
         title: body.title || "Cuộc trò chuyện",
-        messages: body.messages || [],
+        messages: sanitizedMessages,
         created_at: body.created_at || body.createdAt,
         updated_at: body.updated_at || body.updatedAt,
+        replace_messages: Boolean(body.replace_messages),
       };
 
       const response = await fetch(`${aiServiceHost}/api/ai/chat/sessions`, {
@@ -877,6 +1056,36 @@ export class PrescriptionController implements OnModuleInit {
       return await response.json();
     } catch (error) {
       throw new HttpException(error.message || "Lỗi lưu phiên trò chuyện", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  @Patch("chat/sessions/:sessionId")
+  @UseGuards(JwtAuthGuard)
+  async renameChatSession(
+    @Req() req: any,
+    @Param("sessionId") sessionId: string,
+    @Body() body: { title?: string },
+  ) {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false };
+      }
+      const aiServiceHost = this.getAiServiceHost();
+      const response = await fetch(
+        `${aiServiceHost}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: "PATCH",
+          headers: this.getInternalHeaders(true),
+          body: JSON.stringify({ user_id: userId, title: body.title || "Cuộc trò chuyện" }),
+        },
+      );
+      if (!response.ok) {
+        return { success: false };
+      }
+      return await response.json();
+    } catch {
+      return { success: false };
     }
   }
 
@@ -920,6 +1129,108 @@ export class PrescriptionController implements OnModuleInit {
     } catch (error) {
       return [];
     }
+  }
+
+  // =========================================================================
+  // ADMIN: Theo dõi trần Token, chi phí đầu tư và người dùng sử dụng AI
+  // (Phải khai báo TRƯỚC route động @Get(':code'))
+  // =========================================================================
+  @Get("admin/token-usage/summary")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director")
+  async getAdminTokenUsageSummary(@Query("days") days?: string) {
+    const safeDays = days && Number.isFinite(Number(days)) ? Math.max(1, Math.min(365, Math.floor(Number(days)))) : 30;
+    const aiServiceHost = this.getAiServiceHost();
+    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/summary?days=${safeDays}`, {
+      method: "GET",
+      headers: this.getInternalHeaders(false),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new HttpException(`Lỗi lấy thống kê Token AI: ${errText}`, response.status);
+    }
+    return await response.json();
+  }
+
+  @Get("admin/token-usage/logs")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director")
+  async getAdminTokenUsageLogs(
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+    @Query("provider") provider?: string,
+    @Query("userId") userId?: string,
+  ) {
+    const params = new URLSearchParams();
+    params.set("page", String(page && Number(page) > 0 ? Math.floor(Number(page)) : 1));
+    params.set("limit", String(limit && Number(limit) > 0 ? Math.min(100, Math.floor(Number(limit))) : 20));
+    if (provider) params.set("provider", provider.trim());
+    if (userId) params.set("user_id", userId.trim());
+
+    const aiServiceHost = this.getAiServiceHost();
+    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/logs?${params.toString()}`, {
+      method: "GET",
+      headers: this.getInternalHeaders(false),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new HttpException(`Lỗi lấy nhật ký Token AI: ${errText}`, response.status);
+    }
+    return await response.json();
+  }
+
+  @Get("admin/token-usage/live-quota")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director")
+  async getAdminLiveProviderQuota(@Req() req: any) {
+    const aiServiceHost = this.getAiServiceHost();
+    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/live-quota`, {
+      method: "GET",
+      headers: this.getInternalHeaders(false, req),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new HttpException(`Lỗi ping quota trực tiếp từ nhà cung cấp: ${errText}`, response.status);
+    }
+    return await response.json();
+  }
+
+  @Get("admin/token-usage/ping-history")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director")
+  async getAdminQuotaPingHistory(
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+  ) {
+    const params = new URLSearchParams();
+    params.set("page", String(page && Number(page) > 0 ? Math.floor(Number(page)) : 1));
+    params.set("limit", String(limit && Number(limit) > 0 ? Math.min(100, Math.floor(Number(limit))) : 20));
+    const aiServiceHost = this.getAiServiceHost();
+    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/ping-history?${params.toString()}`, {
+      method: "GET",
+      headers: this.getInternalHeaders(false),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new HttpException(`Lỗi truy xuất lịch sử ping quota: ${errText}`, response.status);
+    }
+    return await response.json();
+  }
+
+  @Post("admin/token-usage/backfill")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director")
+  async triggerAdminTokenBackfill(@Req() req: any) {
+    const aiServiceHost = this.getAiServiceHost();
+    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/backfill`, {
+      method: "POST",
+      headers: this.getInternalHeaders(false, req),
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new HttpException(`Lỗi quét lịch sử AI cũ: ${errText}`, response.status);
+    }
+    return await response.json();
   }
 
   @Get(":code")

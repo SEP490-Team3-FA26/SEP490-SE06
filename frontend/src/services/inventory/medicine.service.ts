@@ -205,7 +205,12 @@ export const medicineService = {
     }
 
     const requestPromise = api
-      .get(API_ENDPOINTS.MEDICINES.DROPDOWN, { params: { branchId } })
+      .get(API_ENDPOINTS.MEDICINES.DROPDOWN, {
+        params: {
+          branchId,
+          ...(forceRefresh ? { refresh: 'true' } : {}),
+        },
+      })
       .then((response) => {
         dropdownCache.set(cacheKey, {
           data: response.data,

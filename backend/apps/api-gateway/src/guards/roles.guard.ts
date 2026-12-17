@@ -23,8 +23,9 @@ export class RolesGuard implements CanActivate {
     }
     const userRole = (user.role || '').toLowerCase();
     const effectiveRoles = [userRole];
+    // Ban Giám Đốc (director / head_branch) được kế thừa toàn bộ quyền của Quản lý chi nhánh (branch)
     if (userRole === 'director' || userRole === 'head_branch') {
-      effectiveRoles.push('director', 'head_branch');
+      effectiveRoles.push('director', 'head_branch', 'branch');
     }
     const hasRole = requiredRoles.some(r => effectiveRoles.includes(r.toLowerCase()));
     if (!hasRole) {
