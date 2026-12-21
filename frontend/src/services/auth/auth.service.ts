@@ -104,7 +104,10 @@ export const authService = {
       return data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại email/số điện thoại hoặc mật khẩu.';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      // Gắn mã HTTP (ví dụ 401, 429) để màn hình Login nhận diện chính xác trạng thái tạm khóa tài khoản
+      wrappedError.status = err.response?.status;
+      throw wrappedError;
     }
   },
 
