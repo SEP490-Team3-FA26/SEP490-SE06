@@ -4,6 +4,7 @@ import { ArrowRight, Mail, Phone, Lock, Eye, EyeOff, PackageSearch, Store, Pill,
 import { authService } from "../../services/auth/auth.service";
 import { requestNotificationPermission } from "../../utils/notificationPermission";
 import { validateLoginIdentifier } from "../../utils/validation";
+import { LOCKOUT_STORAGE_KEY, parseLockoutSeconds, formatLockoutCountdown } from "../../utils/loginLockout";
 
 export function Login() {
   const navigate = useNavigate();
@@ -24,6 +25,32 @@ export function Login() {
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeSessionUser, setActiveSessionUser] = useState<any>(null);
+  // Bộ đếm ngược thời gian tạm khóa khi nhập sai mật khẩu quá 5 lần (giây)
+  const [lockRemainingSec, setLockRemainingSec] = useState<number>(() => {
+    try {
+      const savedUntil = Number(localStorage.getItem(LOCKOUT_STORAGE_KEY) || 0);
+      const diffSec = Math.ceil((savedUntil - Date.now()) / 1000);
+      return diffSec > 0 ? diffSec : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  // Giảm dần đồng hồ đếm ngược mỗi giây khi tài khoản đang bị tạm khóa
+  useEffect(() => {
+    if (lockRemainingSec <= 0) {
+      try {
+        localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      } catch {
+        // Bỏ qua lỗi truy cập storage
+      }
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLockRemainingSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockRemainingSec]);
 
   useEffect(() => {
     if (isDevParam) {
@@ -174,6 +201,12 @@ export function Login() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    // Chặn gửi thêm yêu cầu đăng nhập khi đang trong thời gian đếm ngược tạm khóa
+    if (lockRemainingSec > 0) {
+      setError(`Tài khoản đang tạm khóa. Vui lòng thử lại sau ${formatLockoutCountdown(lockRemainingSec)}.`);
+      return;
+    }
+
     // Nhận diện thông minh: nếu ở môi trường dev và người dùng gõ "dev" hoặc "developer" vào ô email, tự động kích hoạt Chế độ Nhà phát triển
     const trimmedEmail = email.trim().toLowerCase();
     if (isDevAllowed && (trimmedEmail === "dev" || trimmedEmail === "developer")) {
@@ -200,6 +233,14 @@ export function Login() {
     try {
       const data = await authService.login(idCheck.normalized, password);
 
+      // Đăng nhập thành công -> xóa trạng thái khóa tạm trên trình duyệt nếu có
+      setLockRemainingSec(0);
+      try {
+        localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      } catch {
+        // Bỏ qua lỗi truy cập storage
+      }
+
       // Request notification permission (don't block login)
       requestNotificationPermission().catch(err => {
         console.warn('Failed to request notification permission:', err);
@@ -208,6 +249,15 @@ export function Login() {
       // Prioritize redirecting to return URL (Deep Linking), otherwise redirect to role-specific dashboard
       navigate(getDestinationUrl(data.user?.role || "admin"));
     } catch (err: any) {
+      const lockSeconds = parseLockoutSeconds(err?.message, err?.status);
+      if (lockSeconds > 0) {
+        setLockRemainingSec(lockSeconds);
+        try {
+          localStorage.setItem(LOCKOUT_STORAGE_KEY, String(Date.now() + lockSeconds * 1000));
+        } catch {
+          // Bỏ qua lỗi truy cập storage
+        }
+      }
       setError(err.message || "Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.");
     } finally {
       setLoading(false);
@@ -404,6 +454,16 @@ export function Login() {
               </div>
             </div>
 
+            {lockRemainingSec > 0 && (
+              <div className="text-amber-800 text-xs font-semibold text-center bg-amber-50 border border-amber-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2">
+                <Lock size={16} className="shrink-0 text-amber-600" />
+                <span>
+                  Tài khoản đang tạm khóa do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau{" "}
+                  <strong>{formatLockoutCountdown(lockRemainingSec)}</strong>.
+                </span>
+              </div>
+            )}
+
             {error && (
               <div className="text-red-600 text-xs font-semibold text-center bg-red-50 border border-red-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2">
                 <AlertCircle size={16} className="shrink-0" />
@@ -415,13 +475,18 @@ export function Login() {
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || lockRemainingSec > 0}
           className="w-full flex justify-center items-center gap-2 py-3.5 px-4 mt-6 border border-transparent rounded-xl shadow-md text-sm font-black text-white bg-[#0057cd] hover:bg-[#0a58ca] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0057cd] transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
         >
           {loading ? (
             <>
               <Loader2 size={18} className="animate-spin" />
               <span>Đang xác thực...</span>
+            </>
+          ) : lockRemainingSec > 0 ? (
+            <>
+              <Lock size={18} />
+              <span>Tạm khóa ({formatLockoutCountdown(lockRemainingSec)})</span>
             </>
           ) : (
             <>

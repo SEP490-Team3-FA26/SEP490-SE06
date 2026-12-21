@@ -33,8 +33,9 @@ export class AuthMsController {
       return await this.authService.login(dto);
     } catch (error) {
       console.error(`❌ [Auth MS] Lỗi đăng nhập:`, error.message);
-      // Trả lỗi về Gateway qua Kafka Reply Topic
-      return { error: true, message: error.message, statusCode: error.status || 401 };
+      // Trả lỗi về Gateway qua Kafka Reply Topic (giữ nguyên mã HTTP như 401, 429)
+      const statusCode = typeof error.getStatus === 'function' ? error.getStatus() : error.status || 401;
+      return { error: true, message: error.message, statusCode };
     }
   }
 
