@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { UnauthorizedException, ConflictException, NotFoundException, BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import { AuthService } from '../../../apps/auth-service/src/auth/auth.service';
 import { User, UserRole } from '../../../apps/auth-service/src/auth/user.schema';
 import { VerificationToken, TokenType } from '../../../apps/auth-service/src/auth/verification-token.schema';
@@ -268,6 +268,154 @@ describe('AuthService', () => {
       expect(userModel.findOne).toHaveBeenCalledWith({ phone: '0988123456' });
       expect(result.access_token).toBe('mockJwtToken');
       expect(result.user.phone).toBe('0988123456');
+    });
+
+    // -------------------------------------------------------------
+    // Cơ chế chặn đăng nhập sai mật khẩu tối đa 5 lần (tạm khóa 15 phút)
+    // -------------------------------------------------------------
+    it('[Normal Values] nên tăng failedLoginAttempts lên 1 và thông báo còn 4 lần thử khi nhập sai mật khẩu lần đầu', async () => {
+      const userObj: any = {
+        ...mockUser,
+        failedLoginAttempts: 0,
+        lockUntil: null,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(false));
+
+      await expect(
+        service.login({ email: 'test@example.com', password: 'wrongpassword' }),
+      ).rejects.toThrow('Bạn còn 4 lần thử trước khi tài khoản bị tạm khóa.');
+
+      expect(userObj.failedLoginAttempts).toBe(1);
+      expect(userObj.lockUntil).toBeNull();
+      expect(userObj.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('[Normal Values] nên reset failedLoginAttempts về 0 và xóa lockUntil khi đăng nhập đúng mật khẩu', async () => {
+      const userObj: any = {
+        ...mockUser,
+        isEmailVerified: true,
+        isTwoFactorEnabled: false,
+        failedLoginAttempts: 3,
+        lockUntil: null,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(true));
+
+      const result = await service.login({ email: 'test@example.com', password: 'password123' });
+
+      expect(result.access_token).toBe('mockJwtToken');
+      expect(userObj.failedLoginAttempts).toBe(0);
+      expect(userObj.lockUntil).toBeNull();
+      expect(userObj.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('[Boundary Values] nên chưa khóa tài khoản ở lần nhập sai thứ 4 và báo còn 1 lần thử', async () => {
+      const userObj: any = {
+        ...mockUser,
+        failedLoginAttempts: 3,
+        lockUntil: null,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(false));
+
+      await expect(
+        service.login({ email: 'test@example.com', password: 'wrongpassword' }),
+      ).rejects.toThrow('Bạn còn 1 lần thử trước khi tài khoản bị tạm khóa.');
+
+      expect(userObj.failedLoginAttempts).toBe(4);
+      expect(userObj.lockUntil).toBeNull();
+    });
+
+    it('[Boundary Values] nên khóa tài khoản 15 phút (HTTP 429) ngay ở lần nhập sai thứ 5', async () => {
+      const before = Date.now();
+      const userObj: any = {
+        ...mockUser,
+        failedLoginAttempts: 4,
+        lockUntil: null,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(false));
+
+      let caughtError: any;
+      try {
+        await service.login({ email: 'test@example.com', password: 'wrongpassword' });
+      } catch (err) {
+        caughtError = err;
+      }
+
+      expect(caughtError).toBeInstanceOf(HttpException);
+      expect(caughtError.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect(caughtError.message).toContain('Tài khoản bị tạm khóa trong 15 phút.');
+      expect(userObj.failedLoginAttempts).toBe(5);
+      expect(userObj.lockUntil).toBeInstanceOf(Date);
+      expect(userObj.lockUntil.getTime()).toBeGreaterThanOrEqual(before + 15 * 60 * 1000 - 1000);
+      expect(userObj.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('[Boundary Values] nên cho phép đăng nhập lại và reset bộ đếm khi thời gian khóa đã hết hạn', async () => {
+      const userObj: any = {
+        ...mockUser,
+        isEmailVerified: true,
+        isTwoFactorEnabled: false,
+        failedLoginAttempts: 5,
+        lockUntil: new Date(Date.now() - 1000),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(true));
+
+      const result = await service.login({ email: 'test@example.com', password: 'password123' });
+
+      expect(result.access_token).toBe('mockJwtToken');
+      expect(userObj.failedLoginAttempts).toBe(0);
+      expect(userObj.lockUntil).toBeNull();
+      expect(userObj.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('[Boundary Values] nên đếm lại từ 1 khi nhập sai sau khi hết hạn khóa cũ', async () => {
+      const userObj: any = {
+        ...mockUser,
+        failedLoginAttempts: 5,
+        lockUntil: new Date(Date.now() - 1000),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+      jest.spyOn(bcrypt, 'compare').mockImplementation(() => Promise.resolve(false));
+
+      await expect(
+        service.login({ email: 'test@example.com', password: 'wrongpassword' }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(userObj.failedLoginAttempts).toBe(1);
+      expect(userObj.lockUntil).toBeNull();
+    });
+
+    it('[Abnormal Values] nên từ chối với HTTP 429 khi tài khoản đang bị khóa dù nhập đúng mật khẩu', async () => {
+      const compareSpy = jest.spyOn(bcrypt, 'compare');
+      const userObj: any = {
+        ...mockUser,
+        failedLoginAttempts: 5,
+        lockUntil: new Date(Date.now() + 10 * 60 * 1000),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      userModel.findOne.mockResolvedValue(userObj);
+
+      let caughtError: any;
+      try {
+        await service.login({ email: 'test@example.com', password: 'password123' });
+      } catch (err) {
+        caughtError = err;
+      }
+
+      expect(caughtError).toBeInstanceOf(HttpException);
+      expect(caughtError.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect(caughtError.message).toContain('Tài khoản tạm thời bị khóa');
+      expect(compareSpy).not.toHaveBeenCalled();
     });
   });
 

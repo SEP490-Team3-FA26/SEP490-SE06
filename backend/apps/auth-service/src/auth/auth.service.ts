@@ -2,6 +2,8 @@ import {
   Injectable,
   Inject,
   Optional,
+  HttpException,
+  HttpStatus,
   UnauthorizedException,
   ConflictException,
   NotFoundException,
@@ -23,6 +25,11 @@ import { SqsEmailService } from '../email/sqs-email.service';
 
 @Injectable()
 export class AuthService implements OnApplicationBootstrap {
+  // Giới hạn tối đa số lần nhập sai mật khẩu liên tiếp trước khi tạm khóa
+  private static readonly MAX_FAILED_LOGIN_ATTEMPTS = 5;
+  // Thời gian tạm khóa tài khoản (15 phút)
+  private static readonly LOGIN_LOCK_DURATION_MS = 15 * 60 * 1000;
+
   constructor(
     @InjectModel(User.name)
     private readonly userModel: Model<User>,
@@ -224,13 +231,56 @@ export class AuthService implements OnApplicationBootstrap {
       throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa! Vui lòng liên hệ quản trị viên.');
     }
 
+    // Kiểm tra trạng thái tạm khóa tài khoản do nhập sai mật khẩu quá số lần quy định
+    const now = Date.now();
+    const lockUntilTime = userFromDb.lockUntil ? new Date(userFromDb.lockUntil).getTime() : 0;
+    if (lockUntilTime > now) {
+      const remainingMinutes = Math.max(1, Math.ceil((lockUntilTime - now) / 60000));
+      throw new HttpException(
+        `Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá ${AuthService.MAX_FAILED_LOGIN_ATTEMPTS} lần. Vui lòng thử lại sau ${remainingMinutes} phút.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const isPasswordValid = await bcrypt.compare(dto.password, userFromDb.passwordHash);
     if (!isPasswordValid) {
-      throw new UnauthorizedException('Email hoặc mật khẩu không chính xác!');
+      // Nếu thời gian khóa cũ đã hết hạn thì đếm lại từ đầu
+      const isLockExpired = Boolean(userFromDb.lockUntil && lockUntilTime <= now);
+      const nextAttempts = (isLockExpired ? 0 : Number(userFromDb.failedLoginAttempts || 0)) + 1;
+      userFromDb.failedLoginAttempts = nextAttempts;
+
+      if (nextAttempts >= AuthService.MAX_FAILED_LOGIN_ATTEMPTS) {
+        userFromDb.lockUntil = new Date(now + AuthService.LOGIN_LOCK_DURATION_MS);
+        await userFromDb.save();
+        const lockMinutes = Math.ceil(AuthService.LOGIN_LOCK_DURATION_MS / 60000);
+        throw new HttpException(
+          `Bạn đã nhập sai mật khẩu ${AuthService.MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp. Tài khoản bị tạm khóa trong ${lockMinutes} phút.`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
+      userFromDb.lockUntil = null;
+      await userFromDb.save();
+      const remainingAttempts = AuthService.MAX_FAILED_LOGIN_ATTEMPTS - nextAttempts;
+      throw new UnauthorizedException(
+        `Email hoặc mật khẩu không chính xác! Bạn còn ${remainingAttempts} lần thử trước khi tài khoản bị tạm khóa.`,
+      );
+    }
+
+    // Đăng nhập thành công -> đặt lại bộ đếm sai mật khẩu và cập nhật xác thực email nếu cần
+    let shouldSaveUser = false;
+    if (userFromDb.failedLoginAttempts || userFromDb.lockUntil) {
+      userFromDb.failedLoginAttempts = 0;
+      userFromDb.lockUntil = null;
+      shouldSaveUser = true;
     }
 
     if (!userFromDb.isEmailVerified) {
       userFromDb.isEmailVerified = true;
+      shouldSaveUser = true;
+    }
+
+    if (shouldSaveUser) {
       await userFromDb.save();
     }
 
