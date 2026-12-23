@@ -14,6 +14,21 @@ export interface CustomerLoyaltyData {
   conversionRate?: number;
 }
 
+export interface ClinicalProfileHistoryEntry {
+  updatedAt: string;
+  updatedBy?: {
+    userId?: string;
+    name?: string;
+    role?: string;
+    branchId?: string;
+  };
+  source?: string;
+  reason?: string;
+  changedFields: string[];
+  previous: Record<string, any>;
+  next: Record<string, any>;
+}
+
 export interface CustomerClinicalSafety {
   userId?: string;
   fullName?: string;
@@ -27,6 +42,7 @@ export interface CustomerClinicalSafety {
   bloodType?: string;
   medicalNotes?: string;
   hasCompletedHealthOnboarding?: boolean;
+  clinicalProfileHistory?: ClinicalProfileHistoryEntry[];
   refillReminder?: {
     isDue: boolean;
     daysRemaining: number;
@@ -392,6 +408,7 @@ export const customerService = {
       chronicConditions?: string[];
       bloodType?: string;
       medicalNotes?: string;
+      reason?: string;
     },
   ): Promise<any> {
     const cleanPhone = phone.trim().replace(/[\s.-]/g, '');
@@ -414,6 +431,9 @@ export const customerService = {
         bloodType: res.data?.bloodType || null,
         medicalNotes: res.data?.medicalNotes || null,
         hasCompletedHealthOnboarding: res.data?.hasCompletedHealthOnboarding ?? false,
+        clinicalProfileHistory: Array.isArray(res.data?.clinicalProfileHistory)
+          ? res.data.clinicalProfileHistory
+          : [],
       };
     } catch {
       return {
@@ -445,6 +465,9 @@ export const customerService = {
         bloodType: res.data?.bloodType || null,
         medicalNotes: res.data?.medicalNotes || null,
         hasCompletedHealthOnboarding: res.data?.hasCompletedHealthOnboarding ?? false,
+        clinicalProfileHistory: Array.isArray(res.data?.clinicalProfileHistory)
+          ? res.data.clinicalProfileHistory
+          : [],
       };
     } catch (err: any) {
       if (err.response?.status === 401) {
