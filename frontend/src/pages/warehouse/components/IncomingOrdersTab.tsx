@@ -370,7 +370,7 @@ export function IncomingOrdersTab({
       }
     };
 
-    const handleMobilePhotoUploaded = (payload: any) => {
+    const handleMobilePhotoUploaded = async (payload: any) => {
       if (!payload?.poId && !payload?.poCode) return;
       const targetPo = poList.find(p => doesPoMatch(p, payload.poId, payload.poCode)) || selectedPo;
       if (!targetPo || !doesPoMatch(targetPo, payload.poId, payload.poCode)) return;
@@ -392,15 +392,33 @@ export function IncomingOrdersTab({
         }));
         setInspectionErrors(prev => ({ ...prev, [mId]: { ...prev[mId], actualQty: undefined } }));
       }
-      if (payload.annotatedImage || payload.imageDataUrl) {
+
+      // Tải ảnh đầy đủ qua HTTP thường nếu gói SSE chỉ gửi metadata gọn (chống Nginx/Cloudflare drop)
+      let previewImage = payload.annotatedImage || payload.imageDataUrl;
+      let resolvedBoxes = Array.isArray(payload.boxes) ? payload.boxes : [];
+      if (!previewImage && payload.hasPhoto) {
+        const photoLookupKeys = [...new Set([payload.poCode, payload.poId, targetPo.poCode, targetPo._id].filter(Boolean))];
+        for (const pKey of photoLookupKeys) {
+          try {
+            const pRes = await goodsReceiptService.getPoInspectionPhoto(pKey);
+            if (pRes?.data?.annotatedImage || pRes?.data?.imageDataUrl) {
+              previewImage = pRes.data.annotatedImage || pRes.data.imageDataUrl;
+              if (Array.isArray(pRes.data.boxes)) resolvedBoxes = pRes.data.boxes;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (previewImage) {
         setImageInspectionItem(targetItem || { medicineId: mId, medicineName: payload.medicineName || mId });
-        setUploadedImagePreview(payload.annotatedImage || payload.imageDataUrl);
+        setUploadedImagePreview(previewImage);
         if (payload.detectedCount !== undefined) {
           setAiVisionResult({
             detectedCount: Number(payload.detectedCount),
             confidence: Number(payload.confidence ?? 95),
-            boxes: Array.isArray(payload.boxes) ? payload.boxes : [],
-            annotatedImage: payload.annotatedImage,
+            boxes: resolvedBoxes,
+            annotatedImage: previewImage,
           });
         }
       }
@@ -504,6 +522,45 @@ export function IncomingOrdersTab({
     };
 
     autoFillLocations();
+  }, [selectedPo]);
+
+  // Cơ chế dự phòng tự động kéo dữ liệu kiểm đếm Mobile mỗi 3 giây khi đang mở modal PO (phòng SSE bị Nginx/Cloudflare ngắt)
+  useEffect(() => {
+    if (!selectedPo?._id) return;
+    const intervalId = window.setInterval(async () => {
+      const keys = [...new Set([selectedPo._id, selectedPo.poCode].filter(Boolean))];
+      for (const k of keys) {
+        try {
+          const res = await goodsReceiptService.getPoInspection(k);
+          const items = res?.data?.items;
+          if (!Array.isArray(items) || items.length === 0) continue;
+          setInspectionData(prev => {
+            let changed = false;
+            const next = { ...prev };
+            items.forEach((it: any) => {
+              const targetItem = (selectedPo.items || []).find((pi: any) =>
+                (it._id || it.medicineId) && String(pi.medicineId || pi.id) === String(it._id || it.medicineId) ||
+                (it.medicineName && String(pi.medicineName || "").trim().toLowerCase() === String(it.medicineName).trim().toLowerCase())
+              );
+              const mId = targetItem ? (targetItem.medicineId || targetItem.id) : (it._id || it.medicineId);
+              const qty = Number(it.actualQty ?? it.aiCountedQty);
+              if (mId && next[mId] && Number.isFinite(qty) && qty > 0 && String(next[mId].actualQty) !== String(qty)) {
+                next[mId] = {
+                  ...next[mId],
+                  actualQty: qty,
+                  batchNo: it.batchNo || next[mId].batchNo,
+                  expDate: it.expDate || next[mId].expDate,
+                };
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
+          });
+          break;
+        } catch (_) {}
+      }
+    }, 3000);
+    return () => window.clearInterval(intervalId);
   }, [selectedPo]);
 
   // Sinh thông tin logistics chuyến hàng thông minh theo từng PO
