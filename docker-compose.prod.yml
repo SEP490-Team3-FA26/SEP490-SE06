@@ -182,6 +182,10 @@ services:
       PORT: 4000
       S3_ENDPOINT: ${S3_ENDPOINT:-http://minio-svc:9000}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://abcpharmacy.store}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-https://abcpharmacy.store/api/auth/google/callback}
+      FRONTEND_URL: ${FRONTEND_URL:-https://abcpharmacy.store}
+      FRONTEND_CUSTOMER_URL: ${FRONTEND_CUSTOMER_URL:-https://abcpharmacy.store}
+      FRONTEND_STAFF_URL: ${FRONTEND_STAFF_URL:-https://abcpharmacy.store}
       S3_IMAGES_BUCKET: ${S3_IMAGES_BUCKET_LOCAL:-wdp-report}
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-wdp301admin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-Wdp301MinioStrongPass!}
