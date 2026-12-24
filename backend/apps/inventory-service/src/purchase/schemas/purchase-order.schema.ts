@@ -59,6 +59,12 @@ export class PurchaseOrder extends Document {
   @Prop({ type: String, default: 'CENTRAL_WH' })
   branchId?: string; // Cơ sở tiếp nhận nhập kho thực tế (mặc định Kho Tổng CENTRAL_WH hoặc chi nhánh nhận)
 
+  @Prop({ type: Date })
+  arrivedAt?: Date; // Thời điểm xe hàng đến cổng kho (Gate-in)
+
+  @Prop({ type: String })
+  arrivedBy?: string; // Người xác nhận xe hàng đã đến kho
+
   createdAt: Date;
   updatedAt: Date;
 }

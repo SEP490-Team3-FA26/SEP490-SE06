@@ -1183,6 +1183,35 @@ export class PurchaseService {
   // BƯỚC 4: GRN - GOODS RECEIPT NOTE (Phiếu nhập kho — chốt chặn quan trọng nhất)
   // ===========================================================================================
 
+  /**
+   * Xác nhận xe hàng của đơn PO đã đến cổng kho (Gate-in) và chuyển trạng thái sang RECEIVING.
+   * Thao tác idempotent: nếu PO đã ở RECEIVING thì giữ nguyên thời điểm đến và trả về bản ghi hiện tại.
+   */
+  async markPurchaseOrderArrived(data: { id: string; arrivedBy?: string }) {
+    const cleanId = String(data?.id || '').trim();
+    if (!cleanId || !isValidObjectId(cleanId)) {
+      throw new RpcException({ statusCode: 400, message: 'Mã đơn hàng PO không hợp lệ' });
+    }
+    const po = await this.poModel.findById(cleanId).exec();
+    if (!po) {
+      throw new RpcException({ statusCode: 404, message: `Không tìm thấy PO: ${cleanId}` });
+    }
+    if (po.status === 'RECEIVING') {
+      return po.toObject ? po.toObject() : po;
+    }
+    if (po.status !== 'SHIPPING') {
+      throw new RpcException({
+        statusCode: 409,
+        message: `Chỉ đơn hàng đang giao (SHIPPING) mới được xác nhận đã đến kho. Trạng thái hiện tại: ${po.status}`,
+      });
+    }
+    po.status = 'RECEIVING';
+    po.arrivedAt = new Date();
+    po.arrivedBy = data.arrivedBy || 'Thủ Kho';
+    await po.save();
+    return po.toObject ? po.toObject() : po;
+  }
+
   async receivePurchaseOrder(data: { id: string; receivedBy: string }) {
     this.logger.log(`Auto receiving PO: ${data.id}`);
     const po = await this.poModel.findById(data.id).exec();
@@ -2016,19 +2045,53 @@ export class PurchaseService {
       .lean()
       .exec();
 
-    // Fetch POs to attach poCode
-    const poIds = [...new Set(grns.map((grn) => grn.poId))];
+    // Fetch POs để gắn thêm poCode, supplierId và tên thuốc (phục vụ hiển thị & xem chi tiết GRN)
+    const poIds = [...new Set(grns.map((grn) => grn.poId).filter(Boolean))];
     const pos = await this.poModel
       .find({ _id: { $in: poIds } })
       .lean()
       .exec();
     const poMap = new Map(pos.map((po) => [po._id.toString(), po]));
 
-    return grns.map((grn) => {
+    // Gom thêm medicineId còn thiếu tên từ bảng medicines
+    const missingMedIds = new Set<string>();
+    grns.forEach((grn: any) => {
       const po = poMap.get(grn.poId?.toString());
+      const poItemNameMap = new Map<string, string>(
+        (po?.items || []).map((pi: any) => [String(pi.medicineId), pi.medicineName || ''])
+      );
+      (grn.items || []).forEach((it: any) => {
+        if (!it.medicineName && !poItemNameMap.get(String(it.medicineId)) && isValidObjectId(String(it.medicineId))) {
+          missingMedIds.add(String(it.medicineId));
+        }
+      });
+    });
+    const extraMeds = missingMedIds.size > 0
+      ? await this.medicineModel.find({ _id: { $in: [...missingMedIds] } }, { name: 1, unit: 1 }).lean().exec()
+      : [];
+    const medInfoMap = new Map<string, any>(extraMeds.map((m: any) => [String(m._id), m]));
+
+    return grns.map((grn: any) => {
+      const po = poMap.get(grn.poId?.toString());
+      const poItemMap = new Map<string, any>(
+        (po?.items || []).map((pi: any) => [String(pi.medicineId), pi])
+      );
+      const enrichedItems = (grn.items || []).map((it: any) => {
+        const medIdStr = String(it.medicineId);
+        const poItem = poItemMap.get(medIdStr);
+        const medDoc = medInfoMap.get(medIdStr);
+        return {
+          ...it,
+          medicineName: it.medicineName || poItem?.medicineName || medDoc?.name || medIdStr,
+          unit: it.unit || poItem?.unit || medDoc?.unit || 'Hộp',
+        };
+      });
       return {
         ...grn,
         poCode: po ? po.poCode || po._id.toString() : "Unknown",
+        supplierId: grn.supplierId || po?.supplierId || undefined,
+        supplierName: grn.supplierName || (po as any)?.supplierName || undefined,
+        items: enrichedItems,
       };
     });
   }

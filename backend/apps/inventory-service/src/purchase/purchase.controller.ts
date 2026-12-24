@@ -157,6 +157,19 @@ export class PurchaseController {
     }
   }
 
+  @MessagePattern('inventory.po.mark_arrived')
+  async markPurchaseOrderArrived(@Payload() data: { id: string; arrivedBy?: string }) {
+    try {
+      return await this.purchaseService.markPurchaseOrderArrived(data);
+    } catch (error) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({
+        statusCode: 500,
+        message: error.message || 'Lỗi hệ thống khi xác nhận xe hàng đã đến kho',
+      });
+    }
+  }
+
   @MessagePattern('inventory.po.receive')
   async receivePurchaseOrder(@Payload() data: any) {
     try {

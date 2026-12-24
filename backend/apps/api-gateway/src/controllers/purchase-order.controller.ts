@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Query, Param, Body, Inject, OnModuleInit, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Get, Query, Param, Body, Req, Inject, OnModuleInit, UseGuards, BadRequestException } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { AppWebsocketGateway } from '../websocket/websocket.gateway';
@@ -23,6 +23,7 @@ export class PurchaseOrderController implements OnModuleInit {
       'inventory.po.reject_delivery',
       'inventory.po.list',
       'inventory.po.get_by_id',
+      'inventory.po.mark_arrived',
       'inventory.po.receive',
     ]);
   }
@@ -163,6 +164,32 @@ export class PurchaseOrderController implements OnModuleInit {
       throw new BadRequestException('Định dạng mã đơn PO không hợp lệ');
     }
     return await sendKafkaMessage(this.inventoryClient, 'inventory.po.get_by_id', { id: cleanId });
+  }
+
+  @Post(':id/mark-arrived')
+  @UseGuards(JwtAuthGuard)
+  @AuditLogAction({
+    actionCode: 'PO_MARK_ARRIVED',
+    actionName: 'Xác nhận xe hàng đơn PO đã đến kho (Gate-in)',
+    module: 'Purchase',
+    eventType: 'UPDATE',
+    entityType: 'PurchaseOrder',
+  })
+  async markPurchaseOrderArrived(@Param('id') id: string, @Req() req: any) {
+    const cleanId = String(id || '').trim();
+    if (!/^[0-9a-fA-F]{24}$/.test(cleanId)) {
+      throw new BadRequestException('Định dạng mã đơn PO không hợp lệ');
+    }
+    const arrivedBy = req?.user?.fullName || req?.user?.email || 'Thủ Kho';
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.po.mark_arrived', {
+      id: cleanId,
+      arrivedBy,
+    });
+    if (this.websocketGateway.server) {
+      this.websocketGateway.server.to('warehouse').emit('po_updated', result);
+      this.websocketGateway.server.to('admin').emit('po_updated', result);
+    }
+    return result;
   }
 
   @Post(':id/receive')
