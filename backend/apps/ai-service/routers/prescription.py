@@ -1224,10 +1224,11 @@ async def get_medicines_ai(
             if not any(query_vector):
                 collection = get_mongo_collection()
                 query = {}
+                safe_search = re.escape(search[:200])
                 query["$or"] = [
-                    {"name": {"$regex": search, "$options": "i"}},
-                    {"thong_tin_chi_tiet.Thành phần": {"$regex": search, "$options": "i"}},
-                    {"active_ingredient": {"$regex": search, "$options": "i"}}
+                    {"name": {"$regex": safe_search, "$options": "i"}},
+                    {"thong_tin_chi_tiet.Thành phần": {"$regex": safe_search, "$options": "i"}},
+                    {"active_ingredient": {"$regex": safe_search, "$options": "i"}}
                 ]
                 if category:
                     query["category"] = category

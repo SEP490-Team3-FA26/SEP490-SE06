@@ -27,6 +27,7 @@ import {
   bumpWarehouseMapCacheVersion,
   getWarehouseMapCacheVersion,
 } from "../common/warehouse-map-cache.helper";
+import { getInventoryStatsWithCache } from "../common/inventory-stats-cache.helper";
 import {
   ApiTags,
   ApiOperation,
@@ -230,27 +231,11 @@ export class MedicineController implements OnModuleInit {
   @ApiOperation({ summary: "Lấy thống kê tồn kho" })
   @ApiQuery({ name: "branchId", required: false, type: String })
   async getStats(@Query("branchId") branchId?: string) {
-    const cacheKey = `medicines:stats:${branchId || "all"}`;
-    if (this.cacheManager) {
-      try {
-        const cached = await this.cacheManager.get(cacheKey);
-        if (cached) return cached;
-      } catch (e) {}
-    }
-
-    const result = await sendKafkaMessage(
-      this.inventoryClient,
-      "inventory.medicine.stats",
-      { branchId },
-    );
-
-    if (this.cacheManager && result) {
-      try {
-        await this.cacheManager.set(cacheKey, result, 60000); // Cache 60 giây
-      } catch (e) {}
-    }
-
-    return result;
+    return getInventoryStatsWithCache({
+      inventoryClient: this.inventoryClient,
+      cacheManager: this.cacheManager,
+      branchId,
+    });
   }
 
   // Hỗ trợ cả 2 endpoint báo cáo hết hạn và cảnh báo hết hạn

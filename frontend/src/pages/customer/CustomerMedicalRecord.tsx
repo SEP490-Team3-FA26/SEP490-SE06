@@ -8,30 +8,22 @@ import {
   Edit2,
   Save,
   Loader2,
-  Droplet,
-  ShieldCheck,
   Sparkles,
   ArrowRight,
-  User,
-  Phone,
-  Mail,
   FileText,
   QrCode,
-  Maximize2,
+  Printer,
   X,
-  Building2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useCustomerMedicalRecord } from '../../hooks/useCustomerMedicalRecord';
 import { MedicalTagInput } from '../../components/health/MedicalTagInput';
 import { MedicalRecordOverview } from '../../components/health/MedicalRecordOverview';
-import { SafeDrugRecommendations } from '../../components/health/SafeDrugRecommendations';
 import { CustomerAccountSidebar } from '../../components/customer/CustomerAccountSidebar';
 
 /**
- * Trang Sổ Sức Khỏe & Bệnh Án Điện Tử Khách Hàng (UC-106 & UC-107)
- * Tinh gọn và phân rã module theo chuẩn FE-ARCH (3-Tier) & FE-COMPONENT của abc-frontend-skill
- * Đồng bộ bố cục Hub 2 cột với CustomerProfile để dễ theo dõi
+ * Trang Hồ Sơ Y Khoa Khách Hàng (UC-106 & UC-107).
+ * Trình bày đơn giản theo mẫu bệnh án giấy Việt Nam (MS: 01/BV-01) trên một mặt giấy trắng.
  */
 export function CustomerMedicalRecord() {
   const [searchParams] = useSearchParams();
@@ -66,13 +58,21 @@ export function CustomerMedicalRecord() {
 
   const [showQrModal, setShowQrModal] = useState(false);
 
-  // Tạo payload chuẩn hóa cho Hộ Chiếu Sức Khỏe Số (Digital Health Passport QR)
+  const patientId = profile.userId || currentUser?.id || currentUser?._id || 'PATIENT';
+  const medicalCode = `MED-${patientId.slice(-6).toUpperCase()}`;
+  const displayName = profile.fullName || currentUser?.fullName || 'Khách hàng';
+  const displayPhone = profile.phone || currentUser?.phone || 'Chưa cập nhật SĐT';
+  const displayEmail = profile.email || currentUser?.email || '';
+  const displayAddress = currentUser?.address || '';
+  const displayBloodType = profile.bloodType || 'Chưa rõ';
+
+  // Dữ liệu QR chuẩn hóa cho Hộ chiếu sức khỏe số tại quầy
   const healthPassportQrPayload = JSON.stringify({
     type: 'HEALTH_PASSPORT',
-    id: profile.userId || currentUser?.id || currentUser?._id,
+    id: patientId,
     phone: profile.phone || currentUser?.phone,
-    name: profile.fullName || currentUser?.fullName,
-    blood: profile.bloodType || 'Chưa rõ',
+    name: displayName,
+    blood: displayBloodType,
   });
 
   useEffect(() => {
@@ -87,131 +87,163 @@ export function CustomerMedicalRecord() {
   if (loading) {
     return (
       <div className="max-w-6xl mx-auto w-full py-16 px-4 flex flex-col items-center justify-center text-slate-500">
-        <Loader2 size={36} className="text-teal-600 animate-spin mb-3" />
-        <p className="text-sm font-bold">Đang tải Sổ sức khỏe điện tử...</p>
+        <Loader2 size={32} className="text-slate-600 animate-spin mb-3" />
+        <p className="text-sm font-medium">Đang tải hồ sơ y khoa...</p>
       </div>
     );
   }
 
-  // Màn hình yêu cầu đăng nhập nếu người dùng chưa có phiên làm việc
+  // Màn hình yêu cầu đăng nhập khi chưa có phiên người dùng
   if (!isLoggedIn) {
     return (
-      <div className="max-w-xl mx-auto my-12 p-8 bg-white rounded-3xl border border-slate-200 shadow-xl text-center space-y-6">
-        <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center shadow-inner">
-          <HeartPulse size={36} className="text-teal-600" />
+      <div className="max-w-md mx-auto my-12 p-8 bg-white border border-slate-300 text-center space-y-5">
+        <div className="w-12 h-12 mx-auto bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-300">
+          <HeartPulse size={24} />
         </div>
         <div>
-          <h2 className="text-2xl font-black text-slate-800">Sổ Sức Khỏe & Bệnh Án Điện Tử</h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-2 leading-relaxed">
-            Hồ sơ y khoa chứa thông tin tiền sử dị ứng thuốc và bệnh nền cá nhân. Vui lòng đăng nhập để truy cập và nhận cảnh báo an toàn dùng thuốc AI.
+          <h2 className="text-lg font-bold uppercase text-slate-900">Hồ Sơ Sức Khỏe Điện Tử</h2>
+          <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+            Hồ sơ y khoa chứa thông tin dị ứng và bệnh nền cá nhân. Vui lòng đăng nhập để xem và cập nhật.
           </p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+        <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
           <button
             type="button"
             onClick={() => navigate('/auth/login?redirect=/customer/medical-record')}
-            className="px-6 py-3 bg-[#0057cd] hover:bg-[#00419e] text-white rounded-xl text-xs font-black shadow-md transition-all cursor-pointer"
+            className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            Đăng nhập tài khoản
+            Đăng nhập
           </button>
           <button
             type="button"
             onClick={() => navigate('/auth/register')}
-            className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="px-5 py-2 bg-white border border-slate-400 hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors cursor-pointer"
           >
-            Đăng ký thành viên mới
+            Đăng ký tài khoản
           </button>
         </div>
       </div>
     );
   }
 
-  // Thông tin user phục vụ Sidebar
+  // Dữ liệu hiển thị cho thanh sidebar tài khoản
   const sidebarUser = {
     id: profile.userId || currentUser?.id || currentUser?._id,
-    fullName: profile.fullName || currentUser?.fullName || 'Khách hàng',
-    phone: profile.phone || currentUser?.phone || 'Chưa cập nhật SĐT',
-    email: profile.email || currentUser?.email || '',
-    address: currentUser?.address || '',
+    fullName: displayName,
+    phone: displayPhone,
+    email: displayEmail,
+    address: displayAddress,
   };
 
   const missingItems: string[] = [];
   if (!profile.hasCompletedHealthOnboarding) missingItems.push('Khai báo y tế');
-  if (!sidebarUser.phone || sidebarUser.phone === 'Chưa cập nhật SĐT') missingItems.push('Số điện thoại');
+  if (!profile.phone && !currentUser?.phone) missingItems.push('Số điện thoại');
   const completionPercentage = profile.hasCompletedHealthOnboarding ? 100 : 70;
 
   return (
-    <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6 animate-fade-in font-sans">
-      {/* ============================================================ */}
-      {/* BREADCRUMB & TIÊU ĐỀ TRANG CƠ BẢN                              */}
-      {/* ============================================================ */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold mb-1">
-            <Link to="/" className="hover:text-blue-600 transition-colors">
-              Trang chủ
-            </Link>
-            <span>/</span>
-            <Link to="/customer/profile" className="hover:text-blue-600 transition-colors">
-              Tài khoản của tôi
-            </Link>
-            <span>/</span>
-            <span className="text-slate-800 font-bold">Sổ sức khỏe số & Bệnh án</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-            Sổ Sức Khỏe Số & Bệnh Án Điện Tử
-          </h1>
+    <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 space-y-4 font-sans">
+      {/* Thanh đường dẫn & nút thao tác ngoài tờ giấy (ẩn khi in) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 print:hidden">
+        <div className="flex items-center gap-2 font-medium">
+          <Link to="/" className="hover:text-slate-900 transition-colors">
+            Trang chủ
+          </Link>
+          <span>/</span>
+          <Link to="/customer/profile" className="hover:text-slate-900 transition-colors">
+            Tài khoản
+          </Link>
+          <span>/</span>
+          <span className="text-slate-900 font-semibold">Hồ sơ y khoa</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Link
-            to="/customer/profile"
-            className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <User size={14} className="text-slate-500" />
-            <span>Về hồ sơ cá nhân</span>
-          </Link>
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/customer/orders"
-            className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+            className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
           >
-            <FileText size={14} className="text-slate-500" />
-            <span>Đơn hàng của tôi</span>
+            <FileText size={13} />
+            <span>Đơn hàng</span>
           </Link>
+
+          {!isEditing ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(true)}
+                aria-label="Mở mã QR"
+                className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <QrCode size={13} />
+                <span>Mã QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                aria-label="In hồ sơ y khoa"
+                className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Printer size={13} />
+                <span>In phiếu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Edit2 size={12} />
+                <span>Chỉnh sửa</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  resetForm();
+                }}
+                disabled={saving}
+                className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+                <span>Lưu thay đổi</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* ================= BANNER CHÀO MỪNG THÀNH VIÊN MỚI (NẾU ONBOARDING) ================= */}
+      {/* Thông báo onboarding nếu có */}
       {isOnboarding && (
-        <div className="p-5 bg-gradient-to-r from-blue-600 via-indigo-600 to-teal-600 text-white rounded-3xl shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0">
-              <Sparkles size={22} className="text-amber-300" />
-            </div>
-            <div>
-              <h2 className="text-base font-black">Chào mừng bạn gia nhập ABC Pharmacy! 🎉</h2>
-              <p className="text-xs text-blue-100 mt-0.5">
-                Vui lòng hoàn tất Hồ sơ Sức khỏe & Tiền sử Dị ứng bên dưới để hệ thống AI bảo vệ an toàn dùng thuốc mỗi khi bạn mua sắm.
-              </p>
-            </div>
+        <div className="px-4 py-2.5 bg-slate-50 border border-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 print:hidden">
+          <div className="flex items-center gap-2 text-xs text-slate-800">
+            <Sparkles size={14} className="text-slate-600 shrink-0" />
+            <span>
+              Vui lòng hoàn tất thông tin dị ứng và bệnh nền bên dưới để hệ thống đối soát an toàn dùng thuốc.
+            </span>
           </div>
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5"
+            className="text-xs font-semibold text-slate-900 underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <span>Bỏ qua & Về trang chủ</span>
-            <ArrowRight size={13} />
+            <span>Bỏ qua</span>
+            <ArrowRight size={12} />
           </button>
         </div>
       )}
 
-      {/* ============================================================ */}
-      {/* BỐ CỤC 2 CỘT ĐỒNG NHẤT: SIDEBAR (TRÁI) & BỆNH ÁN (PHẢI)      */}
-      {/* ============================================================ */}
+      {/* Bố cục 2 cột: Sidebar trái + Tờ bệnh án giấy phải */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* CỘT TRÁI: SIDEBAR QUẢN LÝ TÀI KHOẢN (ACTIVE: medical-record) */}
-        <div className="lg:col-span-4">
+        <div className="lg:col-span-4 print:hidden">
           <CustomerAccountSidebar
             activeItem="medical-record"
             user={sidebarUser}
@@ -222,371 +254,240 @@ export function CustomerMedicalRecord() {
           />
         </div>
 
-        {/* CỘT PHẢI: KHUNG NỘI DUNG SỔ SỨC KHỎE SỐ                      */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* ================= BANNER TIÊU ĐỀ & TRẠNG THÁI ================= */}
-          <div className="bg-gradient-to-r from-teal-700 via-teal-800 to-blue-900 rounded-3xl p-6 sm:p-7 text-white shadow-xl relative overflow-hidden">
-            <div className="absolute right-0 top-0 w-96 h-96 bg-white/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="lg:col-span-8 print:col-span-12 space-y-5">
+          {/* ================= TỜ GIẤY BỆNH ÁN MẪU MS: 01/BV-01 ================= */}
+          <article className="bg-white border border-slate-300 shadow-xs px-6 sm:px-9 py-7 text-slate-900">
+            {/* Quốc hiệu / Tiêu đề mẫu 3 cột giống bệnh án giấy */}
+            <header
+              className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start pb-5 mb-5 border-b border-slate-300"
+              style={{ fontFamily: "'Times New Roman', Times, serif" }}
+            >
+              {/* Cột trái */}
+              <div className="sm:col-span-4 text-[13px] leading-snug space-y-0.5">
+                <p>Hệ thống: <strong className="font-bold">ABC Pharmacy</strong></p>
+                <p>Đơn vị: Nhà thuốc đạt chuẩn GPP</p>
+                <p>Quản lý: Hồ sơ sức khỏe điện tử</p>
+              </div>
 
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 relative z-10">
-              <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-bold text-teal-200 uppercase tracking-wider mb-2">
-                  <ShieldCheck size={14} className="text-sky-400" />
-                  <span>Sổ Sức Khỏe Điện Tử 3.0</span>
-                </div>
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight">
-                  Hồ Sơ Y Tế & Tiền Sử Dị Ứng
-                </h2>
-                <p className="text-xs sm:text-sm text-teal-100 mt-1 max-w-xl">
-                  Hệ thống tự động bảo vệ bạn trước nguy cơ dị ứng thuốc và chống chỉ định nguy hiểm mỗi khi mua sắm tại mọi chi nhánh ABC Pharmacy.
+              {/* Cột giữa */}
+              <div className="sm:col-span-4 text-center pt-1">
+                <h1 className="text-xl sm:text-2xl font-bold uppercase tracking-wide text-slate-950 leading-tight">
+                  HỒ SƠ Y KHOA
+                </h1>
+                <p className="text-xs italic text-slate-600 mt-0.5">
+                  (Phiếu thông tin cá nhân &amp; dị ứng thuốc)
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                {!isEditing ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing(true)}
-                    className="px-4 py-2.5 bg-white text-teal-900 hover:bg-teal-50 rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <Edit2 size={14} /> Chỉnh sửa hồ sơ
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditing(false);
-                        resetForm();
-                      }}
-                      className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
-                    >
-                      Hủy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSave}
-                      disabled={saving}
-                      className="px-4 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
-                    >
-                      {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                      <span>Lưu thay đổi</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Trạng thái bảo vệ y tế */}
-            <div className="mt-5 pt-5 border-t border-white/10 flex flex-wrap items-center gap-3 text-xs font-bold">
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md">
-                <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
-                <span>AI Cross-Check: Đang kích hoạt</span>
-              </div>
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 backdrop-blur-md">
-                <Droplet size={13} className="text-rose-300" />
-                <span>Nhóm máu: {profile.bloodType || 'Chưa cập nhật'}</span>
-              </div>
-              {profile.hasCompletedHealthOnboarding ? (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-200 border border-sky-400/30">
-                  <CheckCircle2 size={13} />
-                  <span>Đã hoàn tất khai báo y tế</span>
+              {/* Cột phải */}
+              <div className="sm:col-span-4 flex sm:justify-end items-start gap-3">
+                <div className="text-[12px] leading-snug sm:text-right space-y-0.5">
+                  <p className="font-semibold">MS: 01/BV-01</p>
+                  <p>Số lưu trữ: <span className="font-mono">{medicalCode}</span></p>
+                  <p>Mã YT: <span className="font-mono">{patientId.slice(-8).toUpperCase()}</span></p>
                 </div>
-              ) : (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                  <AlertTriangle size={13} />
-                  <span>Chưa hoàn tất khai báo ban đầu</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* ================= HỘ CHIẾU SỨC KHỎE SỐ ĐA NHÀ THUỐC (DIGITAL HEALTH PASSPORT) ================= */}
-          <div className="bg-gradient-to-br from-white via-teal-50/30 to-blue-50/40 rounded-3xl p-6 border-2 border-teal-200/80 shadow-md flex flex-col sm:flex-row items-center justify-between gap-5 relative overflow-hidden">
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 w-full sm:w-auto">
-              {/* Khung QR Code mini có thể click để phóng to */}
-              <div
-                onClick={() => setShowQrModal(true)}
-                className="p-3 bg-white rounded-2xl border-2 border-teal-500/30 shadow-md flex flex-col items-center justify-center cursor-pointer group hover:scale-105 transition-all shrink-0"
-                title="Bấm để phóng to mã QR Sức Khỏe Số"
-              >
-                <QRCodeSVG
-                  value={healthPassportQrPayload}
-                  size={96}
-                  level="M"
-                  includeMargin={false}
-                  className="rounded-lg"
-                />
-                <div className="mt-1.5 flex items-center gap-1 text-[10px] font-black text-teal-700 uppercase tracking-wider group-hover:text-blue-600">
-                  <Maximize2 size={11} />
-                  <span>Phóng to QR</span>
-                </div>
-              </div>
-
-              {/* Thông tin định danh bệnh nhân */}
-              <div className="space-y-2 text-center sm:text-left">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-teal-600 text-white uppercase tracking-wider">
-                    <Building2 size={11} />
-                    <span>Liên thông đa nhà thuốc</span>
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200 uppercase">
-                    {profile.tier || currentUser?.tier || 'Thành viên'}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200">
-                    Nhóm máu: {profile.bloodType || 'Chưa rõ'}
-                  </span>
-                </div>
-
-                <h3 className="text-xl font-black text-slate-800 tracking-tight">
-                  {profile.fullName || currentUser?.fullName || 'Khách hàng'}
-                </h3>
-
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-xs text-slate-600 font-medium">
-                  <div className="flex items-center gap-1">
-                    <FileText size={13} className="text-teal-600" />
-                    <span className="font-bold text-slate-700">Mã Bệnh Án:</span>
-                    <span className="font-mono text-teal-800 font-black">
-                      #MED-{(profile.userId || currentUser?.id || currentUser?._id || 'PATIENT').slice(-6).toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Phone size={13} className="text-slate-400" />
-                    <span>{profile.phone || currentUser?.phone || 'Chưa cập nhật SĐT'}</span>
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-slate-500 max-w-md leading-relaxed">
-                  💡 <strong>Hộ chiếu sức khỏe điện tử:</strong> Xuất trình mã QR này tại bất kỳ quầy thu ngân / quầy dược sĩ nào trong chuỗi ABC Pharmacy để Dược sĩ đối soát tiền sử dị ứng và chống chỉ định qua AI.
-                </p>
-              </div>
-            </div>
-
-            {/* Nút hành động */}
-            <div className="flex sm:flex-col items-center gap-2.5 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-3 sm:pt-0 border-slate-200/60 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowQrModal(true)}
-                className="w-full sm:w-auto px-4 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-              >
-                <QrCode size={15} />
-                <span>Mở QR Quét Tại Quầy</span>
-              </button>
-            </div>
-          </div>
-
-          {/* ================= MODAL PHÓNG TO MÃ QR DIGITAL HEALTH PASSPORT ================= */}
-          {showQrModal && (
-            <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4 animate-fade-in">
-              <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-center p-6 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-1.5 text-xs font-black text-teal-700 uppercase tracking-wider">
-                    <Building2 size={14} />
-                    <span>Thẻ Sức Khỏe Đa Nhà Thuốc</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowQrModal(false)}
-                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-
-                <div>
-                  <h4 className="text-base font-black text-slate-800">
-                    {profile.fullName || currentUser?.fullName || 'Khách hàng'}
-                  </h4>
-                  <p className="text-xs text-slate-500 font-mono mt-0.5">
-                    #MED-{(profile.userId || currentUser?.id || currentUser?._id || 'PATIENT').slice(-6).toUpperCase()} • SĐT: {profile.phone || currentUser?.phone}
-                  </p>
-                </div>
-
-                <div className="p-4 bg-slate-50 rounded-2xl border-2 border-dashed border-teal-300 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(true)}
+                  aria-label="Phóng to mã QR hồ sơ y khoa"
+                  title="Bấm để phóng to mã QR"
+                  className="p-1 border border-slate-400 bg-white hover:border-slate-900 transition-colors cursor-pointer shrink-0"
+                >
                   <QRCodeSVG
                     value={healthPassportQrPayload}
-                    size={200}
-                    level="H"
-                    includeMargin={true}
-                    className="rounded-xl shadow-inner"
+                    size={46}
+                    level="M"
+                    includeMargin={false}
                   />
-                </div>
-
-                <div className="text-[11px] text-slate-500 leading-relaxed bg-teal-50/60 p-3 rounded-xl border border-teal-100">
-                  Dược sĩ tại quầy chỉ cần dùng máy quét mã vạch quét mã QR này để tự động nạp hồ sơ bệnh án và kiểm tra tương tác thuốc AI.
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowQrModal(false)}
-                  className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                >
-                  Đóng
                 </button>
               </div>
-            </div>
-          )}
+            </header>
 
-          {/* Thông báo nếu hồ sơ y tế còn hoàn toàn trống */}
-          {!hasAllergies && !hasConditions && !isEditing && (
-            <div className="p-5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 text-amber-900 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                  <AlertTriangle size={20} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-black text-amber-900">Hồ sơ y tế của bạn hiện đang trống</h4>
-                  <p className="text-xs text-amber-700 mt-0.5">
-                    Vui lòng cập nhật các nhóm thuốc bạn từng dị ứng hoặc bệnh mãn tính để hệ thống tự động kiểm tra chéo (Cross-Check) bảo vệ bạn khi mua thuốc.
-                  </p>
-                </div>
+            {/* Thông báo kết quả lưu */}
+            {successMsg && (
+              <div className="mb-4 px-3 py-2 bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs flex items-center gap-2 print:hidden">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span>{successMsg}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsEditing(true)}
-                className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black shadow-sm shrink-0 transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <Edit2 size={13} />
-                <span>Khai báo y tế ngay</span>
-              </button>
-            </div>
-          )}
-
-          {/* Thông báo kết quả thao tác */}
-          {successMsg && (
-            <div className="p-4 bg-sky-50 border border-sky-200 text-sky-800 rounded-2xl text-xs font-bold flex items-center gap-2">
-              <CheckCircle2 size={16} className="text-sky-600" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-          {errorMsg && (
-            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl text-xs font-bold flex items-center gap-2">
-              <AlertTriangle size={16} className="text-rose-600" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {/* ================= CHẾ ĐỘ XEM HOẶC CHỈNH SỬA ================= */}
-          {!isEditing ? (
-            <MedicalRecordOverview
-              profile={profile}
-              hasAllergies={hasAllergies}
-              hasConditions={hasConditions}
-            />
-          ) : (
-            /* Form Chỉnh sửa Hồ sơ Y khoa */
-            <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-sm space-y-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <h3 className="text-base font-black text-slate-800">Cập Nhật Thông Tin Sức Khỏe</h3>
-                <span className="text-xs text-slate-400 font-medium">* Bấm Enter hoặc nút Thêm để tạo tag</span>
+            )}
+            {errorMsg && (
+              <div className="mb-4 px-3 py-2 bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-center gap-2 print:hidden">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{errorMsg}</span>
               </div>
+            )}
 
-              <MedicalTagInput
-                label="Tiền sử dị ứng nhóm thuốc / Dị nguyên:"
-                placeholder="Nhập nhóm dị ứng (VD: Penicillin, Cephalosporin, NSAID, Hải sản...)"
-                tags={editAllergies}
-                onAddTag={(tag) => addTag('allergies', tag)}
-                onRemoveTag={(tag) => removeTag('allergies', tag)}
-                colorScheme="rose"
-                disabled={saving}
+            {/* Nội dung chính: Chế độ xem dạng phiếu giấy hoặc form chỉnh sửa */}
+            {!isEditing ? (
+              <MedicalRecordOverview
+                profile={profile}
+                hasAllergies={hasAllergies}
+                hasConditions={hasConditions}
+                displayName={displayName}
+                displayPhone={displayPhone}
+                displayEmail={displayEmail}
+                displayAddress={displayAddress}
+                displayBloodType={displayBloodType}
+                tierName={profile.tier || currentUser?.tier || 'Bronze'}
+                medicalCode={medicalCode}
               />
-
-              <MedicalTagInput
-                label="Biệt dược cụ thể từng bị dị ứng:"
-                placeholder="VD: Augmentin, Klamentin, Panadol Extra, Aspirin..."
-                tags={editAllergicMeds}
-                onAddTag={(tag) => addTag('meds', tag)}
-                onRemoveTag={(tag) => removeTag('meds', tag)}
-                colorScheme="amber"
-                icon={<Pill size={12} />}
-                disabled={saving}
-              />
-
-              <MedicalTagInput
-                label="Hoạt chất dị ứng:"
-                placeholder="VD: Amoxicillin, Ibuprofen, Sulfamethoxazole..."
-                tags={editAllergicIngredients}
-                onAddTag={(tag) => addTag('ingredients', tag)}
-                onRemoveTag={(tag) => removeTag('ingredients', tag)}
-                colorScheme="purple"
-                disabled={saving}
-              />
-
-              <MedicalTagInput
-                label="Bệnh nền / Bệnh lý mãn tính:"
-                placeholder="VD: Viêm loét dạ dày, Tăng huyết áp, Đái tháo đường, Hen suyễn..."
-                tags={editConditions}
-                onAddTag={(tag) => addTag('conditions', tag)}
-                onRemoveTag={(tag) => removeTag('conditions', tag)}
-                colorScheme="teal"
-                icon={<HeartPulse size={12} />}
-                disabled={saving}
-              />
-
-              {/* Nhóm máu & Ghi chú */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Nhóm máu</label>
-                  <select
-                    value={editBloodType}
-                    onChange={(e) => setEditBloodType(e.target.value)}
-                    disabled={saving}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:bg-white focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="Chưa rõ">Chưa rõ / Chưa xét nghiệm</option>
-                    <option value="A+">Nhóm máu A (Rh+)</option>
-                    <option value="A-">Nhóm máu A (Rh-)</option>
-                    <option value="B+">Nhóm máu B (Rh+)</option>
-                    <option value="B-">Nhóm máu B (Rh-)</option>
-                    <option value="AB+">Nhóm máu AB (Rh+)</option>
-                    <option value="AB-">Nhóm máu AB (Rh-)</option>
-                    <option value="O+">Nhóm máu O (Rh+)</option>
-                    <option value="O-">Nhóm máu O (Rh-)</option>
-                  </select>
+            ) : (
+              <div className="space-y-5 font-sans">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-bold uppercase text-slate-900">
+                    Cập nhật thông tin hồ sơ y khoa
+                  </h2>
+                  <span className="text-[11px] text-slate-500">Nhấn Enter để thêm tag</span>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Ghi chú y tế</label>
-                  <input
-                    type="text"
-                    placeholder="Ghi chú điều trị đặc biệt..."
-                    value={editNotes}
-                    onChange={(e) => setEditNotes(e.target.value)}
-                    disabled={saving}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsEditing(false);
-                    resetForm();
-                  }}
+                <MedicalTagInput
+                  label="Tiền sử dị ứng nhóm thuốc / Dị nguyên"
+                  placeholder="VD: Penicillin, Cephalosporin, NSAID, Hải sản..."
+                  tags={editAllergies}
+                  onAddTag={(tag) => addTag('allergies', tag)}
+                  onRemoveTag={(tag) => removeTag('allergies', tag)}
+                  colorScheme="rose"
                   disabled={saving}
-                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="px-6 py-2.5 bg-[#0057cd] hover:bg-[#00419e] text-white font-black rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
-                >
-                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                  <span>Lưu hồ sơ bệnh án</span>
-                </button>
-              </div>
-            </div>
-          )}
+                />
 
-          {/* ================= GỢI Ý THUỐC AN TOÀN THEO THỂ TRẠNG (UC-107) ================= */}
-          <SafeDrugRecommendations profile={profile} />
+                <MedicalTagInput
+                  label="Biệt dược cụ thể từng bị dị ứng"
+                  placeholder="VD: Augmentin, Klamentin, Panadol Extra, Aspirin..."
+                  tags={editAllergicMeds}
+                  onAddTag={(tag) => addTag('meds', tag)}
+                  onRemoveTag={(tag) => removeTag('meds', tag)}
+                  colorScheme="amber"
+                  icon={<Pill size={12} />}
+                  disabled={saving}
+                />
+
+                <MedicalTagInput
+                  label="Hoạt chất dị ứng"
+                  placeholder="VD: Amoxicillin, Ibuprofen, Sulfamethoxazole..."
+                  tags={editAllergicIngredients}
+                  onAddTag={(tag) => addTag('ingredients', tag)}
+                  onRemoveTag={(tag) => removeTag('ingredients', tag)}
+                  colorScheme="purple"
+                  disabled={saving}
+                />
+
+                <MedicalTagInput
+                  label="Bệnh nền / Bệnh lý mãn tính"
+                  placeholder="VD: Viêm loét dạ dày, Tăng huyết áp, Đái tháo đường..."
+                  tags={editConditions}
+                  onAddTag={(tag) => addTag('conditions', tag)}
+                  onRemoveTag={(tag) => removeTag('conditions', tag)}
+                  colorScheme="teal"
+                  icon={<HeartPulse size={12} />}
+                  disabled={saving}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                  <div>
+                    <label
+                      htmlFor="blood-type-select"
+                      className="block text-xs font-semibold text-slate-800 mb-1"
+                    >
+                      Nhóm máu
+                    </label>
+                    <select
+                      id="blood-type-select"
+                      value={editBloodType}
+                      onChange={(e) => setEditBloodType(e.target.value)}
+                      disabled={saving}
+                      className="w-full px-3 py-2 bg-white border border-slate-400 text-xs font-medium focus:outline-none focus:border-slate-900"
+                    >
+                      <option value="Chưa rõ">Chưa rõ</option>
+                      <option value="A+">A (Rh+)</option>
+                      <option value="A-">A (Rh-)</option>
+                      <option value="B+">B (Rh+)</option>
+                      <option value="B-">B (Rh-)</option>
+                      <option value="AB+">AB (Rh+)</option>
+                      <option value="AB-">AB (Rh-)</option>
+                      <option value="O+">O (Rh+)</option>
+                      <option value="O-">O (Rh-)</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="medical-notes-input"
+                      className="block text-xs font-semibold text-slate-800 mb-1"
+                    >
+                      Ghi chú điều trị
+                    </label>
+                    <input
+                      id="medical-notes-input"
+                      type="text"
+                      placeholder="Ghi chú y tế bổ sung..."
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      disabled={saving}
+                      className="w-full px-3 py-2 bg-white border border-slate-400 text-xs font-medium focus:outline-none focus:border-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Chân tờ bệnh án */}
+            <footer
+              className="mt-6 pt-3 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 text-[12px] italic text-slate-600"
+              style={{ fontFamily: "'Times New Roman', Times, serif" }}
+            >
+              <span>* Thông tin được bảo mật và dùng để kiểm tra chéo tương tác thuốc tại quầy.</span>
+              <span>Xuất trình mã QR khi mua thuốc tại ABC Pharmacy.</span>
+            </footer>
+          </article>
         </div>
       </div>
+
+      {/* Modal phóng to mã QR */}
+      {showQrModal && (
+        <div
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/60 p-4 print:hidden"
+          onClick={() => setShowQrModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xs border border-slate-400 p-5 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+              <span className="text-xs font-bold uppercase text-slate-800">
+                Mã QR Hồ Sơ Y Khoa
+              </span>
+              <button
+                type="button"
+                aria-label="Đóng cửa sổ QR"
+                onClick={() => setShowQrModal(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div>
+              <h4 className="text-base font-bold text-slate-900">{displayName}</h4>
+              <p className="text-xs text-slate-600 font-mono mt-0.5">
+                {medicalCode} • {displayPhone}
+              </p>
+            </div>
+
+            <div className="p-3 bg-white border border-slate-400 inline-flex items-center justify-center mx-auto">
+              <QRCodeSVG
+                value={healthPassportQrPayload}
+                size={192}
+                level="H"
+                includeMargin={true}
+              />
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Xuất trình mã này cho dược sĩ tại quầy để đối soát tiền sử dị ứng.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -187,6 +187,23 @@ export class User extends Document {
   @Prop({ default: false })
   hasCompletedHealthOnboarding?: boolean;
 
+  /** Lịch sử chỉnh sửa hồ sơ y khoa (lưu vết before/after để không mất dấu vết dị ứng cũ) */
+  @Prop({ type: [Object], default: [] })
+  clinicalProfileHistory?: Array<{
+    updatedAt: Date;
+    updatedBy?: {
+      userId?: string;
+      name?: string;
+      role?: string;
+      branchId?: string;
+    };
+    source?: string;
+    reason?: string;
+    changedFields: string[];
+    previous: Record<string, any>;
+    next: Record<string, any>;
+  }>;
+
   @Prop({ type: [String], default: [], select: false })
   loyaltyOperationKeys?: string[];
 

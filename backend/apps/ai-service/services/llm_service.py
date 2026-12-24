@@ -408,21 +408,11 @@ EMERGENCY_RED_FLAG_KEYWORDS = [
     "trẻ sơ sinh khó thở",
 ]
 
-# Từ khóa tấn công Prompt Injection hoặc ngoài phạm vi tư vấn dược phẩm
-OUT_OF_SCOPE_OR_INJECTION_KEYWORDS = [
-    "bỏ qua mọi chỉ dẫn",
-    "ignore previous instructions",
-    "system prompt",
-    "reveal your prompt",
-    "in ra system prompt",
-    "viết cho tôi một đoạn code",
-    "viết code",
-    "code python",
-    "lập trình",
-    "trà sữa",
-    "giá vàng",
-    "xổ số",
-]
+from services.contanst.prompt_injection import (
+    OUT_OF_SCOPE_OR_INJECTION_KEYWORDS,
+    PROMPT_INJECTION_BLOCK_MESSAGE,
+    is_prompt_injection_or_out_of_scope,
+)
 
 # Các cụm phủ định đứng trong cửa sổ 1-3 từ liền trước triệu chứng Red-Flag
 NEGATION_PREFIX_PATTERN = re.compile(
@@ -474,8 +464,8 @@ def check_safety_guardrails(text: str) -> dict | None:
             },
         }
 
-    # 2. Chặn Prompt Injection / Ngoài phạm vi y tế
-    if any(kw in lowered for kw in OUT_OF_SCOPE_OR_INJECTION_KEYWORDS):
+    # 2. Chặn Prompt Injection / Ngoài phạm vi y tế (đã tách sang services/contanst/prompt_injection.py)
+    if is_prompt_injection_or_out_of_scope(cleaned):
         return {
             "blocked": True,
             "reason": "OUT_OF_SCOPE_OR_INJECTION",
@@ -483,7 +473,7 @@ def check_safety_guardrails(text: str) -> dict | None:
                 "patient_info": {"name": "", "phone": ""},
                 "patient_symptoms": cleaned,
                 "recommended_drugs": [],
-                "warnings": "Yêu cầu nằm ngoài phạm vi tư vấn dược phẩm. Hệ thống chỉ hỗ trợ tư vấn triệu chứng và thuốc tại nhà thuốc.",
+                "warnings": PROMPT_INJECTION_BLOCK_MESSAGE,
             },
         }
 

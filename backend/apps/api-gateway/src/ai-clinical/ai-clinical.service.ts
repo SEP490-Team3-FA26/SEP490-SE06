@@ -17,6 +17,8 @@ import { S3StorageService } from '../storage/s3-storage.service';
 @Injectable()
 export class AiClinicalService {
   private readonly logger = new Logger(AiClinicalService.name);
+  // Thời hạn tối đa của mỗi lần ký SigV4 (7 ngày); hệ thống luôn ký lại khi GET nên link không bao giờ hết hạn
+  private readonly PRESIGNED_URL_TTL_SECONDS = 86400 * 7;
 
   constructor(
     @InjectModel(PrescriptionOcrLog.name)
@@ -46,27 +48,111 @@ export class AiClinicalService {
   }
 
   /**
-   * Lưu trữ file lên S3 Cloud Storage (Tuyệt đối CẤM fallback về lưu file cục bộ trên ổ đĩa)
+   * Trích xuất S3/MinIO object key từ chuỗi key thuần hoặc URL presigned cũ đã lưu trong MongoDB.
+   * Giúp tương thích ngược 100% với các bản ghi lịch sử cũ đang lưu URL hết hạn.
+   */
+  extractStorageKey(value?: string | null): string | null {
+    if (!value || typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    // Trường hợp bản ghi mới chỉ lưu object key thuần (ví dụ: uploads/ocr/2026-12-22/uuid.png)
+    if (trimmed.startsWith('uploads/')) {
+      return trimmed.split('?')[0];
+    }
+
+    // Trường hợp bản ghi cũ lưu full presigned URL (hỗ trợ cả path-style MinIO và virtual-hosted AWS S3)
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        const parsed = new URL(trimmed);
+        const decodedPath = decodeURIComponent(parsed.pathname);
+        const match = decodedPath.match(/(uploads\/(?:ocr|audio)\/.+)$/i);
+        return match ? match[1] : null;
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Ký lại presigned URL mới từ object key hoặc URL cũ để link ảnh/ghi âm luôn truy cập được.
+   */
+  async refreshSignedUrl(value?: string | null): Promise<string> {
+    if (!value || typeof value !== 'string') {
+      return '';
+    }
+    const key = this.extractStorageKey(value);
+    if (!key) {
+      return value;
+    }
+    try {
+      return await this.s3Storage.getPresignedUrl(
+        key,
+        this.PRESIGNED_URL_TTL_SECONDS,
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Không thể ký lại URL cho key ${key} (${err.message}). Giữ nguyên giá trị cũ.`,
+      );
+      return value;
+    }
+  }
+
+  /**
+   * Chuẩn hóa và ký lại toàn bộ imageUrls của bản ghi OCR trước khi trả về client.
+   */
+  private async refreshOcrLogMedia(log: any): Promise<any> {
+    if (!log) return log;
+    const plain = typeof log.toObject === 'function' ? log.toObject() : { ...log };
+    if (Array.isArray(plain.imageUrls) && plain.imageUrls.length > 0) {
+      plain.imageUrls = await Promise.all(
+        plain.imageUrls.map((url: string) => this.refreshSignedUrl(url)),
+      );
+    }
+    return plain;
+  }
+
+  /**
+   * Chuẩn hóa và ký lại audioUrl của bản ghi tư vấn giọng nói trước khi trả về client.
+   */
+  private async refreshConsultationMedia(record: any): Promise<any> {
+    if (!record) return record;
+    const plain =
+      typeof record.toObject === 'function' ? record.toObject() : { ...record };
+    if (plain.audioUrl) {
+      plain.audioUrl = await this.refreshSignedUrl(plain.audioUrl);
+    }
+    return plain;
+  }
+
+  /**
+   * Lưu trữ file lên S3 Cloud Storage và trả về object key lâu dài (không lưu presigned URL hết hạn vào DB).
+   * Tuyệt đối CẤM fallback về lưu file cục bộ trên ổ đĩa.
    */
   async saveUploadedFiles(
     files: Express.Multer.File[],
     subDir: 'ocr' | 'audio',
   ): Promise<string[]> {
-    const savedUrls: string[] = [];
+    const savedKeys: string[] = [];
     for (const file of files) {
       try {
         const { key } = await this.s3Storage.uploadImage(file, `uploads/${subDir}`);
-        const presigned = await this.s3Storage.getPresignedUrl(key, 86400 * 7);
-        savedUrls.push(presigned);
+        savedKeys.push(key);
       } catch (err: any) {
         // Tuân thủ quy định dự án: Tuyệt đối CẤM lưu file vật lý vào ổ đĩa cục bộ
         this.logger.warn(
           `S3 upload không khả dụng (${err.message}). Bỏ qua lưu trữ cục bộ, xử lý file hoàn toàn trong bộ nhớ RAM.`,
         );
-        savedUrls.push('');
+        savedKeys.push('');
       }
     }
-    return savedUrls;
+    return savedKeys;
   }
 
   // =========================================================================
@@ -178,10 +264,14 @@ export class AiClinicalService {
       { upsert: true, new: true },
     );
 
+    const freshImageUrls = await Promise.all(
+      imageUrls.map((key) => this.refreshSignedUrl(key)),
+    );
+
     return {
       ...aiResponseData,
       scan_id: ocrRecord?.scanId || effectiveScanId,
-      image_urls: imageUrls,
+      image_urls: freshImageUrls,
       saved_log_id: ocrRecord?._id,
     };
   }
@@ -224,9 +314,13 @@ export class AiClinicalService {
       this.ocrLogModel.countDocuments(filter).exec(),
     ]);
 
+    const refreshedData = await Promise.all(
+      data.map((item) => this.refreshOcrLogMedia(item)),
+    );
+
     return {
       success: true,
-      data,
+      data: refreshedData,
       pagination: {
         total,
         page,
@@ -241,7 +335,7 @@ export class AiClinicalService {
     if (!log) {
       throw new NotFoundException(`OCR scan ${scanId} not found`);
     }
-    return { success: true, data: log };
+    return { success: true, data: await this.refreshOcrLogMedia(log) };
   }
 
   async saveOcrAdjustment(
@@ -284,7 +378,7 @@ export class AiClinicalService {
     return {
       success: true,
       message: 'OCR adjustment saved successfully',
-      data: log,
+      data: await this.refreshOcrLogMedia(log),
     };
   }
 
@@ -381,10 +475,12 @@ export class AiClinicalService {
 
     await consultRecord.save();
 
+    const freshAudioUrl = await this.refreshSignedUrl(audioUrl);
+
     return {
       success: true,
       consultationId,
-      audioUrl,
+      audioUrl: freshAudioUrl,
       transcribed_text: aiResponseData.transcribed_text || consultRecord.transcription || '',
       prescription: aiResponseData.prescription || consultRecord.aiOriginalSuggestion || { recommended_drugs: [] },
       aiSuggestion: consultRecord.aiOriginalSuggestion,
@@ -464,9 +560,13 @@ export class AiClinicalService {
       this.consultRecordModel.countDocuments(filter).exec(),
     ]);
 
+    const refreshedData = await Promise.all(
+      data.map((item) => this.refreshConsultationMedia(item)),
+    );
+
     return {
       success: true,
-      data,
+      data: refreshedData,
       pagination: {
         total,
         page,
@@ -484,7 +584,7 @@ export class AiClinicalService {
     if (!record) {
       throw new NotFoundException(`Consultation record ${id} not found`);
     }
-    return { success: true, data: record };
+    return { success: true, data: await this.refreshConsultationMedia(record) };
   }
 
   async confirmConsultationDecision(
@@ -530,7 +630,7 @@ export class AiClinicalService {
     return {
       success: true,
       message: 'Pharmacist consultation decision confirmed and recorded',
-      data: record,
+      data: await this.refreshConsultationMedia(record),
     };
   }
 }

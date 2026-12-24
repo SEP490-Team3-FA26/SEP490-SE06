@@ -331,8 +331,6 @@ def main(recreate: bool = False, limit_records: Optional[int] = None):
         qdrant.delete_collection(collection_name)
         exists = False
 
-f
-
     print("Bắt đầu quá trình đồng bộ thuốc từ MongoDB sang Qdrant theo lô...")
     # Cohere Embed v2 chấp nhận tối đa 96 text trong 1 request
     batch_size = 90

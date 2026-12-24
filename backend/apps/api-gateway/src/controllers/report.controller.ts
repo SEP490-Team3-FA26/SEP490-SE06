@@ -32,6 +32,7 @@ import {
 import { randomUUID } from "crypto";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
+import { getInventoryStatsWithCache } from "../common/inventory-stats-cache.helper";
 
 @ApiTags("📊 Reports")
 @ApiBearerAuth()
@@ -111,7 +112,9 @@ export class ReportController implements OnModuleInit {
           date: reportDate,
           summaryOnly: true,
         }),
-        sendKafkaMessage(this.inventoryClient, "inventory.medicine.stats", {
+        getInventoryStatsWithCache({
+          inventoryClient: this.inventoryClient,
+          cacheManager: this.cacheManager,
           branchId: targetBranchId,
         }),
       ]);

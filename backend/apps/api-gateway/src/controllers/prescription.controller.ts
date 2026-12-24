@@ -1140,15 +1140,23 @@ export class PrescriptionController implements OnModuleInit {
   async getAdminTokenUsageSummary(@Query("days") days?: string) {
     const safeDays = days && Number.isFinite(Number(days)) ? Math.max(1, Math.min(365, Math.floor(Number(days)))) : 30;
     const aiServiceHost = this.getAiServiceHost();
-    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/summary?days=${safeDays}`, {
-      method: "GET",
-      headers: this.getInternalHeaders(false),
-    });
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new HttpException(`Lỗi lấy thống kê Token AI: ${errText}`, response.status);
+    try {
+      const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/summary?days=${safeDays}`, {
+        method: "GET",
+        headers: this.getInternalHeaders(false),
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new HttpException(`Lỗi lấy thống kê Token AI: ${errText}`, response.status);
+      }
+      return await response.json();
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        `Không thể kết nối AI Service để lấy thống kê Token: ${error instanceof Error ? error.message : String(error)}`,
+        HttpStatus.BAD_GATEWAY,
+      );
     }
-    return await response.json();
   }
 
   @Get("admin/token-usage/logs")
@@ -1167,15 +1175,23 @@ export class PrescriptionController implements OnModuleInit {
     if (userId) params.set("user_id", userId.trim());
 
     const aiServiceHost = this.getAiServiceHost();
-    const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/logs?${params.toString()}`, {
-      method: "GET",
-      headers: this.getInternalHeaders(false),
-    });
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new HttpException(`Lỗi lấy nhật ký Token AI: ${errText}`, response.status);
+    try {
+      const response = await fetch(`${aiServiceHost}/api/ai/admin/token-usage/logs?${params.toString()}`, {
+        method: "GET",
+        headers: this.getInternalHeaders(false),
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new HttpException(`Lỗi lấy nhật ký Token AI: ${errText}`, response.status);
+      }
+      return await response.json();
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        `Không thể kết nối AI Service để lấy nhật ký Token: ${error instanceof Error ? error.message : String(error)}`,
+        HttpStatus.BAD_GATEWAY,
+      );
     }
-    return await response.json();
   }
 
   @Get("admin/token-usage/live-quota")
