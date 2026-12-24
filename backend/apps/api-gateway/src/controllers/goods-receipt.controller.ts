@@ -479,15 +479,133 @@ export class GoodsReceiptController implements OnModuleInit {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.inspection.list', {});
   }
 
-    // Đồng bộ kết quả kiểm đếm Mobile cho đơn PO (Lưu trữ Redis Server & phát WebSocket đa thiết bị)
+  // Đồng bộ kết quả kiểm đếm Mobile cho đơn PO (Lưu trữ Redis Server & phát SSE/WebSocket tên cố định đa thiết bị)
   @Post('po-inspections/:poId')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('warehouse', 'admin')
   async savePoMobileInspection(@Param('poId') poId: string, @Body() dto: SavePoInspectionDto) {
-    const key = `po_inspection:${poId}`;
+    const cleanPoId = String(poId || '').trim();
+    const key = `po_inspection:${cleanPoId}`;
+    // Lưu nguyên dto để giữ tương thích 100% với contract cũ (và test suite CI)
     await this.cacheManager.set(key, dto, 86400000); // 24 giờ
-    this.websocketGateway.server?.emit(`po_inspection_updated:${poId}`, dto);
+    // Phát cả event động (tương thích cũ) lẫn event tên cố định (để EventSource/SSE trình duyệt bắt realtime)
+    const server = this.websocketGateway?.server;
+    const eventPayload = { ...dto, poId: cleanPoId };
+    server?.emit?.(`po_inspection_updated:${cleanPoId}`, dto);
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_inspection_updated', eventPayload);
+      server.to('admin').emit('po_inspection_updated', eventPayload);
+    }
     return { success: true, message: 'Đã lưu kết quả kiểm đếm PO vào máy chủ thành công', data: dto };
+  }
+
+  // Tiếp nhận ảnh chụp trực tiếp từ Mobile -> chạy AI đếm hộp -> đẩy thẳng lên Web qua SSE realtime
+  @Post('po-inspections/:poId/photo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('warehouse', 'admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  async uploadPoMobilePhotoAndCount(
+    @Param('poId') poId: string,
+    @UploadedFile() file?: Express.Multer.File,
+    @Body('medicineId') medicineId?: string,
+    @Body('itemId') itemId?: string,
+    @Body('medicineName') medicineName?: string,
+  ) {
+    const cleanPoId = String(poId || '').trim();
+    if (!cleanPoId) {
+      throw new BadRequestException('Mã đơn PO không hợp lệ.');
+    }
+    if (!file?.size || !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('Vui lòng chụp hoặc tải ảnh JPEG, PNG, WEBP hợp lệ.');
+    }
+
+    // 1. Chạy AI đếm hộp (ưu tiên ai-service nội bộ -> fallback Roboflow Cloud trực tiếp)
+    let countResult: any = null;
+    const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || 'wdp301-super-secret-key-change-in-production';
+    const aiUrl = process.env.AI_SERVICE_URL || 'http://ai-service:8000';
+    try {
+      const formData = new FormData();
+      formData.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname || 'mobile_photo.jpg');
+      const response = await fetch(aiUrl + '/api/ai/vision/count-boxes', {
+        method: 'POST',
+        headers: { 'X-Internal-Token': internalToken },
+        body: formData,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        countResult = await response.json();
+      }
+    } catch (_) {
+      // Fallback sang Roboflow Cloud bên dưới
+    }
+
+    if (!countResult) {
+      try {
+        countResult = await this.processWithRoboflowDirectly(file.buffer);
+      } catch (_) {
+        countResult = null;
+      }
+    }
+
+    // 2. Tạo DataURL gọn để Web hiển thị ngay ảnh gốc nếu chưa có annotatedImage (tránh lỗi vượt quá dung lượng gói SSE)
+    const imageBase64 = file.buffer.length <= 2.5 * 1024 * 1024
+      ? `data:${file.mimetype};base64,${file.buffer.toString('base64')}`
+      : undefined;
+
+    const detectedCount = countResult && Number.isFinite(Number(countResult.detectedCount))
+      ? Number(countResult.detectedCount)
+      : undefined;
+
+    const eventPayload = {
+      poId: cleanPoId,
+      medicineId: medicineId || itemId || '',
+      itemId: itemId || medicineId || '',
+      medicineName: medicineName || '',
+      detectedCount,
+      confidence: countResult?.confidence ?? undefined,
+      boxes: Array.isArray(countResult?.boxes) ? countResult.boxes : [],
+      annotatedImage: countResult?.annotatedImage || undefined,
+      imageDataUrl: imageBase64,
+      uploadedAt: new Date().toISOString(),
+    };
+
+    // 3. Gộp kết quả đếm mới nhất vào cache Redis po_inspection:${poId} để Web mở sau vẫn kéo được số lượng
+    if (detectedCount !== undefined && eventPayload.medicineId) {
+      const key = `po_inspection:${cleanPoId}`;
+      const existing: any = (await this.cacheManager.get(key)) || { poId: cleanPoId, status: 'INSPECTING', items: [] };
+      const items = Array.isArray(existing.items) ? [...existing.items] : [];
+      const targetId = String(eventPayload.medicineId);
+      const idx = items.findIndex((it: any) => String(it._id || it.medicineId) === targetId);
+      if (idx >= 0) {
+        items[idx] = { ...items[idx], actualQty: detectedCount, aiCountedQty: detectedCount };
+      } else {
+        items.push({
+          _id: targetId,
+          medicineId: targetId,
+          medicineName: eventPayload.medicineName,
+          actualQty: detectedCount,
+          aiCountedQty: detectedCount,
+        });
+      }
+      await this.cacheManager.set(key, { ...existing, poId: cleanPoId, items, updatedAt: eventPayload.uploadedAt }, 86400000);
+    }
+
+    // 4. Đẩy ảnh + kết quả đếm realtime lên Web qua SSE/WebSocket
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_inspection_photo', eventPayload);
+      server.to('admin').emit('po_inspection_photo', eventPayload);
+    } else {
+      server?.emit?.('po_inspection_photo', eventPayload);
+    }
+
+    return {
+      success: true,
+      message: detectedCount !== undefined
+        ? `Đã gửi ảnh lên máy tính và AI đếm được ${detectedCount} hộp!`
+        : 'Đã gửi ảnh lên máy tính! Vui lòng kiểm tra trên Web.',
+      ...eventPayload,
+    };
   }
 
   // Lấy kết quả kiểm đếm Mobile cho đơn PO từ máy tính kho
@@ -495,7 +613,7 @@ export class GoodsReceiptController implements OnModuleInit {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('warehouse', 'admin')
   async getPoMobileInspection(@Param('poId') poId: string) {
-    const key = `po_inspection:${poId}`;
+    const key = `po_inspection:${String(poId || '').trim()}`;
     const data = await this.cacheManager.get(key);
     if (!data) {
       return { success: false, message: 'Chưa có dữ liệu kiểm đếm Mobile cho đơn PO này.' };
