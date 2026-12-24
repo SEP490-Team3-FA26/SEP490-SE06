@@ -355,8 +355,13 @@ export class MedicineService implements OnModuleInit {
       const actualId = medicine._id.toString();
       this.logger.debug(`[getMedicineById] Found medicine: "${medicine.name}" (ID: ${actualId})`);
 
-      // Lấy danh sách lô hàng khả dụng
-      const batches = await this.batchModel.find({ medicineId: actualId, status: 'ACTIVE', stock: { $gt: 0 } }).exec();
+      // Chỉ lấy danh sách lô hàng khả dụng tại Kho Tổng (tránh cộng nhầm lô chi nhánh)
+      const batches = await this.batchModel.find({
+        branchId: { $in: ['CENTRAL_WH', null, ''] },
+        medicineId: actualId,
+        status: 'ACTIVE',
+        stock: { $gt: 0 },
+      }).exec();
       const totalStock = batches.reduce((sum, b) => sum + b.stock, 0);
       this.logger.debug(`[getMedicineById] Found ${batches.length} active batches. Total stock: ${totalStock}`);
 
@@ -1453,7 +1458,16 @@ export class MedicineService implements OnModuleInit {
       const effectiveBranchId = batch.branchId || data.branchId || 'CENTRAL_WH';
 
       if (action === 'DISPOSE') {
-        const actualDeduct = Math.min(batch.stock, quantity);
+        // Không được phép xuất hủy phần hàng đang giữ chỗ trong giỏ Tote (reservedQty)
+        const reservedQty = isBranchBatch ? 0 : Math.max(0, Number(batch.reservedQty || 0));
+        const availableForDispose = Math.max(0, Number(batch.stock || 0) - reservedQty);
+        if (availableForDispose <= 0 && Number(batch.stock || 0) > 0 && reservedQty > 0) {
+          throw new RpcException({
+            statusCode: 409,
+            message: `Lô ${batch.batchNo} đang có ${reservedQty} đơn vị được giữ chỗ trên phiếu xuất. Vui lòng trả hàng về khay trước khi xuất hủy.`,
+          });
+        }
+        const actualDeduct = Math.min(availableForDispose, quantity);
         if (actualDeduct <= 0) {
           throw new RpcException('Số lượng hủy không hợp lệ hoặc lô hàng đã hết');
         }
@@ -1509,7 +1523,16 @@ export class MedicineService implements OnModuleInit {
         };
 
       } else if (action === 'RETURN_SUPPLIER') {
-        const actualDeduct = Math.min(batch.stock, quantity);
+        // Không được phép xuất trả nhà cung cấp phần hàng đang giữ chỗ trong giỏ Tote (reservedQty)
+        const reservedQty = isBranchBatch ? 0 : Math.max(0, Number(batch.reservedQty || 0));
+        const availableForReturn = Math.max(0, Number(batch.stock || 0) - reservedQty);
+        if (availableForReturn <= 0 && Number(batch.stock || 0) > 0 && reservedQty > 0) {
+          throw new RpcException({
+            statusCode: 409,
+            message: `Lô ${batch.batchNo} đang có ${reservedQty} đơn vị được giữ chỗ trên phiếu xuất. Vui lòng trả hàng về khay trước khi trả nhà cung cấp.`,
+          });
+        }
+        const actualDeduct = Math.min(availableForReturn, quantity);
         if (actualDeduct <= 0) {
           throw new RpcException('Số lượng trả hàng không hợp lệ hoặc lô hàng đã hết');
         }
@@ -1940,6 +1963,23 @@ export class MedicineService implements OnModuleInit {
   }
 
   private async executeCompleteInventoryCheck(id: string, branchId = 'CENTRAL_WH', approvedBy?: string, session?: ClientSession) {
+    const normalizedBranch = this.normalizeBranchCode(branchId);
+    // Quy tắc kiểm kê định kỳ Kho Tổng: Chặn hoàn tất kiểm kê nếu có phiếu xuất đang PICKING hoặc STAGED
+    if (normalizedBranch === 'CENTRAL_WH' && this.dispatchOrderModel) {
+      const blockingQ = this.dispatchOrderModel
+        .find({ status: { $in: ['PICKING', 'STAGED'] } })
+        .select('dispatchCode status');
+      if (session) blockingQ.session(session);
+      const blockingOrders = await blockingQ.lean().exec();
+      if (blockingOrders.length > 0) {
+        const codes = blockingOrders.map((o: any) => `${o.dispatchCode} (${o.status})`).join(', ');
+        throw new RpcException({
+          statusCode: 409,
+          message: `Không thể hoàn tất kiểm kê Kho Tổng khi vẫn còn phiếu xuất đang nhặt hoặc tập kết ngoài khay: ${codes}.`,
+        });
+      }
+    }
+
     const query = this.checkModel.findOne({
       _id: id, ...this.inventoryCheckBranchFilter(branchId),
     });
@@ -1964,6 +2004,13 @@ export class MedicineService implements OnModuleInit {
       }
       if (batch.stock !== item.systemStock || batch.status === 'DISPOSED') {
         throw new RpcException({ message: `Tồn lô ${batch.batchNo} đã thay đổi. Vui lòng kiểm kê lại.`, statusCode: 409 });
+      }
+      const batchReservedQty = normalizedBranch === 'CENTRAL_WH' ? Math.max(0, Number((batch as any).reservedQty || 0)) : 0;
+      if (item.actualStock < batchReservedQty) {
+        throw new RpcException({
+          statusCode: 409,
+          message: `Không thể điều chỉnh tồn lô ${batch.batchNo} xuống ${item.actualStock} vì đang có ${batchReservedQty} đơn vị được giữ chỗ trong giỏ xuất kho.`,
+        });
       }
       seen.add(batchId);
       if (item.actualStock === item.systemStock) continue;
@@ -3464,16 +3511,57 @@ export class MedicineService implements OnModuleInit {
         medicineId: { $in: allMedIds },
         branchId: 'CENTRAL_WH',
         status: { $nin: ['DELETED', 'REMOVED', 'DISPOSED'] },
-      }, { medicineId: 1, location: 1, batchNo: 1, stock: 1, status: 1, expDate: 1 }).lean().exec();
+      }, { medicineId: 1, location: 1, batchNo: 1, stock: 1, status: 1, expDate: 1 }).limit(2000).lean().exec();
       const now = new Date();
       // Chỉ cộng vào tồn khả dụng các lô không bị cách ly và chưa hết hạn
       const isUsableBatch = (b: any) =>
         b?.status !== 'QUARANTINED' && (!b?.expDate || new Date(b.expDate) >= now);
 
+      // Gom nhóm tọa độ các ô Khu Dự Trữ (RESERVE) đang có tồn khả dụng, sắp xếp ưu tiên theo FEFO
+      const buildReserveLocations = (usableReserveList: any[]) => {
+        const sorted = [...usableReserveList]
+          .filter(b => (b.stock || 0) > 0)
+          .sort((a, b) => {
+            const ta = a.expDate ? new Date(a.expDate).getTime() : Number.MAX_SAFE_INTEGER;
+            const tb = b.expDate ? new Date(b.expDate).getTime() : Number.MAX_SAFE_INTEGER;
+            return ta - tb;
+          });
+        const binMap = new Map<string, {
+          zone: string;
+          rack: string;
+          shelf: number;
+          bin: number;
+          stock: number;
+          batchCount: number;
+          nearestExpDate: Date | null;
+          targetId: string;
+        }>();
+        for (const b of sorted) {
+          const rack = String(b.location?.rack || 'RES1');
+          const shelf = Number(b.location?.shelf || 1);
+          const bin = Number(b.location?.bin || 1);
+          const key = `${rack}-${shelf}-${bin}`;
+          const existing = binMap.get(key) || {
+            zone: 'RESERVE',
+            rack,
+            shelf,
+            bin,
+            stock: 0,
+            batchCount: 0,
+            nearestExpDate: b.expDate ? new Date(b.expDate) : null,
+            targetId: `bin-RESERVE-${rack}-${shelf}-${bin}`,
+          };
+          existing.stock += Number(b.stock || 0);
+          existing.batchCount += 1;
+          binMap.set(key, existing);
+        }
+        return Array.from(binMap.values());
+      };
+
       // 2. Lấy vị trí cố định từ medicinelocations (960 thùng chuẩn GSP)
       const fixedLocations = await this.locationModel.find({
         medicineId: { $in: allMedIds }
-      }).lean().exec();
+      }).limit(100).lean().exec();
 
       const fixedLocMap = new Map<string, any>();
       for (const fl of fixedLocations) {
@@ -3515,6 +3603,7 @@ export class MedicineService implements OnModuleInit {
           const physicalStock =
             mainBatches.reduce((acc, b) => acc + (b.stock || 0), 0) +
             reserveBatches.reduce((acc, b) => acc + (b.stock || 0), 0);
+          const reserveLocations = buildReserveLocations(usableReserveBatches);
           const targetId = bestBatch.location?.bin
             ? `bin-${bestBatch.location.zone}-${bestBatch.location.rack}-${bestBatch.location.shelf}-${bestBatch.location.bin}`
             : `${bestBatch.location.zone}-${bestBatch.location.rack}-${bestBatch.location.shelf}`;
@@ -3534,11 +3623,16 @@ export class MedicineService implements OnModuleInit {
               physicalStock,
               mainStock,
               reserveStock,
+              reserveLocations,
               status: totalStock > 0 ? (bestBatch.status || 'ACTIVE') : 'OUT_OF_STOCK',
             });
           }
         } else if (fixedLoc) {
-          // Chưa có lô tồn nhưng đã có vị trí quy hoạch cố định trong kho GSP
+          // Ô MAIN cố định hiện không có lô, nhưng vẫn phải kiểm tra tồn ở Khu Dự Trữ (RESERVE) để tránh báo sai hết hàng
+          const usableReserveBatches = reserveBatches.filter(isUsableBatch);
+          const reserveStock = usableReserveBatches.reduce((acc, b) => acc + (b.stock || 0), 0);
+          const physicalStock = reserveBatches.reduce((acc, b) => acc + (b.stock || 0), 0);
+          const reserveLocations = buildReserveLocations(usableReserveBatches);
           const targetId = fixedLoc.bin
             ? `bin-${fixedLoc.zone}-${fixedLoc.rack}-${fixedLoc.shelf}-${fixedLoc.bin}`
             : `${fixedLoc.zone}-${fixedLoc.rack}-${fixedLoc.shelf}`;
@@ -3560,13 +3654,18 @@ export class MedicineService implements OnModuleInit {
                 slotType: 'MAIN'
               },
               targetId,
-              stock: 0,
-              status: 'OUT_OF_STOCK',
+              stock: reserveStock,
+              physicalStock,
+              mainStock: 0,
+              reserveStock,
+              reserveLocations,
+              status: reserveStock > 0 ? 'ACTIVE' : 'OUT_OF_STOCK',
             });
           }
         } else if (reserveBatches.length > 0) {
           // Thuốc nằm trong Khu Lưu Trữ Dự Trữ (RESERVE)
           const usableReserveBatches = reserveBatches.filter(isUsableBatch);
+          const reserveLocations = buildReserveLocations(usableReserveBatches);
           const bestBatch =
             usableReserveBatches.find(b => (b.stock || 0) > 0) ||
             reserveBatches.find(b => (b.stock || 0) > 0) ||
@@ -3590,6 +3689,9 @@ export class MedicineService implements OnModuleInit {
               targetId,
               stock: totalStock,
               physicalStock,
+              mainStock: 0,
+              reserveStock: totalStock,
+              reserveLocations,
               status: totalStock > 0 ? (bestBatch.status || 'ACTIVE') : 'OUT_OF_STOCK',
               isReserve: true
             });
@@ -4364,6 +4466,16 @@ export class MedicineService implements OnModuleInit {
       if (!sourceBatches || sourceBatches.length === 0) {
         this.logger.warn(`[relocateBin] Không tìm thấy lô thuốc nào hợp lệ tại vị trí nguồn`);
         return { success: false, message: 'Không tìm thấy lô thuốc tại vị trí nguồn' };
+      }
+
+      // Chặn dời ô nếu có lô đang được giữ chỗ trong giỏ xuất kho (reservedQty > 0) để tránh lệch QR khay trên Picking List
+      const reservedBatches = sourceBatches.filter((b: any) => Math.max(0, Number(b?.reservedQty || 0)) > 0);
+      if (reservedBatches.length > 0) {
+        const batchList = reservedBatches.map((b: any) => `${b.batchNo} (giữ ${b.reservedQty})`).join(', ');
+        throw new RpcException({
+          statusCode: 409,
+          message: `Không thể dời ô khi các lô sau đang được giữ chỗ trên phiếu xuất kho: ${batchList}. Vui lòng hoàn tất xuất kho hoặc trả hàng về khay trước.`,
+        });
       }
 
       const distinctMedIds = new Set(sourceBatches.map(b => b.medicineId?.toString()).filter(Boolean));
