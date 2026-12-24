@@ -85,6 +85,14 @@ export class User extends Document {
   @Prop({ default: true })
   isActive: boolean;
 
+  /** Số lần đăng nhập sai mật khẩu liên tiếp hiện tại */
+  @Prop({ default: 0 })
+  failedLoginAttempts?: number;
+
+  /** Thời điểm hết hạn khóa tạm tài khoản do đăng nhập sai mật khẩu quá số lần quy định */
+  @Prop({ default: null })
+  lockUntil?: Date | null;
+
   /** Cờ xác nhận người dùng đã xác thực email thành công hay chưa */
   @Prop({ default: false })
   isEmailVerified: boolean;
