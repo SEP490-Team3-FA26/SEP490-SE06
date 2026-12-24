@@ -105,11 +105,19 @@ describe('GoodsReceiptController - Mobile-to-Web PO Inspection SSE Sync', () => 
       );
       expect(res.aiCount).toBe(11);
       expect(cacheStore.get('po_inspection:PO-RFQ-20261206-0001').items[0].actualQty).toBe(11);
+      // SSE phải gọn nhẹ (không nhét base64 ảnh lớn vào dòng SSE) nhưng báo hasPhoto=true
       expect(toEmitMock).toHaveBeenCalledWith('po_inspection_photo', expect.objectContaining({
         poCode: 'PO-RFQ-20261206-0001',
         detectedCount: 11,
         medicineName: 'Viên sủi UPSA-C',
+        hasPhoto: true,
       }));
+      const emittedPayload = toEmitMock.mock.calls[0][1];
+      expect(emittedPayload.imageDataUrl).toBeUndefined();
+      // Ảnh gốc được lấy qua HTTP endpoint riêng
+      const photoRes = await controller.getPoMobileInspectionPhoto('PO-RFQ-20261206-0001');
+      expect(photoRes.success).toBe(true);
+      expect((photoRes.data as any).imageDataUrl).toContain('data:image/jpeg;base64,');
     } finally {
       global.fetch = origFetch;
     }

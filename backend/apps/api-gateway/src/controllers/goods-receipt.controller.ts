@@ -370,7 +370,7 @@ export class GoodsReceiptController implements OnModuleInit {
         ? `data:${params.fileMimetype || 'image/jpeg'};base64,${params.fileBuffer.toString('base64')}`
         : undefined;
 
-      const eventPayload = {
+      const rawEventPayload = {
         poId: rawId,
         poCode: extractedPoCode || rawId,
         medicineId: params.itemId || '',
@@ -384,37 +384,62 @@ export class GoodsReceiptController implements OnModuleInit {
         uploadedAt: new Date().toISOString(),
       };
 
-      // Lưu cache Redis theo cả key gốc lẫn poCode để Web kéo được dù bấm "Đồng Bộ Từ Mobile" sau
-      if (detectedCount !== undefined && (eventPayload.medicineId || eventPayload.medicineName)) {
-        const keysToSave = [...new Set([`po_inspection:${rawId}`, `po_inspection:${extractedPoCode}`])];
+      const hasPhoto = Boolean(rawEventPayload.annotatedImage || rawEventPayload.imageDataUrl);
+      // Gói SSE gọn (< 2KB) để không bị Nginx/Cloudflare cắt/treo kết nối; ảnh lớn lưu riêng trong Redis để Web tải qua HTTP
+      const ssePayload = {
+        poId: rawEventPayload.poId,
+        poCode: rawEventPayload.poCode,
+        medicineId: rawEventPayload.medicineId,
+        itemId: rawEventPayload.itemId,
+        medicineName: rawEventPayload.medicineName,
+        detectedCount: rawEventPayload.detectedCount,
+        confidence: rawEventPayload.confidence,
+        boxes: rawEventPayload.boxes,
+        hasPhoto,
+        uploadedAt: rawEventPayload.uploadedAt,
+      };
+
+      // Lưu cache Redis theo cả key gốc lẫn poCode để Web kéo được dù SSE rớt hoặc mở modal sau
+      const keysToSave = [...new Set([`po_inspection:${rawId}`, `po_inspection:${extractedPoCode}`])];
+      if (hasPhoto) {
+        const photoKeys = [...new Set([`po_inspection_photo:${rawId}`, `po_inspection_photo:${extractedPoCode}`])];
+        for (const pKey of photoKeys) {
+          await this.cacheManager.set(pKey, rawEventPayload, 86400000);
+        }
+      }
+      if (detectedCount !== undefined && (rawEventPayload.medicineId || rawEventPayload.medicineName)) {
         for (const key of keysToSave) {
           const existing: any = (await this.cacheManager.get(key)) || { poId: extractedPoCode, status: 'INSPECTING', items: [] };
           const items = Array.isArray(existing.items) ? [...existing.items] : [];
           const idx = items.findIndex((it: any) =>
-            (eventPayload.medicineId && String(it._id || it.medicineId) === String(eventPayload.medicineId)) ||
-            (eventPayload.medicineName && String(it.medicineName || '').trim().toLowerCase() === eventPayload.medicineName.trim().toLowerCase())
+            (rawEventPayload.medicineId && String(it._id || it.medicineId) === String(rawEventPayload.medicineId)) ||
+            (rawEventPayload.medicineName && String(it.medicineName || '').trim().toLowerCase() === rawEventPayload.medicineName.trim().toLowerCase())
           );
           if (idx >= 0) {
             items[idx] = { ...items[idx], actualQty: detectedCount, aiCountedQty: detectedCount };
           } else {
             items.push({
-              _id: eventPayload.medicineId,
-              medicineId: eventPayload.medicineId,
-              medicineName: eventPayload.medicineName,
+              _id: rawEventPayload.medicineId,
+              medicineId: rawEventPayload.medicineId,
+              medicineName: rawEventPayload.medicineName,
               actualQty: detectedCount,
               aiCountedQty: detectedCount,
             });
           }
-          await this.cacheManager.set(key, { ...existing, poId: extractedPoCode, poCode: extractedPoCode, items }, 86400000);
+          await this.cacheManager.set(
+            key,
+            { ...existing, poId: extractedPoCode, poCode: extractedPoCode, items, lastPhotoAt: rawEventPayload.uploadedAt },
+            86400000,
+          );
         }
       }
 
       const server = this.websocketGateway?.server;
       if (typeof server?.to === 'function') {
-        server.to('warehouse').emit('po_inspection_photo', eventPayload);
-        server.to('admin').emit('po_inspection_photo', eventPayload);
+        server.to('warehouse').emit('po_inspection_photo', ssePayload);
+        server.to('admin').emit('po_inspection_photo', ssePayload);
       } else {
-        server?.emit?.('po_inspection_photo', eventPayload);
+        server?.emit?.('po_inspection_photo', ssePayload);
       }
     } catch (_) {
       // Không làm gián đoạn phản hồi trả về cho Mobile nếu bước phát SSE gặp lỗi
@@ -681,13 +706,28 @@ export class GoodsReceiptController implements OnModuleInit {
       await this.cacheManager.set(key, { ...existing, poId: cleanPoId, items, updatedAt: eventPayload.uploadedAt }, 86400000);
     }
 
-    // 4. Đẩy ảnh + kết quả đếm realtime lên Web qua SSE/WebSocket
+    // 4. Lưu ảnh riêng trong Redis & chỉ phát gói SSE gọn (< 2KB) để không bị Nginx/Cloudflare drop
+    const hasPhoto = Boolean(eventPayload.annotatedImage || eventPayload.imageDataUrl);
+    if (hasPhoto) {
+      await this.cacheManager.set(`po_inspection_photo:${cleanPoId}`, eventPayload, 86400000);
+    }
+    const ssePayload = {
+      poId: eventPayload.poId,
+      medicineId: eventPayload.medicineId,
+      itemId: eventPayload.itemId,
+      medicineName: eventPayload.medicineName,
+      detectedCount: eventPayload.detectedCount,
+      confidence: eventPayload.confidence,
+      boxes: eventPayload.boxes,
+      hasPhoto,
+      uploadedAt: eventPayload.uploadedAt,
+    };
     const server = this.websocketGateway?.server;
     if (typeof server?.to === 'function') {
-      server.to('warehouse').emit('po_inspection_photo', eventPayload);
-      server.to('admin').emit('po_inspection_photo', eventPayload);
+      server.to('warehouse').emit('po_inspection_photo', ssePayload);
+      server.to('admin').emit('po_inspection_photo', ssePayload);
     } else {
-      server?.emit?.('po_inspection_photo', eventPayload);
+      server?.emit?.('po_inspection_photo', ssePayload);
     }
 
     return {
@@ -697,6 +737,19 @@ export class GoodsReceiptController implements OnModuleInit {
         : 'Đã gửi ảnh lên máy tính! Vui lòng kiểm tra trên Web.',
       ...eventPayload,
     };
+  }
+
+  // Lấy ảnh + kết quả AI kiểm đếm gần nhất từ Mobile cho đơn PO qua HTTP thường (tránh nhét base64 lớn vào SSE)
+  @Get('po-inspections/:poId/photo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('warehouse', 'admin')
+  async getPoMobileInspectionPhoto(@Param('poId') poId: string) {
+    const cleanPoId = String(poId || '').trim();
+    const data = await this.cacheManager.get(`po_inspection_photo:${cleanPoId}`);
+    if (!data) {
+      return { success: false, message: 'Chưa có ảnh kiểm đếm Mobile cho đơn PO này.' };
+    }
+    return { success: true, data };
   }
 
   // Lấy kết quả kiểm đếm Mobile cho đơn PO từ máy tính kho

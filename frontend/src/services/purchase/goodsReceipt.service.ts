@@ -109,7 +109,13 @@ export const goodsReceiptService = {
 
   // Lấy kết quả kiểm đếm PO từ máy chủ về máy tính kho
   async getPoInspection(poId: string) {
-    const response = await api.get(`/api/goods-receipts/po-inspections/${poId}`);
+    const response = await api.get(`/api/goods-receipts/po-inspections/${encodeURIComponent(poId)}`);
+    return response.data;
+  },
+
+  // Lấy ảnh + kết quả AI kiểm đếm gần nhất do Mobile gửi lên (tách riêng khỏi SSE để tránh rớt gói lớn)
+  async getPoInspectionPhoto(poId: string) {
+    const response = await api.get(`/api/goods-receipts/po-inspections/${encodeURIComponent(poId)}/photo`);
     return response.data;
   },
 
