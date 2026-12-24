@@ -490,7 +490,9 @@ export class DispatchService {
       query.toBranchId = filter.toBranchId;
     }
     if (filter?.search && filter.search.trim()) {
-      const regex = new RegExp(filter.search.trim(), 'i');
+      // Escape ký tự regex và giới hạn độ dài để chống Regex Injection / ReDoS
+      const escapedSearch = filter.search.trim().slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escapedSearch, 'i');
       query.$or = [
         { dispatchCode: regex },
         { referenceCode: regex },

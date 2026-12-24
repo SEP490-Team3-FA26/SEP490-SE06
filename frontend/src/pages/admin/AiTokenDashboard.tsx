@@ -76,7 +76,8 @@ export function AiTokenDashboard() {
   const [pinging, setPinging] = useState<boolean>(false);
   const [backfilling, setBackfilling] = useState<boolean>(false);
   const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
-  const [realtimeEnabled, setRealtimeEnabled] = useState<boolean>(true);
+  // Tắt tự động đồng bộ mặc định để tránh spam request; chỉ tải lại hoặc ping khi người dùng chủ động bấm
+  const [realtimeEnabled, setRealtimeEnabled] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);

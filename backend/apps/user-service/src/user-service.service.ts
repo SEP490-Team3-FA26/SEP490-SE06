@@ -765,6 +765,9 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       bloodType: user.bloodType || null,
       medicalNotes: user.medicalNotes || null,
       hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding || false,
+      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
+        ? [...user.clinicalProfileHistory].slice(-20).reverse()
+        : [],
     };
   }
 
@@ -796,11 +799,15 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       bloodType: user.bloodType || null,
       medicalNotes: user.medicalNotes || null,
       hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding || false,
+      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
+        ? [...user.clinicalProfileHistory].slice(-20).reverse()
+        : [],
     };
   }
 
   /**
-   * Cập nhật hồ sơ bệnh án, tiền sử dị ứng & bệnh nền (dành cho Khách hàng & Dược sĩ)
+   * Cập nhật hồ sơ bệnh án, tiền sử dị ứng & bệnh nền (dành cho Khách hàng & Dược sĩ).
+   * Tự động lưu lịch sử thay đổi before/after để không bao giờ mất dấu vết dị ứng cũ.
    */
   async updateClinicalProfile(data: {
     phone?: string;
@@ -812,6 +819,14 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     bloodType?: string;
     medicalNotes?: string;
     hasCompletedHealthOnboarding?: boolean;
+    source?: string;
+    reason?: string;
+    updatedBy?: {
+      userId?: string;
+      name?: string;
+      role?: string;
+      branchId?: string;
+    };
   }) {
     this.logger.log(`Cập nhật hồ sơ bệnh án: phone=${data.phone}, userId=${data.userId}`);
     let user;
@@ -825,6 +840,31 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Không tìm thấy hồ sơ người dùng để cập nhật bệnh án', statusCode: 404 };
     }
 
+    // Lưu vết before/after cho từng trường y khoa có thay đổi thực tế
+    const trackedFields = [
+      'allergies',
+      'allergicMedicines',
+      'allergicIngredients',
+      'chronicConditions',
+      'bloodType',
+      'medicalNotes',
+    ] as const;
+
+    const previous: Record<string, any> = {};
+    const next: Record<string, any> = {};
+    const changedFields: string[] = [];
+
+    for (const field of trackedFields) {
+      if (data[field] === undefined) continue;
+      const oldVal = Array.isArray(user[field]) ? [...user[field]] : (user[field] ?? null);
+      const newVal = Array.isArray(data[field]) ? [...(data[field] as string[])] : (data[field] ?? null);
+      if (JSON.stringify(oldVal) !== JSON.stringify(newVal)) {
+        previous[field] = oldVal;
+        next[field] = newVal;
+        changedFields.push(field);
+      }
+    }
+
     // Cập nhật các trường thông tin y khoa nếu có truyền vào
     if (data.allergies !== undefined) user.allergies = data.allergies;
     if (data.allergicMedicines !== undefined) user.allergicMedicines = data.allergicMedicines;
@@ -832,6 +872,23 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     if (data.chronicConditions !== undefined) user.chronicConditions = data.chronicConditions;
     if (data.bloodType !== undefined) user.bloodType = data.bloodType;
     if (data.medicalNotes !== undefined) user.medicalNotes = data.medicalNotes;
+
+    // Ghi thêm bản ghi lịch sử chỉnh sửa (chỉ append, không xóa vết dị ứng cũ)
+    if (changedFields.length > 0) {
+      const existingHistory = Array.isArray(user.clinicalProfileHistory)
+        ? [...user.clinicalProfileHistory]
+        : [];
+      existingHistory.push({
+        updatedAt: new Date(),
+        updatedBy: data.updatedBy || { role: 'unknown' },
+        source: data.source || 'UNKNOWN',
+        reason: data.reason || '',
+        changedFields,
+        previous,
+        next,
+      });
+      user.clinicalProfileHistory = existingHistory;
+    }
     
     // Cập nhật trạng thái hoàn thành onboarding y tế
     if (data.hasCompletedHealthOnboarding !== undefined) {
@@ -855,6 +912,9 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       bloodType: user.bloodType || null,
       medicalNotes: user.medicalNotes || null,
       hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding,
+      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
+        ? [...user.clinicalProfileHistory].slice(-20).reverse()
+        : [],
     };
   }
 

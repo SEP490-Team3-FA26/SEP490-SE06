@@ -839,36 +839,40 @@ export class MedicineService implements OnModuleInit {
             const resJson = await response.json();
             let aiData = resJson.data || [];
 
-            // Áp dụng các bộ lọc nâng cao trực tiếp trên bộ nhớ cho dữ liệu từ AI
+            // Áp dụng các bộ lọc nâng cao trực tiếp trên bộ nhớ cho dữ liệu từ AI (escape regex chống ReDoS)
+            const safeRegex = (raw: string) =>
+              new RegExp(String(raw).slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
             if (targetGroup || minPrice !== undefined || maxPrice !== undefined || flavour || country || brand || indication || brandOrigin) {
               aiData = aiData.filter((med: any) => {
                 if (targetGroup) {
                   const val = med.thong_tin_chi_tiet?.['Đối tượng sử dụng'] || '';
-                  if (!new RegExp(targetGroup, 'i').test(val)) return false;
+                  if (!safeRegex(targetGroup).test(val)) return false;
                 }
                 if (minPrice !== undefined && med.price < minPrice) return false;
                 if (maxPrice !== undefined && med.price > maxPrice) return false;
                 if (flavour) {
                   const val = med.thong_tin_chi_tiet?.['Mùi vị/ Mùi hương'] || '';
-                  if (!new RegExp(flavour, 'i').test(val)) return false;
+                  if (!safeRegex(flavour).test(val)) return false;
                 }
                 if (country) {
                   const val = med.thong_tin_chi_tiet?.['Nước sản xuất'] || '';
-                  if (!new RegExp(country, 'i').test(val)) return false;
+                  if (!safeRegex(country).test(val)) return false;
                 }
                 if (brand) {
                   const val1 = med.manufacturer || '';
                   const val2 = med.thong_tin_chi_tiet?.['Nhà sản xuất'] || '';
-                  if (!new RegExp(brand, 'i').test(val1) && !new RegExp(brand, 'i').test(val2)) return false;
+                  const brandRegex = safeRegex(brand);
+                  if (!brandRegex.test(val1) && !brandRegex.test(val2)) return false;
                 }
                 if (indication) {
                   const val1 = med.cong_dung || '';
                   const val2 = med.thong_tin_chi_tiet?.['Chỉ định'] || '';
-                  if (!new RegExp(indication, 'i').test(val1) && !new RegExp(indication, 'i').test(val2)) return false;
+                  const indicationRegex = safeRegex(indication);
+                  if (!indicationRegex.test(val1) && !indicationRegex.test(val2)) return false;
                 }
                 if (brandOrigin) {
                   const val = med.thong_tin_chi_tiet?.['Xuất xứ thương hiệu'] || '';
-                  if (!new RegExp(brandOrigin, 'i').test(val)) return false;
+                  if (!safeRegex(brandOrigin).test(val)) return false;
                 }
                 return true;
               });

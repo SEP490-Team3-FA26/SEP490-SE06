@@ -605,6 +605,20 @@ def get_token_usage_summary(days: int = 30) -> dict:
     }
 
 
+def _to_json_safe(value):
+    """Chuyển đổi an toàn datetime/ObjectId/dict/list sang kiểu dữ liệu JSON-serializable."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _to_json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_to_json_safe(v) for v in value]
+    # Xử lý an toàn bson.ObjectId hoặc các đối tượng không serialize trực tiếp được
+    if type(value).__name__ == "ObjectId":
+        return str(value)
+    return value
+
+
 def get_token_usage_logs(
     page: int = 1,
     limit: int = 20,
@@ -625,16 +639,14 @@ def get_token_usage_logs(
     if user_id and user_id.strip():
         query["user_id"] = user_id.strip()
 
-    total = col.count_documents(query)
-    skip = (safe_page - 1) * safe_limit
-    cursor = col.find(query, {"_id": 0}).sort("created_at", pymongo.DESCENDING).skip(skip).limit(safe_limit)
-
-    items = []
-    for doc in cursor:
-        created = doc.get("created_at")
-        if isinstance(created, datetime):
-            doc["created_at"] = created.isoformat()
-        items.append(doc)
+    try:
+        total = col.count_documents(query)
+        skip = (safe_page - 1) * safe_limit
+        cursor = col.find(query, {"_id": 0}).sort("created_at", pymongo.DESCENDING).skip(skip).limit(safe_limit)
+        items = [_to_json_safe(doc) for doc in cursor]
+    except Exception as exc:
+        print(f"[TokenUsage] Lỗi truy vấn nhật ký token: {exc}", flush=True)
+        return {"items": [], "total": 0, "page": safe_page, "limit": safe_limit, "total_pages": 0}
 
     total_pages = (total + safe_limit - 1) // safe_limit if total > 0 else 0
     return {

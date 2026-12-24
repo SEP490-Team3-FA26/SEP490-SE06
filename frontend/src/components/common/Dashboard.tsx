@@ -98,13 +98,11 @@ export function DashboardHome() {
       const scopedBranch = role === "admin" || role === "director" || role === "head_branch" ? undefined : branchId;
 
       const [
-        statsData,
         lowStockData,
         expiringData,
         analyticsRes,
         summaryRes,
       ] = await Promise.all([
-        medicineService.getMedicineStats(scopedBranch).catch(() => null),
         medicineService.getLowStockReport(scopedBranch).catch(() => []),
         medicineService.getExpirationReport(scopedBranch).catch(() => []),
         reportService.getRevenueAnalytics({
@@ -115,11 +113,13 @@ export function DashboardHome() {
         reportService.getDashboardSummary(scopedBranch).catch(() => null),
       ]);
 
-      setStats(statsData);
+      const resolvedSummary = summaryRes?.success ? summaryRes.data : summaryRes;
+      // Tái sử dụng inventory từ dashboard/summary để tránh gọi trùng API /api/medicines/stats
+      setStats(resolvedSummary?.inventory || null);
       setLowStockList(Array.isArray(lowStockData) ? lowStockData : lowStockData?.data || []);
       setExpiringList(Array.isArray(expiringData) ? expiringData : expiringData?.data || []);
       setRevenueAnalytics(analyticsRes?.success ? analyticsRes.data : analyticsRes);
-      setSummaryData(summaryRes?.success ? summaryRes.data : summaryRes);
+      setSummaryData(resolvedSummary);
 
       // Tải thêm dữ liệu chuyên biệt theo từng vai trò
       if (role === "admin" || role === "director" || role === "head_branch") {

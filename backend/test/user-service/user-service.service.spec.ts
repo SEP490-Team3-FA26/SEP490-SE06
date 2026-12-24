@@ -112,13 +112,44 @@ describe('UserService - getExportJobStatus', () => {
         expect(res.allergies).toContain('Cephalosporin');
         expect(res.bloodType).toBe('A+');
         expect(res.hasCompletedHealthOnboarding).toBe(true);
+        expect(res.clinicalProfileHistory).toHaveLength(1);
+        expect(res.clinicalProfileHistory[0].changedFields).toEqual(
+          expect.arrayContaining(['allergies', 'chronicConditions', 'bloodType']),
+        );
+        expect(res.clinicalProfileHistory[0].previous.allergies).toEqual(['Penicillin']);
+        expect(res.clinicalProfileHistory[0].next.allergies).toEqual(['Penicillin', 'Cephalosporin']);
+      });
+
+      it('Nên ghi nhận thông tin dược sĩ chỉnh sửa và lý do vào lịch sử hồ sơ y khoa', async () => {
+        const doc = { ...mockUserDoc, clinicalProfileHistory: [] };
+        (mockModel as any).findOne = jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(doc),
+        });
+
+        const res: any = await service.updateClinicalProfile({
+          phone: '0903333444',
+          allergies: ['Penicillin', 'NSAID'],
+          source: 'PHARMACIST_COUNTER',
+          reason: 'Khách khai bổ sung dị ứng NSAID tại quầy',
+          updatedBy: {
+            userId: 'pharm-01',
+            name: 'DS. Lê Hải Yến',
+            role: 'pharmacist',
+            branchId: 'BR-001',
+          },
+        });
+
+        expect(res.clinicalProfileHistory).toHaveLength(1);
+        expect(res.clinicalProfileHistory[0].source).toBe('PHARMACIST_COUNTER');
+        expect(res.clinicalProfileHistory[0].updatedBy.name).toBe('DS. Lê Hải Yến');
+        expect(res.clinicalProfileHistory[0].reason).toBe('Khách khai bổ sung dị ứng NSAID tại quầy');
       });
     });
 
     describe('[Boundary Values] Giá trị biên & Mảng rỗng', () => {
-      it('Nên cập nhật thành công hồ sơ bệnh án với mảng dị ứng rỗng', async () => {
+      it('Nên giữ lại dấu vết dị ứng cũ trong lịch sử khi mảng mới rỗng', async () => {
         (mockModel as any).findById = jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue({ ...mockUserDoc }),
+          exec: jest.fn().mockResolvedValue({ ...mockUserDoc, clinicalProfileHistory: [] }),
         });
 
         const res: any = await service.updateClinicalProfile({
@@ -132,6 +163,23 @@ describe('UserService - getExportJobStatus', () => {
 
         expect(res.allergies).toEqual([]);
         expect(res.hasCompletedHealthOnboarding).toBe(true);
+        expect(res.clinicalProfileHistory).toHaveLength(1);
+        expect(res.clinicalProfileHistory[0].previous.allergies).toEqual(['Penicillin']);
+        expect(res.clinicalProfileHistory[0].next.allergies).toEqual([]);
+      });
+
+      it('Không thêm bản ghi lịch sử trùng khi dữ liệu gửi lên không thay đổi gì', async () => {
+        (mockModel as any).findById = jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ ...mockUserDoc, clinicalProfileHistory: [] }),
+        });
+
+        const res: any = await service.updateClinicalProfile({
+          userId: '507f1f77bcf86cd799439011',
+          allergies: ['Penicillin'],
+          bloodType: 'O+',
+        });
+
+        expect(res.clinicalProfileHistory).toHaveLength(0);
       });
     });
 

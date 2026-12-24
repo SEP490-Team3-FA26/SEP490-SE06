@@ -25,6 +25,7 @@ import {
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
 import { RolesGuard } from "../guards/roles.guard";
 import { Roles } from "../decorators/roles.decorator";
+import { AuditLogAction } from "../decorators/audit-log.decorator";
 import { ApiTags, ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
@@ -230,6 +231,14 @@ export class UserController implements OnModuleInit {
   }
 
   @Put("clinical-safety/me")
+  @AuditLogAction({
+    actionCode: "CLINICAL_PROFILE_SELF_UPDATE",
+    actionName: "Khách hàng tự cập nhật hồ sơ y khoa",
+    module: "Customer",
+    eventType: "UPDATE",
+    severity: "INFO",
+    entityType: "ClinicalProfile",
+  })
   @ApiOperation({
     summary: "Người dùng tự cập nhật hồ sơ bệnh án, tiền sử dị ứng & bệnh nền (hoàn thành Onboarding)",
   })
@@ -244,6 +253,7 @@ export class UserController implements OnModuleInit {
       bloodType?: string;
       medicalNotes?: string;
       hasCompletedHealthOnboarding?: boolean;
+      reason?: string;
     },
   ) {
     return await sendKafkaMessage(this.kafkaClient, "user.clinical_profile.update", {
@@ -255,12 +265,29 @@ export class UserController implements OnModuleInit {
       bloodType: body.bloodType,
       medicalNotes: body.medicalNotes,
       hasCompletedHealthOnboarding: body.hasCompletedHealthOnboarding ?? true,
+      source: "CUSTOMER_SELF",
+      reason: body.reason || "Khách hàng tự cập nhật hồ sơ y khoa",
+      updatedBy: {
+        userId: req.user?.sub,
+        name: req.user?.fullName || req.user?.email || "Khách hàng",
+        role: req.user?.role || "user",
+        branchId: req.user?.branchId,
+      },
     });
   }
 
   @Get("clinical-safety/:phone")
   @UseGuards(RolesGuard)
   @Roles('pharmacist', 'branch', 'head_branch', 'director', 'admin')
+  @AuditLogAction({
+    actionCode: "CLINICAL_PROFILE_READ",
+    actionName: "Xem hồ sơ y khoa khách hàng",
+    module: "Customer",
+    eventType: "READ",
+    severity: "INFO",
+    recordRead: true,
+    entityType: "ClinicalProfile",
+  })
   @ApiOperation({
     summary: "Dược sĩ tra cứu hồ sơ bệnh án & tiền sử dị ứng của khách hàng qua SĐT (MongoDB)",
   })
@@ -273,10 +300,19 @@ export class UserController implements OnModuleInit {
   @Put("clinical-safety/:phone")
   @UseGuards(RolesGuard)
   @Roles('pharmacist', 'branch', 'head_branch', 'director', 'admin')
+  @AuditLogAction({
+    actionCode: "CLINICAL_PROFILE_PHARMACIST_UPDATE",
+    actionName: "Dược sĩ cập nhật hồ sơ y khoa khách hàng",
+    module: "Customer",
+    eventType: "UPDATE",
+    severity: "WARNING",
+    entityType: "ClinicalProfile",
+  })
   @ApiOperation({
     summary: "Dược sĩ cập nhật bổ sung hồ sơ bệnh án cho khách hàng tại quầy POS (MongoDB)",
   })
   async updateClinicalSafety(
+    @Request() req,
     @Param("phone") phone: string,
     @Body()
     body: {
@@ -286,6 +322,7 @@ export class UserController implements OnModuleInit {
       chronicConditions?: string[];
       bloodType?: string;
       medicalNotes?: string;
+      reason?: string;
     },
   ) {
     return await sendKafkaMessage(this.kafkaClient, "user.clinical_profile.update", {
@@ -297,6 +334,14 @@ export class UserController implements OnModuleInit {
       bloodType: body.bloodType,
       medicalNotes: body.medicalNotes,
       hasCompletedHealthOnboarding: true,
+      source: "PHARMACIST_COUNTER",
+      reason: body.reason || "Dược sĩ bổ sung/cập nhật khi tư vấn tại quầy",
+      updatedBy: {
+        userId: req.user?.sub,
+        name: req.user?.fullName || req.user?.email || "Dược sĩ",
+        role: req.user?.role || "pharmacist",
+        branchId: req.user?.branchId,
+      },
     });
   }
 

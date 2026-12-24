@@ -278,6 +278,14 @@ export class UserServiceController {
     bloodType?: string;
     medicalNotes?: string;
     hasCompletedHealthOnboarding?: boolean;
+    source?: string;
+    reason?: string;
+    updatedBy?: {
+      userId?: string;
+      name?: string;
+      role?: string;
+      branchId?: string;
+    };
   }) {
     return this.userService.updateClinicalProfile(data);
   }

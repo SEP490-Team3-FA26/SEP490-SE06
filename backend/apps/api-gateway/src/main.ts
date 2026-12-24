@@ -3,6 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppGatewayModule } from './app.module';
 import { Request, Response } from 'express';
+import { nosqlSanitizeMiddleware } from './constant/nosql-sanitize';
 import { AuditFallbackProcessor } from './processors/audit-fallback.processor';
 import { Transport } from '@nestjs/microservices';
 import { exec } from 'child_process';
@@ -106,6 +107,8 @@ async function bootstrap() {
       const express = require('express');
       expressApp.use(express.json({ limit: '10mb' }));
       expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
+      // Chặn toàn cục MongoDB Operator Injection ($ne, $gt, $where, dấu chấm) trên body/query/params
+      expressApp.use(nosqlSanitizeMiddleware);
       expressApp.use('/public', express.static(path.join(process.cwd(), 'public')));
 
       // Legacy health check

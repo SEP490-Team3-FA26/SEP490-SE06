@@ -3882,6 +3882,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
             bloodType: loyaltyInfo.bloodType || '',
             medicalNotes: loyaltyInfo.medicalNotes || '',
             hasCompletedHealthOnboarding: loyaltyInfo.hasCompletedHealthOnboarding || false,
+            clinicalProfileHistory: loyaltyInfo.clinicalProfileHistory || [],
           }}
           onUpdated={(updatedProfile) => {
             setLoyaltyInfo((prev: any) => ({

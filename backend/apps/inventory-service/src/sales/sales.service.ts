@@ -234,11 +234,14 @@ export class SalesService implements OnModuleInit {
         medicine = await this.medicineModel.findById(item.medicineId).exec();
       }
       if (!medicine) {
+        const escapedItemName = typeof item.name === 'string'
+          ? item.name.slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          : '';
         medicine = await this.medicineModel.findOne({
           $or: [
             { id: item.medicineId },
             { name: item.name },
-            { name: new RegExp(`^${item.name}$`, 'i') }
+            { name: new RegExp(`^${escapedItemName}$`, 'i') }
           ]
         }).exec();
       }
