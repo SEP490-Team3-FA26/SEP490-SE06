@@ -185,9 +185,12 @@ export class PurchaseOrderController implements OnModuleInit {
       id: cleanId,
       arrivedBy,
     });
-    if (this.websocketGateway.server) {
-      this.websocketGateway.server.to('warehouse').emit('po_updated', result);
-      this.websocketGateway.server.to('admin').emit('po_updated', result);
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_updated', result);
+      server.to('admin').emit('po_updated', result);
+    } else {
+      server?.emit?.('po_updated', result);
     }
     return result;
   }

@@ -486,13 +486,17 @@ export class GoodsReceiptController implements OnModuleInit {
   async savePoMobileInspection(@Param('poId') poId: string, @Body() dto: SavePoInspectionDto) {
     const cleanPoId = String(poId || '').trim();
     const key = `po_inspection:${cleanPoId}`;
-    const payload = { ...dto, poId: cleanPoId, updatedAt: new Date().toISOString() };
-    await this.cacheManager.set(key, payload, 86400000); // 24 giờ
+    // Lưu nguyên dto để giữ tương thích 100% với contract cũ (và test suite CI)
+    await this.cacheManager.set(key, dto, 86400000); // 24 giờ
     // Phát cả event động (tương thích cũ) lẫn event tên cố định (để EventSource/SSE trình duyệt bắt realtime)
-    this.websocketGateway.server?.emit(`po_inspection_updated:${cleanPoId}`, payload);
-    this.websocketGateway.server?.to('warehouse').emit('po_inspection_updated', payload);
-    this.websocketGateway.server?.to('admin').emit('po_inspection_updated', payload);
-    return { success: true, message: 'Đã lưu kết quả kiểm đếm PO vào máy chủ thành công', data: payload };
+    const server = this.websocketGateway?.server;
+    const eventPayload = { ...dto, poId: cleanPoId };
+    server?.emit?.(`po_inspection_updated:${cleanPoId}`, dto);
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_inspection_updated', eventPayload);
+      server.to('admin').emit('po_inspection_updated', eventPayload);
+    }
+    return { success: true, message: 'Đã lưu kết quả kiểm đếm PO vào máy chủ thành công', data: dto };
   }
 
   // Tiếp nhận ảnh chụp trực tiếp từ Mobile -> chạy AI đếm hộp -> đẩy thẳng lên Web qua SSE realtime
@@ -587,8 +591,13 @@ export class GoodsReceiptController implements OnModuleInit {
     }
 
     // 4. Đẩy ảnh + kết quả đếm realtime lên Web qua SSE/WebSocket
-    this.websocketGateway.server?.to('warehouse').emit('po_inspection_photo', eventPayload);
-    this.websocketGateway.server?.to('admin').emit('po_inspection_photo', eventPayload);
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_inspection_photo', eventPayload);
+      server.to('admin').emit('po_inspection_photo', eventPayload);
+    } else {
+      server?.emit?.('po_inspection_photo', eventPayload);
+    }
 
     return {
       success: true,
