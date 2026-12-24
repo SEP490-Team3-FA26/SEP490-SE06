@@ -241,13 +241,17 @@ export function IncomingOrdersTab({
     if (!selectedPo?._id) return;
 
     let parsed: any = null;
-    // 1. Thử lấy từ máy chủ API Gateway (đồng bộ giữa điện thoại và máy tính thật)
-    try {
-      const serverRes = await goodsReceiptService.getPoInspection(selectedPo._id);
-      if (serverRes?.data && Array.isArray(serverRes.data.items) && serverRes.data.items.length > 0) {
-        parsed = serverRes.data;
-      }
-    } catch (_) {}
+    // 1. Thử lấy từ máy chủ API Gateway theo cả _id lẫn poCode (hỗ trợ cả Mobile Web & APK cũ gửi dạng GRN-PO-...)
+    const lookupKeys = [...new Set([selectedPo._id, selectedPo.poCode].filter(Boolean))];
+    for (const lookupKey of lookupKeys) {
+      try {
+        const serverRes = await goodsReceiptService.getPoInspection(lookupKey);
+        if (serverRes?.data && Array.isArray(serverRes.data.items) && serverRes.data.items.length > 0) {
+          parsed = serverRes.data;
+          break;
+        }
+      } catch (_) {}
+    }
 
     // 2. Dự phòng lấy từ localStorage nếu test trên cùng một trình duyệt máy tính
     if (!parsed) {
@@ -318,14 +322,35 @@ export function IncomingOrdersTab({
       setPoList(prev => prev.map(po => (po._id === targetId ? { ...po, ...updatedPo } : po)));
     };
 
+    const doesPoMatch = (po: any, refId?: string, refCode?: string) => {
+      if (!po) return false;
+      const cleanRefId = String(refId || "").replace(/^GRN-/i, "").trim().toLowerCase();
+      const cleanRefCode = String(refCode || "").replace(/^GRN-/i, "").trim().toLowerCase();
+      const poIdLower = String(po._id || "").toLowerCase();
+      const poCodeLower = String(po.poCode || "").toLowerCase();
+      return (
+        (cleanRefId && (poIdLower === cleanRefId || poCodeLower === cleanRefId)) ||
+        (cleanRefCode && (poIdLower === cleanRefCode || poCodeLower === cleanRefCode))
+      );
+    };
+
+    const resolveTargetItem = (po: any, medId?: string, medName?: string) => {
+      const items = po?.items || [];
+      return items.find((it: any) =>
+        (medId && String(it.medicineId || it.id) === String(medId)) ||
+        (medName && String(it.medicineName || "").trim().toLowerCase() === medName.trim().toLowerCase())
+      );
+    };
+
     const handleMobileInspectionUpdated = (payload: any) => {
       if (!payload?.poId || !Array.isArray(payload.items)) return;
-      if (!selectedPo || selectedPo._id !== payload.poId) return;
+      if (!selectedPo || !doesPoMatch(selectedPo, payload.poId, payload.poCode)) return;
       let updatedCount = 0;
       setInspectionData(prev => {
         const next = { ...prev };
         payload.items.forEach((it: any) => {
-          const mId = it._id || it.medicineId;
+          const matchedPoItem = resolveTargetItem(selectedPo, it._id || it.medicineId, it.medicineName);
+          const mId = matchedPoItem ? (matchedPoItem.medicineId || matchedPoItem.id) : (it._id || it.medicineId);
           const qty = Number(it.actualQty ?? it.aiCountedQty);
           if (mId && next[mId] && Number.isFinite(qty) && qty > 0) {
             next[mId] = {
@@ -346,15 +371,14 @@ export function IncomingOrdersTab({
     };
 
     const handleMobilePhotoUploaded = (payload: any) => {
-      if (!payload?.poId) return;
-      const targetPo = poList.find(p => p._id === payload.poId);
-      if (targetPo && (!selectedPo || selectedPo._id !== payload.poId)) {
+      if (!payload?.poId && !payload?.poCode) return;
+      const targetPo = poList.find(p => doesPoMatch(p, payload.poId, payload.poCode)) || selectedPo;
+      if (!targetPo || !doesPoMatch(targetPo, payload.poId, payload.poCode)) return;
+      if (!selectedPo || selectedPo._id !== targetPo._id) {
         setSelectedPo(targetPo);
       }
-      const mId = payload.medicineId || payload.itemId;
-      const targetItem = (targetPo?.items || selectedPo?.items || []).find(
-        (it: any) => String(it.medicineId || it.id) === String(mId)
-      );
+      const targetItem = resolveTargetItem(targetPo, payload.medicineId || payload.itemId, payload.medicineName);
+      const mId = targetItem ? (targetItem.medicineId || targetItem.id) : (payload.medicineId || payload.itemId);
       if (mId && payload.detectedCount !== undefined) {
         setInspectionData(prev => ({
           ...prev,

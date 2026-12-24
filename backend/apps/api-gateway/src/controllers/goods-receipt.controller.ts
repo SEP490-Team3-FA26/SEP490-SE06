@@ -22,7 +22,7 @@ export class GoodsReceiptController implements OnModuleInit {
     private readonly websocketGateway: AppWebsocketGateway,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly notificationService: NotificationService,
-  ) {}
+  ) { }
 
   async onModuleInit() {
     await subscribeToKafkaTopics(this.inventoryClient, [
@@ -50,10 +50,10 @@ export class GoodsReceiptController implements OnModuleInit {
   })
   async createGoodsReceiptNote(@Body() data: any) {
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.grn.create', data);
-    
+
     // Handle nested response
     const grnData = result.data || result;
-    
+
     // Emit notification to admin and warehouse
     if (this.websocketGateway.server && grnData) {
       const notificationPayload = {
@@ -66,14 +66,14 @@ export class GoodsReceiptController implements OnModuleInit {
         message: `Đã nhập kho thành công ${grnData.items?.length || 0} loại thuốc`,
         timestamp: new Date().toISOString(),
       };
-      
+
       console.log('📥 Emitting GRN completed notification:', notificationPayload);
       this.websocketGateway.server.to('admin').emit('grn_completed_notification', notificationPayload);
       this.websocketGateway.server.to('warehouse').emit('grn_completed_notification', notificationPayload);
-      
+
       // Persist to DB - target rooms: admin + warehouse + branch (if applicable)
       const targetRooms = ['admin', 'warehouse'];
-      
+
       // Also notify the branch that requested (if linked to PR)
       if (grnData.linkedPrId || data.branchId) {
         const branchId = data.branchId || grnData.branchId;
@@ -86,7 +86,7 @@ export class GoodsReceiptController implements OnModuleInit {
           targetRooms.push(`branch-${branchId}`);
         }
       }
-      
+
       this.notificationService.create({
         type: 'GRN_COMPLETED',
         targetRooms,
@@ -98,7 +98,7 @@ export class GoodsReceiptController implements OnModuleInit {
         receivedBy: notificationPayload.receivedBy,
       }).catch(err => console.error('Failed to persist GRN_COMPLETED notification:', err));
     }
-    
+
     // Evict seasonal analysis cache on inventory updates
     try {
       const currentMonth = new Date().toISOString().slice(0, 7);
@@ -109,7 +109,7 @@ export class GoodsReceiptController implements OnModuleInit {
     } catch (err) {
       console.error('Lỗi xóa cache trong GoodsReceiptController:', err);
     }
-    
+
     return result;
   }
 
@@ -165,7 +165,7 @@ export class GoodsReceiptController implements OnModuleInit {
   })
   async approveGoodsReceiptNote(@Param('id') id: string, @Body() data: { discrepancyReason?: string }) {
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.grn.approve', { id, discrepancyReason: data.discrepancyReason });
-    
+
     // Evict cache on approval
     try {
       const currentMonth = new Date().toISOString().slice(0, 7);
@@ -179,7 +179,7 @@ export class GoodsReceiptController implements OnModuleInit {
     } catch (err) {
       console.error('Lỗi xóa cache trong GoodsReceiptController:', err);
     }
-    
+
     return result;
   }
 
@@ -348,6 +348,79 @@ export class GoodsReceiptController implements OnModuleInit {
     }
   }
 
+  // Helper nội bộ: Phát kết quả AI kiểm đếm từ Mobile/APK thẳng lên Web qua SSE & lưu Redis dự phòng
+  private async broadcastMobileAiCountToWeb(params: {
+    receiptOrPoId: string;
+    itemId: string;
+    medicineName?: string;
+    result: any;
+    fileBuffer?: Buffer;
+    fileMimetype?: string;
+  }) {
+    try {
+      const rawId = String(params.receiptOrPoId || '').trim();
+      if (!rawId) return;
+      const detectedCount = typeof params.result?.aiCount === 'number'
+        ? params.result.aiCount
+        : (typeof params.result?.detectedCount === 'number' ? Number(params.result.detectedCount) : undefined);
+
+      // Bóc poCode nếu APK truyền dạng "GRN-PO-RFQ-20261206-0001"
+      const extractedPoCode = rawId.replace(/^GRN-/i, '').trim();
+      const imageDataUrl = params.fileBuffer && params.fileBuffer.length <= 2.5 * 1024 * 1024
+        ? `data:${params.fileMimetype || 'image/jpeg'};base64,${params.fileBuffer.toString('base64')}`
+        : undefined;
+
+      const eventPayload = {
+        poId: rawId,
+        poCode: extractedPoCode || rawId,
+        medicineId: params.itemId || '',
+        itemId: params.itemId || '',
+        medicineName: params.medicineName || '',
+        detectedCount,
+        confidence: params.result?.confidence ?? undefined,
+        boxes: Array.isArray(params.result?.boxes) ? params.result.boxes : [],
+        annotatedImage: params.result?.annotatedImage || undefined,
+        imageDataUrl,
+        uploadedAt: new Date().toISOString(),
+      };
+
+      // Lưu cache Redis theo cả key gốc lẫn poCode để Web kéo được dù bấm "Đồng Bộ Từ Mobile" sau
+      if (detectedCount !== undefined && (eventPayload.medicineId || eventPayload.medicineName)) {
+        const keysToSave = [...new Set([`po_inspection:${rawId}`, `po_inspection:${extractedPoCode}`])];
+        for (const key of keysToSave) {
+          const existing: any = (await this.cacheManager.get(key)) || { poId: extractedPoCode, status: 'INSPECTING', items: [] };
+          const items = Array.isArray(existing.items) ? [...existing.items] : [];
+          const idx = items.findIndex((it: any) =>
+            (eventPayload.medicineId && String(it._id || it.medicineId) === String(eventPayload.medicineId)) ||
+            (eventPayload.medicineName && String(it.medicineName || '').trim().toLowerCase() === eventPayload.medicineName.trim().toLowerCase())
+          );
+          if (idx >= 0) {
+            items[idx] = { ...items[idx], actualQty: detectedCount, aiCountedQty: detectedCount };
+          } else {
+            items.push({
+              _id: eventPayload.medicineId,
+              medicineId: eventPayload.medicineId,
+              medicineName: eventPayload.medicineName,
+              actualQty: detectedCount,
+              aiCountedQty: detectedCount,
+            });
+          }
+          await this.cacheManager.set(key, { ...existing, poId: extractedPoCode, poCode: extractedPoCode, items }, 86400000);
+        }
+      }
+
+      const server = this.websocketGateway?.server;
+      if (typeof server?.to === 'function') {
+        server.to('warehouse').emit('po_inspection_photo', eventPayload);
+        server.to('admin').emit('po_inspection_photo', eventPayload);
+      } else {
+        server?.emit?.('po_inspection_photo', eventPayload);
+      }
+    } catch (_) {
+      // Không làm gián đoạn phản hồi trả về cho Mobile nếu bước phát SSE gặp lỗi
+    }
+  }
+
   // Chuyển tiếp hình ảnh chụp kiện hàng sang AI Service để nhận diện và đếm số lượng (kèm Self-Healing cho Mobile)
   @Post(':id/items/:itemId/inspection')
   @UseGuards(JwtAuthGuard)
@@ -419,7 +492,16 @@ export class GoodsReceiptController implements OnModuleInit {
       clearTimeout(timeoutId);
 
       if (response.ok) {
-        return await response.json();
+        const aiResult = await response.json();
+        await this.broadcastMobileAiCountToWeb({
+          receiptOrPoId: id,
+          itemId,
+          medicineName: expectedMedicineName,
+          result: aiResult,
+          fileBuffer,
+          fileMimetype,
+        });
+        return aiResult;
       }
       const errBody = await response.json().catch(() => null);
       if (errBody?.detail) {
@@ -430,7 +512,7 @@ export class GoodsReceiptController implements OnModuleInit {
       try {
         if (fileBuffer) {
           const directRes = await this.processWithRoboflowDirectly(fileBuffer);
-          return {
+          const formattedResult = {
             success: true,
             aiCount: directRes.detectedCount,
             detectedCount: directRes.detectedCount,
@@ -445,8 +527,17 @@ export class GoodsReceiptController implements OnModuleInit {
             annotatedImage: directRes.annotatedImage,
             source: 'ROBOFLOW_DIRECT_NMS',
           };
+          await this.broadcastMobileAiCountToWeb({
+            receiptOrPoId: id,
+            itemId,
+            medicineName: expectedMedicineName,
+            result: formattedResult,
+            fileBuffer,
+            fileMimetype,
+          });
+          return formattedResult;
         }
-      } catch (_) {}
+      } catch (_) { }
       return { success: false, message: e?.message || 'Failed to process AI inspection.' };
     }
   }
