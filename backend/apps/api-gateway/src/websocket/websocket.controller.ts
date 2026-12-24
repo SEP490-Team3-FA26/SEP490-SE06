@@ -4,6 +4,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { AppWebsocketGateway } from './websocket.gateway';
 import { NotificationService } from '../notification/notification.service';
+import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 
 @Controller()
 export class WebsocketController {
@@ -14,6 +15,30 @@ export class WebsocketController {
     @Optional() private readonly notificationService?: NotificationService,
     @Optional() @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
   ) {}
+
+  /**
+   * Xóa bộ nhớ đệm danh sách/chi tiết phiếu xuất kho sau khi microservice xử lý xong sự kiện Kafka,
+   * triệt tiêu tình trạng stale cache 5 phút khi client gọi GET ngay sau HTTP 202 Accepted.
+   */
+  private async invalidateDispatchCaches(dispatchOrderId?: string, bumpMap = false): Promise<void> {
+    if (!this.cacheManager) return;
+    try {
+      const tasks: Array<Promise<any>> = [
+        this.cacheManager.del('dispatch:orders:list:ALL').catch(() => undefined),
+      ];
+      if (dispatchOrderId) {
+        tasks.push(
+          this.cacheManager.del(`dispatch:orders:detail:${dispatchOrderId}`).catch(() => undefined),
+        );
+      }
+      if (bumpMap) {
+        tasks.push(bumpWarehouseMapCacheVersion(this.cacheManager));
+      }
+      await Promise.all(tasks);
+    } catch {
+      // Bỏ qua lỗi cache để không làm gián đoạn luồng realtime
+    }
+  }
 
   @EventPattern('broadcast.inventory_updated')
   async handleInventoryUpdated(@Payload() data: any) {
@@ -125,6 +150,7 @@ export class WebsocketController {
 
   @EventPattern('notification.dispatch_created')
   async handleDispatchCreated(@Payload() data: any) {
+    await this.invalidateDispatchCaches(data?.dispatchOrderId);
     const needsPic = Boolean(data?.hasControlledDrugs);
     const targetRooms = needsPic ? ['pic'] : ['admin'];
     const msg = needsPic
@@ -164,6 +190,7 @@ export class WebsocketController {
 
   @EventPattern('notification.dispatch_approved')
   async handleDispatchApproved(@Payload() data: any) {
+    await this.invalidateDispatchCaches(data?.dispatchOrderId);
     const msg = `Phiếu xuất ${data?.dispatchCode} đã được ${data?.approvedByName || 'Quản lý'} phê duyệt. Thủ kho có thể vào kệ nhặt hàng.`;
     try {
       await this.notificationService?.create({
@@ -191,6 +218,7 @@ export class WebsocketController {
 
   @EventPattern('notification.dispatch_rejected')
   async handleDispatchRejected(@Payload() data: any) {
+    await this.invalidateDispatchCaches(data?.dispatchOrderId);
     const msg = `Phiếu xuất ${data?.dispatchCode} đã bị từ chối: ${data?.reason || 'Không đạt yêu cầu'}`;
     try {
       await this.notificationService?.create({
@@ -213,7 +241,8 @@ export class WebsocketController {
   }
 
   @EventPattern('notification.dispatch_updated')
-  handleDispatchUpdated(@Payload() data: any) {
+  async handleDispatchUpdated(@Payload() data: any) {
+    await this.invalidateDispatchCaches(data?.dispatchOrderId, true);
     this.websocketGateway.server.to('warehouse').emit('dispatch_order_updated', {
       ...data,
       timestamp: new Date().toISOString(),
@@ -226,6 +255,7 @@ export class WebsocketController {
 
   @EventPattern('notification.dispatch_dispatched')
   async handleDispatchCompleted(@Payload() data: any) {
+    await this.invalidateDispatchCaches(data?.dispatchOrderId, true);
     const whMsg = `Phiếu xuất ${data?.dispatchCode} đã xác nhận xuất kho thật thành công.`;
     try {
       await this.notificationService?.create({

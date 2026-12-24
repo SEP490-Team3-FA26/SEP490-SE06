@@ -772,6 +772,121 @@ describe('Warehouse Location Helper & MedicineService Map APIs', () => {
       expect(results[0].mainStock).toBe(30);
       expect(results[0].reserveStock).toBe(20);
       expect(results[0].stock).toBe(50);
+      expect(results[0].reserveLocations).toHaveLength(1);
+      expect(results[0].reserveLocations[0].targetId).toBe('bin-RESERVE-RES1-1-2');
+    });
+
+    it('[Normal Values] warehouseSearch trả danh sách reserveLocations sắp theo FEFO khi thuốc nằm ở cả MAIN và RESERVE', async () => {
+      const medId = new Types.ObjectId();
+      const medicineModel: any = {
+        find: jest.fn().mockReturnValue(createChain([
+          { _id: medId, name: 'Febuxotid VK 40', sku: 'MED-E5E8EB', category: 'Thuốc trị gout', unit: 'Hộp' },
+        ])),
+      };
+      const batchModel: any = {
+        find: jest.fn().mockReturnValue(createChain([
+          {
+            medicineId: medId,
+            stock: 93,
+            status: 'ACTIVE',
+            expDate: new Date('2029-05-01'),
+            location: { zone: 'A', rack: 'A1', shelf: 2, bin: 1, slotType: 'MAIN' },
+          },
+          {
+            medicineId: medId,
+            stock: 705,
+            status: 'ACTIVE',
+            expDate: new Date('2028-11-10'),
+            location: { zone: 'RESERVE', rack: 'RES1', shelf: 1, bin: 2, slotType: 'RESERVE' },
+          },
+          {
+            medicineId: medId,
+            stock: 283,
+            status: 'ACTIVE',
+            expDate: new Date('2028-11-09'), // cận date hơn -> đứng đầu reserveLocations
+            location: { zone: 'RESERVE', rack: 'RES1', shelf: 2, bin: 1, slotType: 'RESERVE' },
+          },
+        ])),
+      };
+      const locationModel: any = {
+        find: jest.fn().mockReturnValue(createChain([])),
+      };
+
+      const service = new MedicineService(
+        medicineModel,
+        batchModel,
+        locationModel,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      const results = await service.warehouseSearch('Febuxotid');
+      expect(results).toHaveLength(1);
+      expect(results[0].mainStock).toBe(93);
+      expect(results[0].reserveStock).toBe(988);
+      expect(results[0].stock).toBe(1081);
+      expect(results[0].reserveLocations).toHaveLength(2);
+      expect(results[0].reserveLocations[0]).toMatchObject({
+        rack: 'RES1',
+        shelf: 2,
+        bin: 1,
+        stock: 283,
+        targetId: 'bin-RESERVE-RES1-2-1',
+      });
+      expect(results[0].reserveLocations[1]).toMatchObject({
+        rack: 'RES1',
+        shelf: 1,
+        bin: 2,
+        stock: 705,
+        targetId: 'bin-RESERVE-RES1-1-2',
+      });
+    });
+
+    it('[Boundary Values] warehouseSearch vẫn trả tồn và vị trí RESERVE khi ô MAIN cố định tạm hết hàng (0 lô MAIN)', async () => {
+      const medId = new Types.ObjectId();
+      const medicineModel: any = {
+        find: jest.fn().mockReturnValue(createChain([
+          { _id: medId, name: 'Thuốc Hết Kệ Chính', sku: 'MED-ZERO-MAIN', category: 'Kháng sinh', unit: 'Hộp' },
+        ])),
+      };
+      const batchModel: any = {
+        find: jest.fn().mockReturnValue(createChain([
+          {
+            medicineId: medId,
+            stock: 150,
+            status: 'ACTIVE',
+            expDate: new Date('2029-01-01'),
+            location: { zone: 'RESERVE', rack: 'RES2', shelf: 3, bin: 4, slotType: 'RESERVE' },
+          },
+        ])),
+      };
+      const locationModel: any = {
+        find: jest.fn().mockReturnValue(createChain([
+          { medicineId: medId.toString(), zone: 'A', rack: 'A2', shelf: 1, bin: 5, unit: 'Hộp' },
+        ])),
+      };
+
+      const service = new MedicineService(
+        medicineModel,
+        batchModel,
+        locationModel,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      const results = await service.warehouseSearch('MED-ZERO-MAIN');
+      expect(results).toHaveLength(1);
+      expect(results[0].mainStock).toBe(0);
+      expect(results[0].reserveStock).toBe(150);
+      expect(results[0].stock).toBe(150);
+      expect(results[0].status).toBe('ACTIVE');
+      expect(results[0].reserveLocations[0].targetId).toBe('bin-RESERVE-RES2-3-4');
     });
 
     it('ATK-01: relocateBin khóa MedicineLocation TRƯỚC khi gọi updateMany để chống race condition trên standalone MongoDB', async () => {
