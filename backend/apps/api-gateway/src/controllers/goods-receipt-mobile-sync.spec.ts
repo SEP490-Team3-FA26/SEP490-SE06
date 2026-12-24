@@ -79,4 +79,39 @@ describe('GoodsReceiptController - Mobile-to-Web PO Inspection SSE Sync', () => 
       controller.uploadPoMobilePhotoAndCount('po-1', { size: 10, mimetype: 'application/pdf', buffer: Buffer.from('x') } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('[Normal Values] inspectReceiptItem (từ APK cũ dạng GRN-PO-...) tự phát SSE po_inspection_photo & cache theo poCode', async () => {
+    const { controller, cacheStore, toEmitMock } = createController();
+    const fakeFile: any = {
+      size: 512,
+      mimetype: 'image/jpeg',
+      originalname: 'apk.jpg',
+      buffer: Buffer.from('apk-photo-bytes'),
+    };
+    const origFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, aiCount: 11, confidence: 93.5, boxes: [] }),
+    }) as any;
+
+    try {
+      const res = await controller.inspectReceiptItem(
+        'GRN-PO-RFQ-20261206-0001',
+        'med-upsa-1',
+        fakeFile,
+        undefined,
+        undefined,
+        'Viên sủi UPSA-C',
+      );
+      expect(res.aiCount).toBe(11);
+      expect(cacheStore.get('po_inspection:PO-RFQ-20261206-0001').items[0].actualQty).toBe(11);
+      expect(toEmitMock).toHaveBeenCalledWith('po_inspection_photo', expect.objectContaining({
+        poCode: 'PO-RFQ-20261206-0001',
+        detectedCount: 11,
+        medicineName: 'Viên sủi UPSA-C',
+      }));
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
 });
