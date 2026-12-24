@@ -12,8 +12,15 @@ export function WarehouseSearchBar({ onSelect }: WarehouseSearchBarProps) {
   const [loading, setLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const skipNextSearchRef = useRef(false);
 
   useEffect(() => {
+    // Bỏ qua gọi lại API khi query chỉ đổi do người dùng vừa chọn 1 item
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
     const handler = setTimeout(() => {
       if (query.trim().length >= 2) {
         handleSearch(query);
@@ -52,11 +59,23 @@ export function WarehouseSearchBar({ onSelect }: WarehouseSearchBarProps) {
 
   const handleSelect = (item: any) => {
     onSelect(item.targetId);
+    skipNextSearchRef.current = item.name !== query;
     setQuery(item.name);
     setIsOpen(false);
   };
 
+  // Mở lại danh sách kết quả đã tìm khi người dùng bấm lại vào ô tìm kiếm
+  const handleReopenSearch = () => {
+    if (query.trim().length < 2) return;
+    if (results.length > 0) {
+      setIsOpen(true);
+    } else if (!loading) {
+      void handleSearch(query);
+    }
+  };
+
   const clearSearch = () => {
+    skipNextSearchRef.current = false;
     setQuery("");
     setResults([]);
     setIsOpen(false);
@@ -70,7 +89,12 @@ export function WarehouseSearchBar({ onSelect }: WarehouseSearchBarProps) {
         <input
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            skipNextSearchRef.current = false;
+            setQuery(e.target.value);
+          }}
+          onFocus={handleReopenSearch}
+          onClick={handleReopenSearch}
           placeholder="Tìm thuốc (Tên, SKU)..."
           className="w-72 bg-slate-50/80 hover:bg-white focus:bg-white border border-slate-200 text-slate-800 text-sm rounded-xl pl-9 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all placeholder:text-slate-400 shadow-sm"
         />

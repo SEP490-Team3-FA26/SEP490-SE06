@@ -115,7 +115,7 @@ export function IncomingOrdersTab({
   const getSupplierName = (id: string) => suppliers.find(s => (s._id || s.id) === id)?.name || id?.slice(-6) || "N/A";
   const getLinkedPo = (grn: any) => poList.find(po => po._id === grn.poId);
   const getActiveGrnForPo = (poId: string) => grnList.find(
-    (grn: any) => grn.poId === poId && ["DRAFT", "INSPECTING", "PENDING_APPROVAL", "COMPLETED"].includes(grn.status)
+    (grn: any) => grn.poId === poId && ["DRAFT", "INSPECTING", "PENDING_APPROVAL"].includes(grn.status)
   );
   const hasGrnDiscrepancy = (grn: any) => (grn?.items || []).some(
     (item: any) => Number(item.actualQty) !== Number(item.quantity)
@@ -297,7 +297,17 @@ export function IncomingOrdersTab({
 
     // Khởi tạo dữ liệu mặc định trước
     const initData: Record<string, any> = {};
-    selectedPo.items.forEach((it: any) => {
+    // Chỉ kiểm đếm các mặt hàng vẫn còn số lượng chưa nhận (hỗ trợ giao nhiều đợt PARTIAL_RECEIVED)
+    const pendingPoItems = (selectedPo.items || []).filter(
+      (it: any) => Number(it.quantity) - Number(it.receivedQuantity || 0) > 0
+    );
+
+    if (selectedPo.status === "COMPLETED" || pendingPoItems.length === 0) {
+      setModalError("Đơn hàng này đã nhận đủ toàn bộ số lượng, không còn mặt hàng cần nhập.");
+      return;
+    }
+
+    pendingPoItems.forEach((it: any) => {
       initData[it.medicineId || it.id] = {
         batchNo: "",
         expDate: "",
@@ -433,7 +443,17 @@ export function IncomingOrdersTab({
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    selectedPo.items.forEach((it: any) => {
+    // Chỉ kiểm đếm các mặt hàng vẫn còn số lượng chưa nhận (hỗ trợ giao nhiều đợt PARTIAL_RECEIVED)
+    const pendingPoItems = (selectedPo.items || []).filter(
+      (it: any) => Number(it.quantity) - Number(it.receivedQuantity || 0) > 0
+    );
+
+    if (selectedPo.status === "COMPLETED" || pendingPoItems.length === 0) {
+      setModalError("Đơn hàng này đã nhận đủ toàn bộ số lượng, không còn mặt hàng cần nhập.");
+      return;
+    }
+
+    pendingPoItems.forEach((it: any) => {
       const mId = it.medicineId || it.id;
       const data = inspectionData[mId];
       const errors: { batchNo?: string; expDate?: string; actualQty?: string; location?: string } = {};
@@ -474,7 +494,7 @@ export function IncomingOrdersTab({
     setModalError("");
     setActionLoading(true);
     try {
-      const items = selectedPo.items.map((it: any) => {
+      const items = pendingPoItems.map((it: any) => {
         const mId = it.medicineId || it.id;
         const data = inspectionData[mId];
         const actualQty = Number(data.actualQty);
@@ -506,25 +526,12 @@ export function IncomingOrdersTab({
         };
       });
 
-      // 1. Tái sử dụng GRN còn dang dở (DRAFT hoặc INSPECTING) nếu có.
-      //    KHÔNG bao gồm COMPLETED vì đó là đơn cũ đã xong, không phải lần này.
-      const latestGrns = await goodsReceiptService.getGoodsReceipts();
+      // 1. Tái sử dụng GRN còn dang dở (DRAFT, INSPECTING, PENDING_APPROVAL) nếu có;
+      //    khi PO ở trạng thái PARTIAL_RECEIVED thì cho phép tạo GRN đợt tiếp theo.
+      const latestGrns = await goodsReceiptService.getGoodsReceipts({ limit: 100 });
       const allGrnsForPo = (Array.isArray(latestGrns) ? latestGrns : []).filter(
         (grn: any) => grn.poId === poId
       );
-
-      // Kiểm tra xem đơn này đã từng được hoàn tất chưa
-      const completedGrn = allGrnsForPo.find((grn: any) => grn.status === "COMPLETED");
-      if (completedGrn) {
-        // Đã có GRN COMPLETED → hỏi lại user thay vì âm thầm chặn
-        setModalError(
-          "⚠️ Đơn hàng này đã có phiếu nhập kho được duyệt trước đó (GRN: " +
-          (completedGrn.grnCode || completedGrn._id?.slice(-6).toUpperCase()) +
-          "). Nếu cần nhập bổ sung, hãy tạo một PO mới hoặc liên hệ Admin."
-        );
-        setActionLoading(false);
-        return;
-      }
 
       // Tìm GRN chưa hoàn thành để tiếp tục
       const existingGrn = allGrnsForPo.find(
@@ -738,7 +745,7 @@ export function IncomingOrdersTab({
                         </button>
 
                         {/* Bước 1: Nút Xác nhận xe hàng đã đến kho */}
-                        {!isArrived && !activeGrn && (
+                        {!isArrived && !activeGrn && po.status !== "PARTIAL_RECEIVED" && (
                           <button
                             onClick={() => handleMarkAsArrived(po._id)}
                             className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-lg shadow-sm transition-all flex items-center gap-1"
@@ -748,8 +755,8 @@ export function IncomingOrdersTab({
                           </button>
                         )}
 
-                        {/* Bước 2: Nút Kiểm đếm & Quét Barcode khi đã đến kho */}
-                        {(isArrived || activeGrn) && !["COMPLETED", "PENDING_APPROVAL"].includes(activeGrn?.status) && (
+                        {/* Bước 2: Nút Kiểm đếm & Quét Barcode khi đã đến kho hoặc đang giao bổ sung đợt 2 */}
+                        {(isArrived || activeGrn || po.status === "PARTIAL_RECEIVED") && !["COMPLETED", "PENDING_APPROVAL"].includes(activeGrn?.status) && (
                           <>
                             <button
                               onClick={() => window.location.href = `/warehouse/goods-receipt/inspection?poId=${po._id}`}
@@ -1023,7 +1030,10 @@ export function IncomingOrdersTab({
             const activeGrn = getActiveGrnForPo(selectedPo._id);
             const activeGrnHasDiscrepancy = hasGrnDiscrepancy(activeGrn);
             const isLockedGrn = activeGrn && activeGrn.status !== "INSPECTING";
-            const itemsToDisplay = isLockedGrn ? activeGrn.items : (selectedPo.items || []);
+            const pendingPoItems = (selectedPo.items || []).filter(
+              (it: any) => Number(it.quantity) - Number(it.receivedQuantity || 0) > 0
+            );
+            const itemsToDisplay = isLockedGrn ? activeGrn.items : pendingPoItems;
 
             return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1108,7 +1118,23 @@ export function IncomingOrdersTab({
                         <div className="flex flex-wrap justify-between items-center gap-2">
                           <div>
                             <span className="font-bold text-slate-900 text-sm">{it.medicineName || mId}</span>
-                            <span className="text-xs text-slate-500 block">Số lượng đặt theo PO: <span className="font-bold text-indigo-700">{Number(it.quantity)}</span></span>
+                            <span className="text-xs text-slate-500 block">
+                              {isLockedGrn ? (
+                                <>Số lượng chứng từ: <span className="font-bold text-indigo-700">{Number(it.quantity)}</span></>
+                              ) : (
+                                <>
+                                  Cần nhận đợt này:{" "}
+                                  <span className="font-bold text-indigo-700">
+                                    {Number(it.quantity) - Number(it.receivedQuantity || 0)}
+                                  </span>
+                                  {Number(it.receivedQuantity || 0) > 0 && (
+                                    <span className="text-slate-400">
+                                      {" "}(đã nhận {Number(it.receivedQuantity)} / {Number(it.quantity)} theo PO)
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </span>
                           </div>
                           {!isLockedGrn && (
                               <button

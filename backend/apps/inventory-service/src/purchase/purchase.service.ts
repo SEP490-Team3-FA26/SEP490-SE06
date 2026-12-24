@@ -247,6 +247,91 @@ export class PurchaseService {
     return resolved;
   }
 
+  /**
+   * Đồng bộ tồn kho nguồn sau khi xuất chuyển kho:
+   * - Kho Tổng (CENTRAL_WH): tính tổng các lô ACTIVE còn tồn của CENTRAL_WH lên collection Medicine.
+   * - Chi nhánh: trừ đồng thời trên BranchInventory và đồng bộ lại BranchStockBalance.
+   */
+  private async syncSourceInventoryAfterTransfer(
+    fromBranchId: string,
+    allocatedItems: Array<{ medicineId: string; batchNo: string; quantity: number }>,
+    session?: ClientSession | null,
+  ): Promise<void> {
+    if (fromBranchId === 'CENTRAL_WH') {
+      const medIds = Array.from(new Set(allocatedItems.map((it) => String(it.medicineId))));
+      for (const medId of medIds) {
+        const q = this.batchModel.find({
+          branchId: { $in: ['CENTRAL_WH', null, ''] },
+          medicineId: medId,
+          status: 'ACTIVE',
+          stock: { $gt: 0 },
+        });
+        if (session) q.session(session);
+        const activeBatches = await q.lean().exec();
+        const totalStock = Math.max(
+          0,
+          activeBatches.reduce((sum: number, b: any) => sum + Number(b.stock || 0), 0),
+        );
+        const updateMed = this.medicineModel.updateOne(
+          { _id: medId },
+          {
+            $set: {
+              stock: totalStock,
+              status: totalStock > 0 ? 'In Stock' : 'Out of Stock',
+            },
+          },
+        );
+        if (session) updateMed.session(session);
+        await updateMed.exec();
+      }
+      return;
+    }
+
+    // Chi nhánh nguồn: cập nhật trừ tồn trên BranchInventory và đồng bộ BranchStockBalance
+    const touchedMedIds = new Set<string>();
+    for (const item of allocatedItems) {
+      touchedMedIds.add(String(item.medicineId));
+      const invUpdate = this.branchInvModel.updateOne(
+        {
+          branchId: fromBranchId,
+          medicineId: item.medicineId,
+          batchNo: item.batchNo,
+          stock: { $gte: item.quantity },
+        },
+        { $inc: { stock: -item.quantity } },
+      );
+      if (session) invUpdate.session(session);
+      await invUpdate.exec();
+    }
+
+    for (const medId of touchedMedIds) {
+      const balQ = this.branchInvModel.find({
+        branchId: fromBranchId,
+        medicineId: medId,
+        status: 'ACTIVE',
+        stock: { $gt: 0 },
+      });
+      if (session) balQ.session(session);
+      const branchBatches = await balQ.lean().exec();
+      const totalStock = Math.max(
+        0,
+        branchBatches.reduce((sum: number, b: any) => sum + Number(b.stock || 0), 0),
+      );
+      const balUpdate = this.balanceModel.updateOne(
+        { branchId: fromBranchId, medicineId: medId },
+        {
+          $set: {
+            totalStock,
+            status: totalStock > 0 ? 'IN_STOCK' : 'OUT_OF_STOCK',
+            lastSyncedAt: new Date(),
+          },
+        },
+      );
+      if (session) balUpdate.session(session);
+      await balUpdate.exec();
+    }
+  }
+
   private async upsertOccupiedMainLocation(
     medicineId: string,
     location: { zone: string; rack: string; shelf: number; bin: number; slotType: 'MAIN' | 'RESERVE' },
@@ -1344,64 +1429,97 @@ export class PurchaseService {
   async approveGoodsReceiptNote(receiptId: string, discrepancyReason?: string) {
     this.logger.log(`Approving Goods Receipt Note: ${receiptId}`);
 
-    const grn = await this.grnModel.findById(receiptId).exec();
-    if (!grn) {
+    const grnCheck = await this.grnModel.findById(receiptId).exec();
+    if (!grnCheck) {
       throw new RpcException({
         message: `Không tìm thấy tài liệu tiếp nhận: ${receiptId}`,
       });
     }
 
-    if (grn.status === "COMPLETED") {
+    if (grnCheck.status === "COMPLETED") {
       this.logger.warn(`GRN ${receiptId} đã được phê duyệt hoàn tất từ trước, trả về kết quả thành công.`);
       return {
         success: true,
         message: "Tài liệu tiếp nhận này đã được phê duyệt hoàn tất từ trước",
-        data: grn,
+        data: grnCheck,
       };
     }
 
-    if (grn.status !== "PENDING_APPROVAL") {
-      throw new RpcException({
-        message: `Tài liệu tiếp nhận đang ở trạng thái "${grn.status}", không thể phê duyệt (yêu cầu PENDING_APPROVAL)`,
-      });
-    }
-
-    // Defensive check: verify all items are verified
-    const allVerified = grn.items.every((item) => item.status === "VERIFIED");
-    if (!allVerified) {
-      throw new RpcException({
-        message: "Tài liệu tiếp nhận chưa được kiểm nhận đầy đủ các dòng hàng",
-      });
-    }
-
-    // Verify discrepancy reason if actualQty != expected quantity
-    let hasDiscrepancy = false;
-    for (const item of grn.items) {
-      if (item.actualQty !== item.quantity) {
-        hasDiscrepancy = true;
-        break;
+    const executeApproveGrnNote = async (session?: ClientSession | null) => {
+      const grnQ = this.grnModel.findById(receiptId);
+      if (session) grnQ.session(session);
+      const grn = await grnQ.exec();
+      if (!grn) {
+        throw new RpcException({
+          message: `Không tìm thấy tài liệu tiếp nhận: ${receiptId}`,
+        });
       }
-    }
-    if (hasDiscrepancy && (!discrepancyReason || !discrepancyReason.trim())) {
-      throw new RpcException({
-        message:
-          "Phát hiện chênh lệch số lượng kiểm nhận. Vui lòng nhập lý do chênh lệch trước khi phê duyệt.",
-      });
-    }
 
-    // 1. Loop and apply physical inventory stock update (using actualQty!)
-    const po = await this.poModel.findById(grn.poId).exec();
-    if (!po) {
-      throw new RpcException({
-        message: `Không tìm thấy đơn hàng PO liên kết: ${grn.poId}`,
-      });
-    }
+      if (grn.status === "COMPLETED") {
+        const poExistingQ = this.poModel.findById(grn.poId);
+        if (session) poExistingQ.session(session);
+        const poExisting = await poExistingQ.exec();
+        return { grn, po: poExisting, warnings: [] as string[], alreadyCompleted: true };
+      }
 
-    const transactionLogs: any[] = [];
-    const warnings: string[] = [];
+      if (grn.status !== "PENDING_APPROVAL") {
+        throw new RpcException({
+          message: `Tài liệu tiếp nhận đang ở trạng thái "${grn.status}", không thể phê duyệt (yêu cầu PENDING_APPROVAL)`,
+        });
+      }
 
-    for (const item of grn.items) {
-      if ((item.actualQty || 0) > 0) {
+      // Kiểm tra toàn bộ dòng hàng đã được xác nhận kiểm đếm
+      const allVerified = grn.items.every((item) => item.status === "VERIFIED");
+      if (!allVerified) {
+        throw new RpcException({
+          message: "Tài liệu tiếp nhận chưa được kiểm nhận đầy đủ các dòng hàng",
+        });
+      }
+
+      // Yêu cầu lý do chênh lệch nếu có bất kỳ dòng nào khác số chứng từ
+      let hasDiscrepancy = false;
+      for (const item of grn.items) {
+        if (item.actualQty !== item.quantity) {
+          hasDiscrepancy = true;
+          break;
+        }
+      }
+      if (hasDiscrepancy && (!discrepancyReason || !discrepancyReason.trim())) {
+        throw new RpcException({
+          message:
+            "Phát hiện chênh lệch số lượng kiểm nhận. Vui lòng nhập lý do chênh lệch trước khi phê duyệt.",
+        });
+      }
+
+      const poQ = this.poModel.findById(grn.poId);
+      if (session) poQ.session(session);
+      const po = await poQ.exec();
+      if (!po) {
+        throw new RpcException({
+          message: `Không tìm thấy đơn hàng PO liên kết: ${grn.poId}`,
+        });
+      }
+
+      const transactionLogs: any[] = [];
+      const warnings: string[] = [];
+
+      for (const item of grn.items) {
+        const acceptedQty = Number(item.actualQty ?? 0);
+        const poItem = po.items.find((i) => i.medicineId === item.medicineId);
+        if (!poItem) {
+          throw new RpcException({
+            message: `Sản phẩm ${item.medicineId} không có trong đơn đặt hàng PO`,
+          });
+        }
+
+        // Cập nhật số lượng đã nhận trên PO (kể cả bằng 0)
+        poItem.receivedQuantity = (poItem.receivedQuantity || 0) + acceptedQty;
+
+        // Bỏ qua tạo batch và không đánh dấu OCCUPIED trên sơ đồ nếu thực nhận <= 0
+        if (acceptedQty <= 0) {
+          continue;
+        }
+
         if (!item.batchNo || !String(item.batchNo).trim()) {
           throw new RpcException({
             message: `Phiếu nhập thiếu số lô cho sản phẩm ${item.medicineId}. Vui lòng yêu cầu kiểm lại và nhập số lô trước khi phê duyệt.`,
@@ -1413,128 +1531,172 @@ export class PurchaseService {
             message: `Phiếu nhập thiếu hạn sử dụng hợp lệ cho sản phẩm ${item.medicineId}. Vui lòng yêu cầu kiểm lại và nhập hạn sử dụng trước khi phê duyệt.`,
           });
         }
-      }
 
-      const poItem = po.items.find((i) => i.medicineId === item.medicineId);
-      if (!poItem) {
-        throw new RpcException({
-          message: `Sản phẩm ${item.medicineId} không có trong đơn đặt hàng PO`,
-        });
-      }
+        // Cảnh báo lô cận hạn (<= 3 tháng)
+        const expDate = new Date(item.expDate);
+        const threeMonthsFromNow = new Date();
+        threeMonthsFromNow.setMonth(threeMonthsFromNow.getMonth() + 3);
+        if (expDate <= threeMonthsFromNow) {
+          const daysRemaining = Math.ceil(
+            (expDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24),
+          );
+          warnings.push(
+            `⚠️ Lô "${item.batchNo}" cận hạn sử dụng (${expDate.toLocaleDateString("vi-VN")}, còn ${daysRemaining} ngày).`,
+          );
+        }
 
-      // Update receivedQuantity on PO item using actualQty
-      poItem.receivedQuantity =
-        (poItem.receivedQuantity || 0) + (item.actualQty ?? 0);
-
-      // Warning check for short expiry
-      const expDate = new Date(item.expDate);
-      const threeMonthsFromNow = new Date();
-      threeMonthsFromNow.setMonth(threeMonthsFromNow.getMonth() + 3);
-      if (expDate <= threeMonthsFromNow) {
-        const daysRemaining = Math.ceil(
-          (expDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24),
+        const locSource = await this.resolvePutawayLocationAndSync(
+          item.medicineId,
+          item.shelvedLocation || (item as any).location || null,
+          session,
         );
-        warnings.push(
-          `⚠️ Lô "${item.batchNo}" cận hạn sử dụng (${expDate.toLocaleDateString("vi-VN")}, còn ${daysRemaining} ngày).`,
-        );
-      }
 
-      // Tìm hoặc tạo lô thuốc và tự động phân bổ vị trí chuẩn GSP (tránh fallback mù về A/A1/T1/B1)
-      let batch = await this.batchModel
-        .findOne({
+        await this.relocateBatchesToReserve(
+          item.medicineId,
+          locSource,
+          session,
+          'GRN Approve',
+          acceptedQty,
+        );
+
+        // Chỉ tìm và gộp vào lô đang nằm tại đúng tọa độ đích để tránh kéo ngược lô cũ vừa dời sang RESERVE
+        const batchQ = this.batchModel.findOne({
           medicineId: item.medicineId,
           batchNo: item.batchNo,
           branchId: "CENTRAL_WH",
-        })
-        .exec();
-
-      const locSource = await this.resolvePutawayLocationAndSync(
-        item.medicineId,
-        item.shelvedLocation || (item as any).location || null,
-      );
-
-      await this.relocateBatchesToReserve(
-        item.medicineId,
-        locSource,
-        null,
-        'GRN Approve',
-        item.actualQty ?? 0,
-      );
-
-      const stockBefore = batch ? batch.stock : 0;
-      if (batch) {
-        batch.stock += item.actualQty ?? 0;
-        batch.importPrice = item.unitPrice; // Cập nhật giá nhập mới nhất
-
-        batch.status = batch.expDate < new Date() ? 'EXPIRED' : 'ACTIVE';
-        batch.location = {
-          zone: locSource.zone,
-          rack: locSource.rack,
-          shelf: locSource.shelf,
-          bin: locSource.bin,
-          slotType: locSource.slotType,
-        };
-        await batch.save();
-      } else {
-        batch = new this.batchModel({
-          medicineId: item.medicineId,
-          branchId: "CENTRAL_WH",
-          batchNo: item.batchNo,
-          expDate: new Date(item.expDate),
-          stock: item.actualQty ?? 0,
-          importPrice: item.unitPrice,
-          status: new Date(item.expDate) < new Date() ? 'EXPIRED' : 'ACTIVE',
-          location: {
-            zone: locSource.zone,
-            rack: locSource.rack,
-            shelf: locSource.shelf,
-            bin: locSource.bin,
-            slotType: locSource.slotType,
-          },
+          'location.zone': locSource.zone,
+          'location.rack': locSource.rack,
+          'location.shelf': locSource.shelf,
+          'location.bin': locSource.bin,
+          'location.slotType': locSource.slotType,
         });
-        await batch.save();
-      }
+        if (session) batchQ.session(session);
+        let batch = await batchQ.exec();
 
-      if (locSource.slotType === 'MAIN') {
-        await this.upsertOccupiedMainLocation(item.medicineId, locSource, null, 'GRN Approve');
-      }
+        const stockBefore = batch ? batch.stock : 0;
+        if (batch) {
+          batch.stock += acceptedQty;
+          batch.importPrice = item.unitPrice;
+          batch.status = batch.expDate < new Date() ? 'EXPIRED' : 'ACTIVE';
+          await (session ? batch.save({ session }) : batch.save());
+        } else {
+          batch = new this.batchModel({
+            medicineId: item.medicineId,
+            branchId: "CENTRAL_WH",
+            batchNo: item.batchNo,
+            expDate: new Date(item.expDate),
+            stock: acceptedQty,
+            importPrice: item.unitPrice,
+            status: new Date(item.expDate) < new Date() ? 'EXPIRED' : 'ACTIVE',
+            location: {
+              zone: locSource.zone,
+              rack: locSource.rack,
+              shelf: locSource.shelf,
+              bin: locSource.bin,
+              slotType: locSource.slotType,
+            },
+          });
+          await (session ? batch.save({ session }) : batch.save());
+        }
 
-      // Cập nhật tồn kho tổng của thuốc (dựa trên số lượng thực nhận actualQty)
-      await this.medicineModel
-        .updateOne(
+        if (locSource.slotType === 'MAIN') {
+          await this.upsertOccupiedMainLocation(item.medicineId, locSource, session, 'GRN Approve');
+        }
+
+        // Cập nhật tồn kho tổng của thuốc (chỉ tính CENTRAL_WH)
+        const updateMed = this.medicineModel.updateOne(
           { _id: item.medicineId },
-          { $inc: { stock: item.actualQty ?? 0 } },
-        )
-        .exec();
+          { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
+        );
+        if (session) updateMed.session(session);
+        await updateMed.exec();
 
-      // Prepare transaction log
-      const medicine = await this.medicineModel
-        .findById(item.medicineId)
-        .exec();
-      transactionLogs.push({
-        type: "GRN_IMPORT",
-        medicineId: item.medicineId,
-        medicineName: medicine ? medicine.name : "Unknown",
-        batchNo: item.batchNo,
-        quantityChange: item.actualQty ?? 0,
-        stockBefore,
-        stockAfter: stockBefore + (item.actualQty ?? 0),
-        referenceType: "GRN",
-        referenceId: grn._id.toString(),
-        performedBy: grn.receivedBy || "Quản Lý",
-        notes: `Nhập kho thực tế từ PO ${po._id.toString().substring(18).toUpperCase()}`,
+        const medQ = this.medicineModel.findById(item.medicineId);
+        if (session) medQ.session(session);
+        const medicine = await medQ.exec();
+
+        transactionLogs.push({
+          type: "GRN_IMPORT",
+          medicineId: item.medicineId,
+          medicineName: medicine ? medicine.name : "Unknown",
+          batchNo: item.batchNo,
+          quantityChange: acceptedQty,
+          stockBefore,
+          stockAfter: stockBefore + acceptedQty,
+          referenceType: "GRN",
+          referenceId: grn._id.toString(),
+          performedBy: grn.receivedBy || "Quản Lý",
+          notes: `Nhập kho thực tế từ PO ${po._id.toString().substring(18).toUpperCase()}`,
+        });
+      }
+
+      // Công nợ phải trả tính theo số lượng thực nhận
+      grn.totalAmount = grn.items.reduce(
+        (sum, item) => sum + (Number(item.actualQty) || 0) * (Number(item.unitPrice) || 0),
+        0,
+      );
+
+      for (const log of transactionLogs) {
+        const doc = new this.txnModel(log);
+        await (session ? doc.save({ session }) : doc.save());
+      }
+
+      const allFullyReceived = po.items.every(
+        (item) => (item.receivedQuantity || 0) >= item.quantity,
+      );
+      po.status = allFullyReceived ? "COMPLETED" : "PARTIAL_RECEIVED";
+      await (session ? po.save({ session }) : po.save());
+
+      grn.status = "COMPLETED";
+      if (discrepancyReason) {
+        grn.discrepancyReason = discrepancyReason;
+      }
+      await (session ? grn.save({ session }) : grn.save());
+
+      const inspUpdate = this.inspectionModel.updateMany(
+        {
+          grnId: grn._id.toString(),
+          status: { $in: ["PENDING_VERIFICATION", "WAITING"] },
+        },
+        {
+          $set: {
+            status: "APPROVE",
+            approvedBy: grn.receivedBy || "Hệ thống",
+          },
+        },
+      );
+      if (session) inspUpdate.session(session);
+      await inspUpdate.exec();
+
+      return { grn, po, warnings, alreadyCompleted: false };
+    };
+
+    let approveResult: { grn: any; po: any; warnings: string[]; alreadyCompleted: boolean };
+    try {
+      approveResult = await this.grnModel.db.transaction(async (session) => {
+        return await executeApproveGrnNote(session);
       });
+    } catch (txError: any) {
+      const msg = txError?.message || '';
+      if (msg.includes('replica set') || msg.includes('Transactions are not supported') || msg.includes('Transaction numbers are only allowed')) {
+        this.logger.warn(`MongoDB standalone mode: ${msg}. Thực thi duyệt GRN không transaction.`);
+        approveResult = await executeApproveGrnNote(null);
+      } else {
+        throw txError;
+      }
     }
 
-    // Accounts payable must follow quantities actually accepted into stock,
-    // not the quantities originally expected on the PO.
-    grn.totalAmount = grn.items.reduce(
-      (sum, item) => sum + (Number(item.actualQty) || 0) * (Number(item.unitPrice) || 0),
-      0,
-    );
+    const { grn, po, warnings, alreadyCompleted } = approveResult;
+    if (alreadyCompleted) {
+      return {
+        success: true,
+        message: "Tài liệu tiếp nhận này đã được phê duyệt hoàn tất từ trước",
+        data: grn,
+      };
+    }
 
-    // 2. Record supplier credit if CREDIT
-    if (po.paymentType === "CREDIT") {
+    // Ghi nhận công nợ nhà cung cấp ngoài transaction MongoDB sau khi đã chốt kho thành công
+    if (po?.paymentType === "CREDIT" && Number(grn.totalAmount || 0) > 0) {
       try {
         await sendKafkaMessage(
           this.supplierClient,
@@ -1546,35 +1708,12 @@ export class PurchaseService {
             performedBy: grn.receivedBy || "Quản Lý",
           },
         );
-      } catch (err) {
+      } catch (err: any) {
         this.logger.error(`Error recording GRN credit: ${err.message}`);
       }
     }
 
-    // 3. Save transaction logs
-    for (const log of transactionLogs) {
-      await new this.txnModel(log).save();
-    }
-
-    // 4. Update PO Status
-    const allFullyReceived = po.items.every(
-      (item) => item.receivedQuantity >= item.quantity,
-    );
-    if (allFullyReceived) {
-      po.status = "COMPLETED";
-    } else {
-      po.status = "PARTIAL_RECEIVED";
-    }
-    await po.save();
-
-    // 5. Update GRN status
-    grn.status = "COMPLETED";
-    if (discrepancyReason) {
-      grn.discrepancyReason = discrepancyReason;
-    }
-    await grn.save();
-
-    // 6. Tự động liên thông CSDL Dược Quốc gia (Stock-In Hook theo QĐ 232)
+    // Tự động liên thông CSDL Dược Quốc gia (Stock-In Hook theo QĐ 232)
     try {
       let targetBranch = grn.branchId || (po as any)?.branchId;
       if (!targetBranch && po?.linkedPrIds && po.linkedPrIds.length > 0) {
@@ -1604,22 +1743,6 @@ export class PurchaseService {
     } catch (gppErr: any) {
       this.logger.warn(`[CSDL Dược GRN Sync Warning] ${gppErr.message}`);
     }
-
-    // Keep the inspection record synchronized with the completed GRN/PO.
-    await this.inspectionModel
-      .updateMany(
-        {
-          grnId: grn._id.toString(),
-          status: { $in: ["PENDING_VERIFICATION", "WAITING"] },
-        },
-        {
-          $set: {
-            status: "APPROVE",
-            approvedBy: grn.receivedBy || "Hệ thống",
-          },
-        },
-      )
-      .exec();
 
     return {
       success: true,
@@ -2100,7 +2223,7 @@ export class PurchaseService {
       }
 
       if (
-        ["APPROVED", "SHIPPING", "COMPLETED", "REJECTED", "CANCELLED"].includes(
+        ["APPROVED", "DISPATCH_PENDING", "SHIPPING", "COMPLETED", "REJECTED", "CANCELLED"].includes(
           pr.status,
         )
       ) {
@@ -2113,8 +2236,9 @@ export class PurchaseService {
       const allocatedItems = [];
       const transactionsToSave = [];
       const touchedLocations: any[] = [];
+      const now = new Date();
 
-      // Kiểm định và trừ tồn kho tại Kho nguồn (fromBranchId)
+      // Kiểm định và trừ tồn kho khả dụng tại Kho nguồn (chỉ lấy lô chưa hết hạn)
       for (const item of pr.items) {
         const batches = await this.batchModel
           .find({
@@ -2122,6 +2246,7 @@ export class PurchaseService {
             branchId: fromBranchId,
             status: "ACTIVE",
             stock: { $gt: 0 },
+            expDate: { $gt: now },
           })
           .sort({ expDate: 1 })
           .session(session)
@@ -2227,6 +2352,9 @@ export class PurchaseService {
       // Cập nhật trạng thái PR sang SHIPPING để khớp tab "Đang giao" của warehouse.
       pr.status = "SHIPPING";
       await pr.save({ session });
+
+      // Đồng bộ tồn kho nguồn (medicine.stock cho Kho Tổng hoặc BranchInventory/Balance cho Chi nhánh)
+      await this.syncSourceInventoryAfterTransfer(fromBranchId, allocatedItems, session);
 
       if (fromBranchId === 'CENTRAL_WH' && touchedLocations.length > 0) {
         await syncBinLocationsStatus(this.batchModel, this.locationModel, touchedLocations, session);
@@ -2965,8 +3093,9 @@ export class PurchaseService {
       const allocatedItems = [];
       const transactionsToSave = [];
       const touchedLocations: any[] = [];
+      const now = new Date();
 
-      // Kiểm định và trừ tồn kho tại Kho nguồn (fromBranchId)
+      // Kiểm định và trừ tồn kho khả dụng (stock - reservedQty) tại Kho nguồn, bỏ qua lô đã quá hạn
       for (const item of data.items) {
         const batches = await this.batchModel
           .find({
@@ -2974,12 +3103,16 @@ export class PurchaseService {
             branchId: fromBranchId,
             status: "ACTIVE",
             stock: { $gt: 0 },
+            expDate: { $gt: now },
           })
           .sort({ expDate: 1 })
           .session(session)
           .exec(); // FEFO: First Expiry First Out
 
-        const totalAvailable = batches.reduce((sum, b) => sum + b.stock, 0);
+        const totalAvailable = batches.reduce(
+          (sum, b) => sum + Math.max(0, Number(b.stock || 0) - Math.max(0, Number((b as any).reservedQty || 0))),
+          0,
+        );
         this.logStockTransfer("DIRECT_STOCK_CHECK", {
           traceId,
           fromBranchId,
@@ -2992,23 +3125,28 @@ export class PurchaseService {
 
         if (totalAvailable < item.quantity) {
           throw new RpcException({
-            message: `Không đủ tồn kho tại ${sourceName} cho thuốc "${item.medicineName || item.medicineId}" (Yêu cầu: ${item.quantity}, Khả dụng: ${totalAvailable})`,
+            statusCode: 400,
+            message: `Không đủ tồn kho khả dụng tại ${sourceName} cho thuốc "${item.medicineName || item.medicineId}" (Yêu cầu: ${item.quantity}, Khả dụng: ${totalAvailable})`,
           });
         }
 
         let needed = item.quantity;
         for (const batch of batches) {
           if (needed <= 0) break;
-          const deductQty = Math.min(batch.stock, needed);
+          const avail = Math.max(0, Number(batch.stock || 0) - Math.max(0, Number((batch as any).reservedQty || 0)));
+          if (avail <= 0) continue;
+          const deductQty = Math.min(avail, needed);
 
           const stockBefore = batch.stock;
 
-          // Sử dụng OCC / Atomic Update để trừ tồn kho an toàn chống Race Condition
+          // Sử dụng OCC / Atomic Update kiểm tra (stock - reservedQty >= deductQty) chống tranh chấp với giữ chỗ Tote
           const updatedBatch = await this.batchModel
             .findOneAndUpdate(
               {
                 _id: batch._id,
-                stock: { $gte: deductQty },
+                $expr: {
+                  $gte: [{ $subtract: ['$stock', { $ifNull: ['$reservedQty', 0] }] }, deductQty],
+                },
               },
               {
                 $inc: { stock: -deductQty },
@@ -3087,6 +3225,9 @@ export class PurchaseService {
         txn.referenceId = transfer._id.toString();
         await new this.txnModel(txn).save({ session });
       }
+
+      // Đồng bộ tồn kho nguồn (medicine.stock cho Kho Tổng hoặc BranchInventory/Balance cho Chi nhánh)
+      await this.syncSourceInventoryAfterTransfer(fromBranchId, allocatedItems, session);
 
       if (fromBranchId === 'CENTRAL_WH' && touchedLocations.length > 0) {
         await syncBinLocationsStatus(this.batchModel, this.locationModel, touchedLocations, session);
@@ -3298,14 +3439,10 @@ export class PurchaseService {
   }
 
   async approveGoodsReceipt(recordId: string, approvedBy: string) {
-    const session = await this.grnModel.db.startSession();
-    session.startTransaction();
-
-    try {
-      const record = await this.inspectionModel
-        .findById(recordId)
-        .session(session)
-        .exec();
+    const executeApprove = async (session?: ClientSession | null) => {
+      const recQ = this.inspectionModel.findById(recordId);
+      if (session) recQ.session(session);
+      const record = await recQ.exec();
       if (!record)
         throw new RpcException({ message: "Không tìm thấy phiên kiểm đếm" });
       if (record.status !== "WAITING")
@@ -3313,106 +3450,167 @@ export class PurchaseService {
           message: `Báo cáo đang ở trạng thái ${record.status}`,
         });
 
-      const grn = await this.grnModel
-        .findById(record.grnId)
-        .session(session)
-        .exec();
+      const grnQ = this.grnModel.findById(record.grnId);
+      if (session) grnQ.session(session);
+      const grn = await grnQ.exec();
       if (!grn) throw new RpcException({ message: "GRN không tồn tại" });
+
+      const poQ = this.poModel.findById(grn.poId);
+      if (session) poQ.session(session);
+      const po = await poQ.exec();
 
       // Nhập kho cho từng item với actualQty
       for (const item of grn.items) {
-        if (item.actualQty > 0) {
+        const acceptedQty = Number(item.actualQty ?? 0);
+        if (po) {
+          const poItem = po.items.find((i) => i.medicineId === item.medicineId);
+          if (poItem) {
+            poItem.receivedQuantity = (poItem.receivedQuantity || 0) + acceptedQty;
+          }
+        }
+
+        if (acceptedQty > 0) {
           const newLocation = await this.resolvePutawayLocationAndSync(
             item.medicineId,
             (item as any).shelvedLocation || (item as any).location || null,
             session,
           );
 
-          // Auto-move lô cũ của thuốc này trong cùng thùng sang Khu Dự Trữ
+          // Auto-move lô cũ của thuốc này trong cùng thùng sang Khu Dự Trữ khi vượt sức chứa
           await this.relocateBatchesToReserve(
             item.medicineId,
             newLocation,
             session,
             'Inspection Approve',
-            item.actualQty ?? 0,
+            acceptedQty,
           );
 
-          let batch = await this.batchModel.findOne({
+          // Chỉ tìm và gộp vào lô đang nằm tại đúng tọa độ đích để tránh kéo ngược lô vừa dời sang RESERVE
+          const batchQ = this.batchModel.findOne({
             medicineId: item.medicineId,
             batchNo: item.batchNo,
             branchId: 'CENTRAL_WH',
-            // Không lọc theo location: batch vừa bị relocate sang RESERVE
-            // nên location.zone đã đổi. Cần tìm theo batchNo + medicineId.
-          }).session(session).exec();
+            'location.zone': newLocation.zone,
+            'location.rack': newLocation.rack,
+            'location.shelf': newLocation.shelf,
+            'location.bin': newLocation.bin,
+            'location.slotType': newLocation.slotType,
+          });
+          if (session) batchQ.session(session);
+          let batch = await batchQ.exec();
 
           let stockBefore = 0;
           if (batch) {
             stockBefore = batch.stock;
-            batch.stock += item.actualQty;
-            batch.importPrice = item.unitPrice; // Cập nhật giá nhập
+            batch.stock += acceptedQty;
+            batch.importPrice = item.unitPrice;
             batch.expDate = item.expDate;
-            // Cập nhật lại location theo newLocation
-            batch.location = newLocation;
-            batch.status = 'ACTIVE';
-            await batch.save({ session });
+            batch.status = new Date(item.expDate) < new Date() ? 'EXPIRED' : 'ACTIVE';
+            await (session ? batch.save({ session }) : batch.save());
           } else {
             batch = new this.batchModel({
               medicineId: item.medicineId,
               branchId: "CENTRAL_WH",
               batchNo: item.batchNo,
               expDate: item.expDate,
-              stock: item.actualQty,
-              importPrice: item.unitPrice, // Lưu giá nhập
-              status: "ACTIVE",
-              location: newLocation, // Lưu vị trí xếp hàng
+              stock: acceptedQty,
+              importPrice: item.unitPrice,
+              status: new Date(item.expDate) < new Date() ? 'EXPIRED' : 'ACTIVE',
+              location: newLocation,
             });
-            await batch.save({ session });
+            await (session ? batch.save({ session }) : batch.save());
           }
 
           if (newLocation.slotType === 'MAIN') {
             await this.upsertOccupiedMainLocation(item.medicineId, newLocation, session, 'Inspection Approve');
           }
 
-          // Cập nhật tồn kho tổng
-          await this.medicineModel
-            .updateOne(
-              { _id: item.medicineId },
-              { $inc: { stock: item.actualQty } },
-            )
-            .session(session)
-            .exec();
+          // Cập nhật tồn kho tổng trên Medicine
+          const updateMed = this.medicineModel.updateOne(
+            { _id: item.medicineId },
+            { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
+          );
+          if (session) updateMed.session(session);
+          await updateMed.exec();
 
-          // Lưu Transaction
-          await new this.txnModel({
-            type: "IMPORT",
+          // Lưu nhật ký giao dịch nhập kho
+          const txnDoc = new this.txnModel({
+            type: "GRN_IMPORT",
             medicineId: item.medicineId,
             medicineName: "Nhập kho",
             batchNo: item.batchNo,
-            quantityChange: item.actualQty,
+            quantityChange: acceptedQty,
             stockBefore,
-            stockAfter: stockBefore + item.actualQty,
+            stockAfter: stockBefore + acceptedQty,
             referenceId: grn._id.toString(),
             referenceType: "GRN",
             performedBy: approvedBy,
-            notes: "Nhập kho từ PO đã kiểm duyệt",
-          }).save({ session });
+            notes: po
+              ? `Nhập kho thực tế từ PO ${po._id.toString().substring(18).toUpperCase()}`
+              : "Nhập kho từ PO đã kiểm duyệt",
+          });
+          await (session ? txnDoc.save({ session }) : txnDoc.save());
         }
       }
 
+      // Công nợ phải trả tính theo số lượng thực nhận
+      grn.totalAmount = grn.items.reduce(
+        (sum, item) => sum + (Number(item.actualQty) || 0) * (Number(item.unitPrice) || 0),
+        0,
+      );
       grn.status = "COMPLETED";
-      await grn.save({ session });
+      await (session ? grn.save({ session }) : grn.save());
 
       record.status = "APPROVE";
       record.approvedBy = approvedBy;
-      await record.save({ session });
+      await (session ? record.save({ session }) : record.save());
 
-      const po = await this.poModel.findById(grn.poId).session(session).exec();
       if (po) {
-        po.status = "COMPLETED";
-        await po.save({ session });
+        const allFullyReceived = po.items.every(
+          (item) => (item.receivedQuantity || 0) >= item.quantity,
+        );
+        po.status = allFullyReceived ? "COMPLETED" : "PARTIAL_RECEIVED";
+        await (session ? po.save({ session }) : po.save());
       }
 
-      await session.commitTransaction();
+      return { grn, po };
+    };
+
+    try {
+      let result: { grn: any; po: any };
+      try {
+        result = await this.grnModel.db.transaction(async (session) => {
+          return await executeApprove(session);
+        });
+      } catch (txError: any) {
+        const msg = txError?.message || '';
+        if (msg.includes('replica set') || msg.includes('Transactions are not supported') || msg.includes('Transaction numbers are only allowed')) {
+          this.logger.warn(`MongoDB standalone mode: ${msg}. Thực thi duyệt inspection không transaction.`);
+          result = await executeApprove(null);
+        } else {
+          throw txError;
+        }
+      }
+
+      const { grn, po } = result;
+
+      // Ghi nhận công nợ nhà cung cấp nếu đơn PO thanh toán công nợ (CREDIT)
+      if (po?.paymentType === "CREDIT" && Number(grn.totalAmount || 0) > 0) {
+        try {
+          await sendKafkaMessage(
+            this.supplierClient,
+            "supplier.credit.record_grn",
+            {
+              supplierId: po.supplierId,
+              grnId: grn._id.toString(),
+              amount: grn.totalAmount,
+              performedBy: approvedBy || grn.receivedBy || "Quản Lý",
+            },
+          );
+        } catch (err: any) {
+          this.logger.error(`Error recording GRN credit in approveGoodsReceipt: ${err.message}`);
+        }
+      }
 
       // 🌐 TỰ ĐỘNG LIÊN THÔNG CSDL DƯỢC QUỐC GIA (Mục 5.4 - QĐ 232/QĐ-TTYQG)
       try {
@@ -3452,12 +3650,10 @@ export class PurchaseService {
         data: grn,
       };
     } catch (error) {
-      await session.abortTransaction();
+      if (error instanceof RpcException) throw error;
       throw new RpcException({
         message: error.message || "Lỗi duyệt nhập kho",
       });
-    } finally {
-      session.endSession();
     }
   }
 

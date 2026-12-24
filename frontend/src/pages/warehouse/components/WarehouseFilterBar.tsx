@@ -25,6 +25,8 @@ export function WarehouseFilterBar({
   const [loadingSearch, setLoadingSearch] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchDropdownRef = useRef<HTMLDivElement>(null);
+  const skipNextSearchRef = useRef(false);
+  const lastSearchTermRef = useRef("");
 
   // Trạng thái bộ lọc
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -101,8 +103,16 @@ export function WarehouseFilterBar({
 
   // 2. Debounce search thuốc theo API
   useEffect(() => {
+    // Bỏ qua gọi lại API khi query chỉ thay đổi do chọn 1 kết quả trong danh sách (giữ nguyên kết quả cũ khi bấm lại)
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
     const handler = setTimeout(() => {
-      if (query.trim().length >= 2) {
+      const trimmed = query.trim();
+      if (trimmed.length >= 2) {
+        lastSearchTermRef.current = trimmed;
         setLoadingSearch(true);
         inventoryMapService
           .warehouseSearch(query)
@@ -116,6 +126,7 @@ export function WarehouseFilterBar({
           })
           .finally(() => setLoadingSearch(false));
       } else {
+        lastSearchTermRef.current = "";
         setSearchResults([]);
         setIsSearchOpen(false);
       }
@@ -123,6 +134,28 @@ export function WarehouseFilterBar({
 
     return () => clearTimeout(handler);
   }, [query]);
+
+  // Mở lại bảng kết quả đã tìm khi người dùng bấm quay lại vào thanh search
+  const handleReopenSearch = () => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return;
+    if (searchResults.length > 0) {
+      setIsSearchOpen(true);
+      return;
+    }
+    if (!loadingSearch) {
+      const termToFetch = lastSearchTermRef.current || trimmed;
+      setLoadingSearch(true);
+      inventoryMapService
+        .warehouseSearch(termToFetch)
+        .then((data) => {
+          setSearchResults(data || []);
+          setIsSearchOpen(true);
+        })
+        .catch(() => {})
+        .finally(() => setLoadingSearch(false));
+    }
+  };
 
   // Click outside listener cho 2 dropdowns
   useEffect(() => {
@@ -198,12 +231,30 @@ export function WarehouseFilterBar({
     onFilterChange(matchedTargets, description);
   }, [selectedCategory, activeChips, zones]);
 
-  // Xử lý chọn kết quả từ ô search
-  const handleSelectSearchResult = (item: any) => {
+  // Xử lý chọn kết quả hoặc chọn thẳng một ô Kệ chính / Khu Dự Trữ từ ô search
+  const handleSelectSearchResult = (item: any, overrideTarget?: string) => {
     setSelectedCategory(null);
     setActiveChips(new Set());
+    skipNextSearchRef.current = item.name !== query;
     setQuery(item.name);
     setIsSearchOpen(false);
+
+    if (overrideTarget) {
+      onSearchSelect(overrideTarget);
+      return;
+    }
+
+    // Nếu Kệ chính đang hết hàng nhưng Khu Dự Trữ còn hàng -> nhảy thẳng tới ô dự trữ ưu tiên FEFO đầu tiên
+    const mainStock = typeof item.mainStock === "number" ? item.mainStock : item.stock;
+    if (
+      mainStock === 0 &&
+      Array.isArray(item.reserveLocations) &&
+      item.reserveLocations.length > 0 &&
+      item.reserveLocations[0]?.targetId
+    ) {
+      onSearchSelect(item.reserveLocations[0].targetId);
+      return;
+    }
 
     // Ưu tiên tạo targetId chi tiết tới tận ô thùng (bin-Zone-Rack-Shelf-Bin)
     const loc = item.location;
@@ -231,6 +282,8 @@ export function WarehouseFilterBar({
   const handleResetAll = () => {
     setSelectedCategory(null);
     setActiveChips(new Set());
+    skipNextSearchRef.current = false;
+    lastSearchTermRef.current = "";
     setQuery("");
     setSearchResults([]);
     setIsSearchOpen(false);
@@ -250,7 +303,12 @@ export function WarehouseFilterBar({
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              skipNextSearchRef.current = false;
+              setQuery(e.target.value);
+            }}
+            onFocus={handleReopenSearch}
+            onClick={handleReopenSearch}
             placeholder="Tìm thuốc (Tên, SKU)..."
             className="w-56 lg:w-64 bg-slate-50/90 hover:bg-white focus:bg-white border border-slate-200 text-slate-800 text-xs rounded-xl pl-8 pr-7 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all placeholder:text-slate-400 shadow-sm"
           />
@@ -260,6 +318,8 @@ export function WarehouseFilterBar({
           {!loadingSearch && query && (
             <button
               onClick={() => {
+                skipNextSearchRef.current = false;
+                lastSearchTermRef.current = "";
                 setQuery("");
                 setSearchResults([]);
                 setIsSearchOpen(false);
@@ -301,34 +361,95 @@ export function WarehouseFilterBar({
                           </div>
                         </div>
                         {item.stock !== undefined && (
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium whitespace-nowrap shrink-0 ${
-                            item.stock > 0
-                              ? "bg-sky-50 text-sky-700 border border-sky-200"
-                              : "bg-slate-100 text-slate-500 border border-slate-200"
-                          }`}>
-                            {item.stock > 0 ? `Tồn: ${item.stock.toLocaleString("vi-VN")} ${item.unit || 'hộp'}` : "Hết hàng"}
-                          </span>
+                          <div className="flex flex-col items-end gap-0.5 shrink-0">
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium whitespace-nowrap ${
+                              item.stock > 0
+                                ? "bg-sky-50 text-sky-700 border border-sky-200"
+                                : "bg-slate-100 text-slate-500 border border-slate-200"
+                            }`}>
+                              {item.stock > 0 ? `Tồn: ${item.stock.toLocaleString("vi-VN")} ${item.unit || 'hộp'}` : "Hết hàng"}
+                            </span>
+                            {(item.reserveStock ?? 0) > 0 && (
+                              <span className="text-[9px] text-slate-500 font-mono whitespace-nowrap">
+                                Chính: {(item.mainStock ?? 0).toLocaleString("vi-VN")} · Dự trữ: {(item.reserveStock ?? 0).toLocaleString("vi-VN")}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      {item.location?.zone && item.location.zone !== 'RESERVE' ? (
-                        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-sky-700 bg-sky-50 w-fit px-2 py-0.5 rounded-md border border-sky-200/70 font-medium">
-                          <MapPin size={11} className="text-sky-500 shrink-0" />
-                          <span>
-                            Khu {item.location.zone} &middot; Kệ {item.location.rack} &middot; Tầng {item.location.shelf} {item.location.bin ? `· Thùng B${item.location.bin}` : ''}
-                          </span>
-                        </div>
-                      ) : item.isReserve || item.location?.zone === 'RESERVE' ? (
-                        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 w-fit px-2 py-0.5 rounded-md border border-amber-200 font-medium">
-                          <Archive size={11} className="text-amber-500 shrink-0" />
-                          <span>Khu Lưu Trữ Dự Phòng (RESERVE)</span>
-                        </div>
-                      ) : (
-                        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500 bg-slate-50 w-fit px-2 py-0.5 rounded-md border border-slate-200 font-medium">
-                          <AlertCircle size={11} className="text-slate-400 shrink-0" />
-                          <span>Chưa có hàng tại kho tổng</span>
-                        </div>
-                      )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {item.location?.zone && item.location.zone !== 'RESERVE' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const mainTarget = item.location.bin
+                                ? `bin-${item.location.zone}-${item.location.rack}-${item.location.shelf}-${item.location.bin}`
+                                : item.targetId;
+                              handleSelectSearchResult(item, mainTarget);
+                            }}
+                            className="flex items-center gap-1 text-[11px] text-sky-700 bg-sky-50 hover:bg-sky-100 px-2 py-0.5 rounded-md border border-sky-200/70 font-medium transition-colors cursor-pointer"
+                            title="Nhấn để định vị tới ô Kệ chính"
+                          >
+                            <MapPin size={11} className="text-sky-500 shrink-0" />
+                            <span>
+                              Khu {item.location.zone} &middot; Kệ {item.location.rack} &middot; Tầng {item.location.shelf} {item.location.bin ? `· Thùng B${item.location.bin}` : ''}
+                            </span>
+                          </button>
+                        ) : item.isReserve || item.location?.zone === 'RESERVE' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const resTarget = item.location?.bin
+                                ? `bin-RESERVE-${item.location.rack || 'RES1'}-${item.location.shelf || 1}-${item.location.bin}`
+                                : item.targetId;
+                              handleSelectSearchResult(item, resTarget);
+                            }}
+                            className="flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200 font-medium transition-colors cursor-pointer"
+                            title="Nhấn để mở ô trong Khu Dự Trữ"
+                          >
+                            <Archive size={11} className="text-amber-500 shrink-0" />
+                            <span>
+                              Dự trữ &middot; Kệ {item.location?.rack || 'RES1'} &middot; T{item.location?.shelf || 1} &middot; B{item.location?.bin || 1}
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-1 text-[11px] text-slate-500 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 font-medium">
+                            <AlertCircle size={11} className="text-slate-400 shrink-0" />
+                            <span>Chưa có hàng tại kho tổng</span>
+                          </div>
+                        )}
+
+                        {/* Hiển thị thêm các ô Khu Dự Trữ (RESERVE) để bấm nhảy trực tiếp tới ô tương ứng */}
+                        {Array.isArray(item.reserveLocations) && item.reserveLocations.length > 0 && !item.isReserve && (
+                          <>
+                            {item.reserveLocations.slice(0, 3).map((rl: any) => (
+                              <button
+                                key={rl.targetId}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectSearchResult(item, rl.targetId);
+                                }}
+                                className="flex items-center gap-1 text-[10px] text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200 font-medium transition-colors cursor-pointer"
+                                title={`Nhấn để định vị tới Khu Dự Trữ (${rl.stock.toLocaleString("vi-VN")} ${item.unit || 'hộp'})`}
+                              >
+                                <Archive size={10} className="text-amber-600 shrink-0" />
+                                <span>
+                                  {rl.rack}&middot;T{rl.shelf}&middot;B{rl.bin} ({rl.stock.toLocaleString("vi-VN")})
+                                </span>
+                              </button>
+                            ))}
+                            {item.reserveLocations.length > 3 && (
+                              <span className="text-[10px] text-amber-700 font-medium px-1">
+                                +{item.reserveLocations.length - 3} ô dự trữ
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>

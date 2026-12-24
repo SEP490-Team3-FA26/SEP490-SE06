@@ -125,10 +125,11 @@ export class DispatchService {
   }
 
   /**
-   * Đồng bộ lại tổng tồn kho trên document Medicine sau khi trừ/hỏng hàng
+   * Đồng bộ lại tổng tồn kho trên document Medicine (CHỈ tính các lô ACTIVE thuộc Kho Tổng CENTRAL_WH)
    */
   private async syncMedicineTotalStock(medicineId: string, session?: ClientSession): Promise<void> {
     const q = this.batchModel.find({
+      branchId: { $in: ['CENTRAL_WH', null, ''] },
       medicineId,
       status: 'ACTIVE',
       stock: { $gt: 0 },
