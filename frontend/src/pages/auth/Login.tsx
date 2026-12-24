@@ -266,7 +266,7 @@ export function Login() {
 
   return (
     <>
-      <div className="mb-6 text-center mt-2">
+      <div className="mb-4 text-center">
         {isDevMode ? (
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-xs font-bold mb-2">
@@ -476,7 +476,7 @@ export function Login() {
         <button
           type="submit"
           disabled={loading || lockRemainingSec > 0}
-          className="w-full flex justify-center items-center gap-2 py-3.5 px-4 mt-6 border border-transparent rounded-xl shadow-md text-sm font-black text-white bg-[#0057cd] hover:bg-[#0a58ca] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0057cd] transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
+          className="w-full flex justify-center items-center gap-2 py-3 px-4 mt-4 border border-transparent rounded-xl shadow-md text-sm font-black text-white bg-[#0057cd] hover:bg-[#0a58ca] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0057cd] transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
         >
           {loading ? (
             <>
@@ -496,7 +496,7 @@ export function Login() {
           )}
         </button>
 
-        <div className="relative my-6">
+        <div className="relative my-4">
           <div className="absolute inset-0 flex items-center">
             <div className="w-full border-t border-slate-200"></div>
           </div>
@@ -507,14 +507,14 @@ export function Login() {
 
         <a
           href="/api/auth/google"
-          className="w-full flex justify-center items-center gap-3 py-3.5 px-4 bg-white border border-slate-200 rounded-xl shadow-sm text-sm font-bold text-slate-700 hover:bg-slate-50 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-200 transition-all transform hover:-translate-y-0.5 active:translate-y-0"
+          className="w-full flex justify-center items-center gap-3 py-3 px-4 bg-white border border-slate-200 rounded-xl shadow-sm text-sm font-bold text-slate-700 hover:bg-slate-50 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-200 transition-all transform hover:-translate-y-0.5 active:translate-y-0"
         >
           <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" className="w-5 h-5" />
           Đăng nhập với Google
         </a>
       </form>
 
-      <div className="mt-8 text-center text-sm font-medium border-t border-slate-200/60 pt-6 space-y-3">
+      <div className="mt-5 text-center text-sm font-medium border-t border-slate-200/60 pt-4 space-y-2">
         <div>
           <span className="text-slate-400">Chưa có tài khoản? </span>
           <Link to="/register" className="font-bold text-[#0057cd] hover:text-[#00419e] transition-colors hover:underline">
