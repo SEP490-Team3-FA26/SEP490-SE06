@@ -1603,13 +1603,15 @@ export class PurchaseService {
           await this.upsertOccupiedMainLocation(item.medicineId, locSource, session, 'GRN Approve');
         }
 
-        // Cập nhật tồn kho tổng của thuốc (chỉ tính CENTRAL_WH)
-        const updateMed = this.medicineModel.updateOne(
-          { _id: item.medicineId },
-          { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
-        );
-        if (session) updateMed.session(session);
-        await updateMed.exec();
+        // Chỉ cộng vào Medicine.stock khả dụng nếu lô ở trạng thái ACTIVE (không cộng lô EXPIRED)
+        if (batch.status === 'ACTIVE') {
+          const updateMed = this.medicineModel.updateOne(
+            { _id: item.medicineId },
+            { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
+          );
+          if (session) updateMed.session(session);
+          await updateMed.exec();
+        }
 
         const medQ = this.medicineModel.findById(item.medicineId);
         if (session) medQ.session(session);
@@ -3454,6 +3456,12 @@ export class PurchaseService {
       if (session) grnQ.session(session);
       const grn = await grnQ.exec();
       if (!grn) throw new RpcException({ message: "GRN không tồn tại" });
+      if (grn.status === "COMPLETED") {
+        throw new RpcException({
+          statusCode: 409,
+          message: "Phiếu nhập kho (GRN) này đã được duyệt hoàn tất trước đó, không thể nhập kho trùng lặp.",
+        });
+      }
 
       const poQ = this.poModel.findById(grn.poId);
       if (session) poQ.session(session);
@@ -3525,13 +3533,15 @@ export class PurchaseService {
             await this.upsertOccupiedMainLocation(item.medicineId, newLocation, session, 'Inspection Approve');
           }
 
-          // Cập nhật tồn kho tổng trên Medicine
-          const updateMed = this.medicineModel.updateOne(
-            { _id: item.medicineId },
-            { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
-          );
-          if (session) updateMed.session(session);
-          await updateMed.exec();
+          // Chỉ cộng vào Medicine.stock khả dụng nếu lô ở trạng thái ACTIVE (không cộng lô EXPIRED)
+          if (batch.status === 'ACTIVE') {
+            const updateMed = this.medicineModel.updateOne(
+              { _id: item.medicineId },
+              { $inc: { stock: acceptedQty }, $set: { status: 'In Stock' } },
+            );
+            if (session) updateMed.session(session);
+            await updateMed.exec();
+          }
 
           // Lưu nhật ký giao dịch nhập kho
           const txnDoc = new this.txnModel({

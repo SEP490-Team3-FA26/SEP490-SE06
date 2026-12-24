@@ -276,6 +276,73 @@ describe('P0 Inventory Integrity & Stock Sync Fixes', () => {
       expect(batchDoc.stock).toBe(30); // Giữ lại đúng 30 hộp đang nằm trong giỏ Tote
       expect(batchDoc.status).toBe('EXPIRED'); // Không bị chuyển thành DISPOSED khi vẫn còn 30 hộp giữ chỗ
     });
+
+    it('[Boundary] Duyệt nhập kho lô đã hết hạn (EXPIRED) không được cộng vào Medicine.stock khả dụng', async () => {
+      const poDoc: any = {
+        _id: 'po-exp',
+        supplierId: 'sup1',
+        paymentType: 'CASH',
+        status: 'RECEIVING',
+        items: [{ medicineId: 'med-exp', quantity: 20, receivedQuantity: 0, unitPrice: 5000 }],
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const grnDoc: any = {
+        _id: 'grn-exp',
+        poId: 'po-exp',
+        branchId: 'CENTRAL_WH',
+        receivedBy: 'Thủ Kho',
+        status: 'PENDING_APPROVAL',
+        items: [
+          {
+            medicineId: 'med-exp',
+            batchNo: 'LOT-EXPIRED',
+            expDate: new Date('2020-01-01'),
+            quantity: 20,
+            actualQty: 20,
+            unitPrice: 5000,
+            status: 'VERIFIED',
+          },
+        ],
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      const medUpdateOne = jest.fn().mockReturnValue(mockQuery({ modifiedCount: 1 }));
+      const purchaseSvc = Object.create(PurchaseService.prototype);
+      (purchaseSvc as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+      (purchaseSvc as any).grnModel = {
+        findById: jest.fn().mockReturnValue(mockQuery(grnDoc)),
+        db: { transaction: jest.fn(async (cb: any) => cb(null)) },
+      };
+      (purchaseSvc as any).poModel = { findById: jest.fn().mockReturnValue(mockQuery(poDoc)) };
+      (purchaseSvc as any).inspectionModel = { updateMany: jest.fn().mockReturnValue(mockQuery({ modifiedCount: 0 })) };
+      (purchaseSvc as any).resolvePutawayLocationAndSync = jest.fn().mockResolvedValue({
+        zone: 'A', rack: 'A1', shelf: 1, bin: 2, slotType: 'MAIN',
+      });
+      (purchaseSvc as any).relocateBatchesToReserve = jest.fn().mockResolvedValue(0);
+      (purchaseSvc as any).upsertOccupiedMainLocation = jest.fn().mockResolvedValue(undefined);
+      (purchaseSvc as any).medicineModel = {
+        updateOne: medUpdateOne,
+        findById: jest.fn().mockReturnValue(mockQuery({ _id: 'med-exp', name: 'Thuốc Hết Hạn' })),
+      };
+      function MockBatchModel(this: any, payload: any) {
+        Object.assign(this, payload);
+        this.save = jest.fn().mockResolvedValue(true);
+      }
+      (MockBatchModel as any).findOne = jest.fn().mockReturnValue(mockQuery(null));
+      (purchaseSvc as any).batchModel = MockBatchModel;
+      function MockTxnModel(this: any, payload: any) {
+        Object.assign(this, payload);
+        this.save = jest.fn().mockResolvedValue(true);
+      }
+      (purchaseSvc as any).txnModel = MockTxnModel;
+      (purchaseSvc as any).nationalPharmaService = {
+        syncGoodsReceipt: jest.fn().mockResolvedValue({ syncStatus: 'SYNCED', syncedAt: new Date() }),
+      };
+
+      const res = await purchaseSvc.approveGoodsReceiptNote('grn-exp');
+      expect(res.success).toBe(true);
+      expect(medUpdateOne).not.toHaveBeenCalled(); // Lô EXPIRED không được cộng vào Medicine.stock
+    });
   });
 
   // =========================================================================
@@ -359,6 +426,22 @@ describe('P0 Inventory Integrity & Stock Sync Fixes', () => {
       await expect(
         (medSvc as any).executeCompleteInventoryCheck('65c111111111111111111111', 'CENTRAL_WH', 'Thủ Kho'),
       ).rejects.toThrow(/vẫn còn phiếu xuất đang nhặt hoặc tập kết/);
+    });
+
+    it('[Abnormal] approveGoodsReceipt chặn duyệt trùng khi GRN đã ở trạng thái COMPLETED', async () => {
+      const purchaseSvc = Object.create(PurchaseService.prototype);
+      (purchaseSvc as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+      (purchaseSvc as any).inspectionModel = {
+        findById: jest.fn().mockReturnValue(mockQuery({ _id: 'rec-dup', grnId: 'grn-dup', status: 'WAITING' })),
+      };
+      (purchaseSvc as any).grnModel = {
+        findById: jest.fn().mockReturnValue(mockQuery({ _id: 'grn-dup', status: 'COMPLETED' })),
+        db: { transaction: jest.fn(async (cb: any) => cb(null)) },
+      };
+
+      await expect(
+        purchaseSvc.approveGoodsReceipt('rec-dup', 'Thủ Kho'),
+      ).rejects.toThrow(/đã được duyệt hoàn tất trước đó/);
     });
   });
 });

@@ -319,12 +319,12 @@ export function IncomingOrdersTab({
     setInspectionErrors({});
     setModalError("");
 
-    // Auto-fill vị trí kho hiện tại của từng thuốc bằng warehouseSearch
+    // Auto-fill vị trí kho hiện tại cho các mặt hàng còn cần nhập đợt này
     const autoFillLocations = async () => {
       setIsFillLocLoading(true); // Hiển thị loading khi đang tra cứu
       const updated: Record<string, any> = { ...initData };
       await Promise.allSettled(
-        selectedPo.items.map(async (it: any) => {
+        pendingPoItems.map(async (it: any) => {
           const mId = it.medicineId || it.id;
           const medicineName = it.medicineName || mId;
           try {
@@ -1096,7 +1096,7 @@ export function IncomingOrdersTab({
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-slate-700 text-sm flex items-center gap-2">
                     <Package size={14} className="text-indigo-600" />
-                    Sản phẩm kiểm đếm thực tế ({selectedPo.items?.length || 0})
+                    Sản phẩm kiểm đếm thực tế ({itemsToDisplay?.length || 0})
                   </h4>
                   {isFillLocLoading ? (
                     <span className="text-[11px] text-indigo-600 font-bold flex items-center gap-1.5 animate-pulse bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
