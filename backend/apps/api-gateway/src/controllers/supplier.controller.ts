@@ -2,13 +2,16 @@ import { Controller, Get, Post, Put, Delete, Body, Param, Inject, OnModuleInit, 
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 
 @ApiTags('🏢 Suppliers')
 @ApiBearerAuth()
 @Controller('api/suppliers')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse', 'branch')
 export class SupplierController implements OnModuleInit {
   constructor(
     @Inject('SUPPLIER_SERVICE') private readonly supplierClient: ClientKafka,

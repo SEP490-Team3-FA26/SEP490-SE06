@@ -2,13 +2,16 @@ import { Controller, Get, Query, Inject, OnModuleInit, Param, UseGuards } from '
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 
 @Controller('api/inventory-transactions')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
 export class InventoryTransactionController implements OnModuleInit {
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,
-  ) {}
+  ) { }
 
 
   async onModuleInit() {

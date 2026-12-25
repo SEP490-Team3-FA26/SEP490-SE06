@@ -1,12 +1,34 @@
+import hmac
 import os
 import json
 import threading
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel
 from typing import Dict, List, Optional
 from services.forecaster import TorchGPUForecaster, ForecastResult
 
-router = APIRouter(prefix="/api/ai/forecast", tags=["AI Demand Forecast & GPU Training"])
+
+def verify_internal_forecast_token(
+    x_internal_token: str | None = Header(None, alias="X-Internal-Token"),
+) -> None:
+    """Xác thực X-Internal-Token để chặn truy cập trực tiếp trái phép vào API AI Forecast/Train."""
+    expected_token = (
+        os.getenv("INTERNAL_SERVICE_TOKEN")
+        or os.getenv("JWT_SECRET")
+        or "wdp301-super-secret-key-change-in-production"
+    )
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, expected_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized internal forecast request",
+        )
+
+
+router = APIRouter(
+    prefix="/api/ai/forecast",
+    tags=["AI Demand Forecast & GPU Training"],
+    dependencies=[Depends(verify_internal_forecast_token)],
+)
 
 # Background training state tracker
 TRAINING_STATE = {

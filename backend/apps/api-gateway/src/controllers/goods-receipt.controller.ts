@@ -15,7 +15,8 @@ import { Cache } from 'cache-manager';
 import { NotificationService } from '../notification/notification.service';
 
 @Controller('api/goods-receipts')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
 export class GoodsReceiptController implements OnModuleInit {
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,

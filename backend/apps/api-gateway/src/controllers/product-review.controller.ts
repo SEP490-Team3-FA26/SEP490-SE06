@@ -13,6 +13,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ForbiddenException,
   Optional,
   UseInterceptors,
   UploadedFile,
@@ -54,6 +55,7 @@ export class ProductReviewController implements OnModuleInit {
   // 1. GỬI ĐÁNH GIÁ SẢN PHẨM (HTTP 202 ACCEPTED / ASYNC EVENT-DRIVEN)
   // =========================================================================
   @Post(':medicineId/reviews')
+  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Khách hàng gửi đánh giá sản phẩm sau khi mua hàng (UC-77)' })
   async createReview(
@@ -206,11 +208,17 @@ export class ProductReviewController implements OnModuleInit {
   }
 
   // =========================================================================
-  // 5. LẤY LỊCH SỬ ĐÁNH GIÁ THEO SỐ ĐIỆN THOẠI KHÁCH HÀNG (PUBLIC)
+  // 5. LẤY LỊCH SỬ ĐÁNH GIÁ THEO SỐ ĐIỆN THOẠI KHÁCH HÀNG (Yêu cầu đăng nhập đúng chủ SĐT hoặc nhân sự)
   // =========================================================================
   @Get('reviews/customer/:phone')
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Tra cứu đánh giá theo số điện thoại khách hàng' })
-  async getCustomerReviews(@Param('phone') phone: string) {
+  async getCustomerReviews(@Param('phone') phone: string, @Req() req: any) {
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'branch', 'pharmacist'].includes(role);
+    if (!isStaff && String(req?.user?.phone || '') !== String(phone || '')) {
+      throw new ForbiddenException('Bạn không có quyền xem lịch sử đánh giá của số điện thoại khác.');
+    }
     return await sendKafkaMessage(this.inventoryClient, 'product.review.get_by_customer', {
       customerPhone: phone,
     });
@@ -237,6 +245,7 @@ export class ProductReviewController implements OnModuleInit {
   // 7. TẢI ẢNH ĐÁNH GIÁ LÊN CLOUDINARY (UC-77)
   // =========================================================================
   @Post('reviews/upload-image')
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Tải ảnh đánh giá sản phẩm thực tế lên Cloudinary (UC-77)' })
   @ApiConsumes('multipart/form-data', 'application/json')
   @UseInterceptors(FileInterceptor('image'))

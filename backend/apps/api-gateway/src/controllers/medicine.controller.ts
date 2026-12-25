@@ -226,7 +226,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Get("stats")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Lấy thống kê tồn kho" })
   @ApiQuery({ name: "branchId", required: false, type: String })
@@ -240,7 +241,8 @@ export class MedicineController implements OnModuleInit {
 
   // Hỗ trợ cả 2 endpoint báo cáo hết hạn và cảnh báo hết hạn
   @Get(["expiration-report", "expiration-alerts"])
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Lấy báo cáo hết hạn của các lô hàng" })
   @ApiQuery({ name: "branchId", required: false, type: String })
@@ -317,7 +319,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Get("low-stock-report")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Lấy báo cáo các loại thuốc sắp hết hàng hoặc hết hàng",
@@ -332,7 +335,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Get("dropdown")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Lấy danh sách tối giản của các loại thuốc phục vụ cho dropdown",
@@ -527,7 +531,8 @@ export class MedicineController implements OnModuleInit {
 
   // Tồn kho thời gian thực toàn chuỗi + Thuật toán tồn kho an toàn
   @Get("safe-stock-chain")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Xem tồn kho thời gian thực toàn chuỗi + phân tích an toàn",
@@ -576,7 +581,8 @@ export class MedicineController implements OnModuleInit {
 
   // Phát hiện bất thường tồn kho (Z-Score / 3-Sigma Thống Kê Thuần Túy)
   @Get("anomaly-detection")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...WAREHOUSE_READ_ROLES)
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Phát hiện bất thường tồn kho bằng Z-Score / 3-Sigma",
@@ -985,7 +991,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Post(":id/generate-barcode")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager", "branch", "pharmacist")
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Tự động sinh mã EAN-13 chuẩn Việt Nam và cập nhật cho thuốc",
@@ -1042,7 +1049,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Patch(":id/status")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager", "branch")
   @ApiBearerAuth()
   @ApiOperation({ summary: "Cập nhật trạng thái / tồn kho của thuốc" })
   @AuditLogAction({
@@ -1067,7 +1075,8 @@ export class MedicineController implements OnModuleInit {
   }
 
   @Patch(":id/price-tiers")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager")
   @ApiBearerAuth()
   @ApiOperation({ summary: "Cập nhật bảng giá sỉ bậc thang của thuốc" })
   @AuditLogAction({

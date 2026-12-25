@@ -41,7 +41,8 @@ export class FinanceController implements OnModuleInit {
   }
 
   @Get('expenses')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'accountant')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get list of fixed expenses' })
   @ApiQuery({ name: 'branchId', required: false, type: String })
@@ -56,7 +57,8 @@ export class FinanceController implements OnModuleInit {
   }
 
   @Get('cashflow')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'accountant')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Consolidated cash flow and drawer analysis by shift, day, or month' })
   @ApiQuery({ name: 'branchId', required: false, type: String })
@@ -73,7 +75,8 @@ export class FinanceController implements OnModuleInit {
   }
 
   @Get('daily-summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'accountant')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Thống kê tài chính & dòng tiền hàng ngày (Daily Summary)' })
   async getDailySummary(
@@ -111,7 +114,8 @@ export class FinanceController implements OnModuleInit {
   }
 
   @Get('payment-vouchers')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'accountant')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get list of supplier and partner payment vouchers' })
   @ApiQuery({ name: 'branchId', required: false, type: String })
