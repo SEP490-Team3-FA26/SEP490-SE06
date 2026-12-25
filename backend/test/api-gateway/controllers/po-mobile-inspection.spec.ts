@@ -1,8 +1,8 @@
-import { GoodsReceiptController } from '../../../apps/api-gateway/src/controllers/goods-receipt.controller';
+import { GoodsReceiptController } from '../../../apps/api-gateway/src/controllers/warehouse/goods-receipt.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { Cache } from 'cache-manager';
-import { AppWebsocketGateway } from '../../../apps/api-gateway/src/websocket/websocket.gateway';
-import { NotificationService } from '../../../apps/api-gateway/src/notification/notification.service';
+import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
+import { NotificationService } from '../../../apps/api-gateway/src/modules/notification/notification.service';
 
 /**
  * po-mobile-inspection.spec.ts

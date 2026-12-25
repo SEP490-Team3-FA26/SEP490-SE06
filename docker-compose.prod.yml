@@ -149,7 +149,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-wdp301admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-Wdp301MinioStrongPass!}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
       TZ: "Asia/Ho_Chi_Minh"
     volumes:
       - minio_data:/data
@@ -188,7 +188,7 @@ services:
       FRONTEND_STAFF_URL: ${FRONTEND_STAFF_URL:-https://abcpharmacy.store}
       S3_IMAGES_BUCKET: ${S3_IMAGES_BUCKET_LOCAL:-wdp-report}
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-wdp301admin}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-Wdp301MinioStrongPass!}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
     depends_on:
       kafka:
         condition: service_healthy
@@ -331,47 +331,6 @@ services:
     networks: [wdp301-network]
 
   # ──────────────────────────────────────────────────────────
-  # Bot Simulator & Digital Twin Command Center (Port 4050)
-  # ──────────────────────────────────────────────────────────
-  bot-simulator:
-    build:
-      context: ./bot-simulator
-      dockerfile: Dockerfile
-    image: ${SIMULATOR_IMAGE:-wdp301-bot-simulator:latest}
-    labels: *project-log-labels
-    container_name: wdp301-simulator
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:4050:4050"
-    environment:
-      NODE_ENV: production
-      GATEWAY_URL: http://backend-svc:4000
-      SIMULATOR_PORT: 4050
-      SIMULATOR_DB_PATH: /app/data/simulator.db
-      AUTO_START: "false"
-      TZ: "Asia/Ho_Chi_Minh"
-    volumes:
-      - simulator_data:/app/data
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
-    depends_on:
-      - api-gateway
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:4050/api/sim/health > /dev/null 2>&1 || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 128m
-    networks:
-      wdp301-network:
-        aliases:
-          - simulator-svc
-
-  # ──────────────────────────────────────────────────────────
   # Monitoring (Production Stack: Dozzle + Node Exporter + Prometheus + Grafana)
   # ──────────────────────────────────────────────────────────
   dozzle:
@@ -456,8 +415,8 @@ services:
     ports:
       - "127.0.0.1:3001:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GF_SECURITY_ADMIN_USER:?GF_SECURITY_ADMIN_USER must be set}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:?GF_SECURITY_ADMIN_PASSWORD must be set}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_SERVER_ROOT_URL=https://abcpharmacy.store/grafana/
@@ -487,4 +446,3 @@ volumes:
   qdrant_data:
   minio_data:
   prometheus_data:
-  simulator_data:

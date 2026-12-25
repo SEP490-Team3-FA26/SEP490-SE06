@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import { appDialog, appToast } from '../utils/feedback';
 import { Loader2, 
   X,
@@ -364,7 +365,7 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>In Tem Dược Phẩm - ${medicine.name}</title>
+          <title>In Tem Dược Phẩm - ${DOMPurify.sanitize(medicine.name, { ALLOWED_TAGS: [] })}</title>
           <style>
             @page {
               size: ${pageSize};
@@ -561,7 +562,7 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
         </head>
         <body>
           <div class="print-wrapper">
-            ${labelHtml}
+            ${DOMPurify.sanitize(labelHtml)}
           </div>
           <script>
             window.onload = function() {

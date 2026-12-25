@@ -14,7 +14,7 @@ import { PaymentWebhookLog, PaymentWebhookLogDocument } from './schemas/payment-
 import { PaymentReconciliation, PaymentReconciliationDocument } from './schemas/payment-reconciliation.schema';
 import { PaymentVoucher, PaymentVoucherDocument } from './schemas/payment-voucher.schema';
 import { MarketingCampaign } from './schemas/marketing-campaign.schema';
-import { subscribeToKafkaTopics, sendKafkaMessage } from '../../api-gateway/src/common/kafka.helper';
+import { subscribeToKafkaTopics, sendKafkaMessage } from '../../api-gateway/src/utils/kafka.helper';
 
 const DEFAULT_PHONE_NUMBER = '0900000000';
 

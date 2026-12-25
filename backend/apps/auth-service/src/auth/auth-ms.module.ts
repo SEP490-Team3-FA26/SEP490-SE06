@@ -17,10 +17,20 @@ import { SqsEmailService } from '../email/sqs-email.service';
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: (config: ConfigService) => ({
-        secret: process.env.JWT_SECRET || config.get<string>('JWT_SECRET') || 'wdp301-super-secret-key-change-in-production',
-        signOptions: { expiresIn: config.get<string>('JWT_EXPIRES_IN', '3600s') },
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = process.env.JWT_SECRET || config.get<string>('JWT_SECRET');
+        if (!secret) {
+          throw new Error('Thiếu biến môi trường bắt buộc JWT_SECRET cho auth-service');
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: config.get<string>('JWT_EXPIRES_IN', '3600s'),
+            issuer: config.get<string>('JWT_ISSUER', 'wdp301-auth'),
+            audience: config.get<string>('JWT_AUDIENCE', 'wdp301-api'),
+          },
+        };
+      },
       inject: [ConfigService],
     }),
     ClientsModule.register([

@@ -1,4 +1,4 @@
-import { ensureKafkaTopicsExist, ensuredTopicsCache } from '../../../apps/api-gateway/src/common/kafka.helper';
+import { ensureKafkaTopicsExist, ensuredTopicsCache } from '../../../apps/api-gateway/src/utils/kafka.helper';
 import { Kafka } from 'kafkajs';
 
 jest.mock('kafkajs');

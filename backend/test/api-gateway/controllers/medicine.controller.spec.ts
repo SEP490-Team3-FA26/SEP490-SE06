@@ -4,8 +4,8 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { of } from 'rxjs';
 import { Types } from 'mongoose';
-import { MedicineController } from '../../../apps/api-gateway/src/controllers/medicine.controller';
-import { RolesGuard } from '../../../apps/api-gateway/src/guards/roles.guard';
+import { MedicineController } from '../../../apps/api-gateway/src/controllers/warehouse/medicine.controller';
+import { RolesGuard } from '../../../apps/api-gateway/src/core/guards/roles.guard';
 
 /**
  * Bộ kiểm thử bảo vệ phân quyền RBAC, cache TTL ngắn và kiểm định đầu vào

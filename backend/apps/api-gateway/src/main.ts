@@ -3,8 +3,8 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppGatewayModule } from './app.module';
 import { Request, Response } from 'express';
-import { nosqlSanitizeMiddleware } from './constant/nosql-sanitize';
-import { AuditFallbackProcessor } from './processors/audit-fallback.processor';
+import { nosqlSanitizeMiddleware } from './utils/nosql-sanitize';
+import { AuditFallbackProcessor } from './core/processors/audit-fallback.processor';
 import { Transport } from '@nestjs/microservices';
 import { exec } from 'child_process';
 import * as os from 'os';
@@ -89,12 +89,28 @@ async function bootstrap() {
         }),
       );
 
-      // CORS — Cho phép Frontend gọi API (Động để hỗ trợ Flutter Web / React Web) (wildcard trong K8s)
+      // CORS — Chỉ cho phép các origin hợp lệ từ danh sách trắng (cấu hình thêm qua CORS_ALLOWED_ORIGINS)
+      const defaultAllowedOrigins = [
+        'https://abcpharmacy.store',
+        'https://www.abcpharmacy.store',
+      ];
+      const envOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean);
+      const allowedOrigins = new Set([...defaultAllowedOrigins, ...envOrigins]);
+      const isDevMode = process.env.NODE_ENV !== 'production';
+
       app.enableCors({
         origin: (origin, callback) => {
-          // Cho phép mọi origin gửi request đến (hoặc có thể kiểm tra cụ thể origin)
-          // Trong môi trường dev, phản hồi trực tiếp origin của client để tránh lỗi CORS
-          callback(null, true);
+          // Cho phép request nội bộ / mobile app không có Origin header
+          if (!origin) return callback(null, true);
+          if (allowedOrigins.has(origin)) return callback(null, true);
+          // Môi trường dev cho phép localhost / 127.0.0.1
+          if (isDevMode && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+            return callback(null, true);
+          }
+          return callback(null, false);
         },
         credentials: true,
       });
@@ -105,8 +121,19 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      expressApp.use(express.json({ limit: '10mb' }));
-      expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
+      expressApp.use(express.json({ limit: '1mb' }));
+      expressApp.use(express.urlencoded({ limit: '1mb', extended: true }));
+      // Bổ sung HTTP Security Headers cơ bản (không cần cài thêm package helmet)
+      expressApp.use((_req: Request, res: Response, next: any) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('X-Frame-Options', 'DENY');
+        res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+        if (process.env.NODE_ENV === 'production') {
+          res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+        next();
+      });
       // Chặn toàn cục MongoDB Operator Injection ($ne, $gt, $where, dấu chấm) trên body/query/params
       expressApp.use(nosqlSanitizeMiddleware);
       expressApp.use('/public', express.static(path.join(process.cwd(), 'public')));
@@ -151,9 +178,10 @@ async function bootstrap() {
             timestamp: new Date().toISOString(),
           });
         } catch (err: any) {
+          // Không rò rỉ err.message nội bộ qua health probe công khai
           res.status(500).json({
             status: 'error',
-            message: err.message,
+            message: 'Health check failed',
             timestamp: new Date().toISOString(),
           });
         }
@@ -178,23 +206,6 @@ async function bootstrap() {
       }
 
       const port = process.env.PORT || 4000;
-
-      // Khởi tạo Kafka Consumer cho API Gateway (phục vụ WebSocket Realtime Events & Audit Logs)
-      app.connectMicroservice({
-        transport: Transport.KAFKA,
-        options: {
-          client: {
-            brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
-          },
-          consumer: {
-            groupId: 'api-gw-events-consumer',
-            sessionTimeout: 45000,
-            heartbeatInterval: 3000,
-            rebalanceTimeout: 60000,
-          },
-        },
-      });
-      await app.startAllMicroservices();
 
       await app.listen(port, '0.0.0.0');
       console.log(`\n🚀 API Gateway running at: http://localhost:${port}`);

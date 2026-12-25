@@ -1,4 +1,4 @@
-import { InventoryCheckController } from '../../../apps/api-gateway/src/controllers/inventory-check.controller';
+import { InventoryCheckController } from '../../../apps/api-gateway/src/controllers/warehouse/inventory-check.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { BadRequestException } from '@nestjs/common';
 import { of } from 'rxjs';

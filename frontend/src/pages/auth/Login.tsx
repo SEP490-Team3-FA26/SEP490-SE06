@@ -18,8 +18,9 @@ export function Login() {
   const [isDevMode, setIsDevMode] = useState<boolean>(isDevParam);
 
   const [role, setRole] = useState(isDevParam ? "admin" : "user");
-  const [email, setEmail] = useState(isDevParam ? "admin@vinapharmacy.com" : "");
-  const [password, setPassword] = useState(isDevParam ? "abccamon" : "");
+  // Tuyệt đối không hardcode mật khẩu/tài khoản test trong client bundle
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
@@ -55,10 +56,6 @@ export function Login() {
   useEffect(() => {
     if (isDevParam) {
       setIsDevMode(true);
-      if (!email) {
-        setEmail("admin@vinapharmacy.com");
-        setPassword("abccamon");
-      }
     }
   }, [isDevParam]);
 
@@ -68,8 +65,8 @@ export function Login() {
     setError("");
     if (dev && isDevAllowed) {
       setRole("admin");
-      setEmail("admin@vinapharmacy.com");
-      setPassword("abccamon");
+      setEmail("");
+      setPassword("");
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set('dev', 'true');
@@ -161,7 +158,7 @@ export function Login() {
     }
     setRole(selectedRole.id);
     setEmail(selectedRole.email);
-    setPassword(selectedRole.password || "abccamon");
+    setPassword("");
     setError("");
   };
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import DOMPurify from 'dompurify';
 import { hrService } from '../services/hr/hr.service';
 import { DENOMINATIONS } from '../components/pos/DenominationTable';
 
@@ -269,7 +270,8 @@ export function useShiftHandover({ isOpen, onSuccess, showToast }: UseShiftHando
       </html>
     `;
 
-    printWindow.document.write(printHtml);
+    // Làm sạch HTML trước khi ghi ra cửa sổ in để chặn XSS
+    printWindow.document.write(DOMPurify.sanitize(printHtml, { WHOLE_DOCUMENT: true }));
     printWindow.document.close();
     printWindow.focus();
     setTimeout(() => {

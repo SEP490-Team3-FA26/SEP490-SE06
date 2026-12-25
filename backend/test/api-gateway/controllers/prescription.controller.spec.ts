@@ -4,12 +4,25 @@
 // Chú thích mã nguồn: Tiếng Việt 100%
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { PrescriptionController } from '../../../apps/api-gateway/src/controllers/prescription.controller';
+import { PrescriptionController } from '../../../apps/api-gateway/src/controllers/customer/prescription.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('PrescriptionController - UC-107 Clinical Allergy & Safety Suite', () => {
+  const originalInternalToken = process.env.INTERNAL_SERVICE_TOKEN;
   let controller: PrescriptionController;
+
+  beforeAll(() => {
+    process.env.INTERNAL_SERVICE_TOKEN = 'unit-test-internal-token';
+  });
+
+  afterAll(() => {
+    if (originalInternalToken === undefined) {
+      delete process.env.INTERNAL_SERVICE_TOKEN;
+    } else {
+      process.env.INTERNAL_SERVICE_TOKEN = originalInternalToken;
+    }
+  });
   const mockInventoryClient: Partial<ClientKafka> = {};
   const mockCacheManager = {
     get: jest.fn(),

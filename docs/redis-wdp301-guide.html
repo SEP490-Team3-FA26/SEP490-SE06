@@ -1,0 +1,1952 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Redis — Lý thuyết &amp; Ứng dụng WDP301 (Không cuộn)</title>
+  <style>
+    /* =====================================================================
+       Giao diện 100vh không cuộn (Deck Mode) — 100% offline, không CDN ngoài
+       Tự động thích ứng Sáng/Tối + nút chuyển thủ công + phím mũi tên ← / →
+       ===================================================================== */
+    :root {
+      --bg: #f1f5f9;
+      --bg-soft: #f8fafc;
+      --card: #ffffff;
+      --card-hover: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --code-bg: #eef2ff;
+      --code-fg: #0369a1;
+      --primary: #2563eb;
+      --primary-soft: #dbeafe;
+      --primary-fg: #ffffff;
+      --redis: #dc2626;
+      --redis-soft: #fee2e2;
+      --redis-border: #fca5a5;
+      --ram: #d97706;
+      --ram-soft: #fef3c7;
+      --ram-border: #fcd34d;
+      --ok: #16a34a;
+      --ok-soft: #dcfce7;
+      --ok-border: #86efac;
+      --info: #0891b2;
+      --info-soft: #cffafe;
+      --info-border: #67e8f9;
+      --purple: #7c3aed;
+      --purple-soft: #ede9fe;
+      --purple-border: #c4b5fd;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0b1220;
+      --bg-soft: #111827;
+      --card: #162032;
+      --card-hover: #1c2a42;
+      --border: #263348;
+      --border-strong: #3b4c68;
+      --text: #f1f5f9;
+      --text-muted: #cbd5e1;
+      --text-subtle: #94a3b8;
+      --code-bg: #1e293b;
+      --code-fg: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-soft: #1e3a5f;
+      --primary-fg: #ffffff;
+      --redis: #ef4444;
+      --redis-soft: #451a1a;
+      --redis-border: #991b1b;
+      --ram: #f59e0b;
+      --ram-soft: #3b2a11;
+      --ram-border: #92400e;
+      --ok: #22c55e;
+      --ok-soft: #13311f;
+      --ok-border: #166534;
+      --info: #22d3ee;
+      --info-soft: #102f3a;
+      --info-border: #155e75;
+      --purple: #a78bfa;
+      --purple-soft: #2e1065;
+      --purple-border: #5b21b6;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) {
+        --bg: #0b1220;
+        --bg-soft: #111827;
+        --card: #162032;
+        --card-hover: #1c2a42;
+        --border: #263348;
+        --border-strong: #3b4c68;
+        --text: #f1f5f9;
+        --text-muted: #cbd5e1;
+        --text-subtle: #94a3b8;
+        --code-bg: #1e293b;
+        --code-fg: #7dd3fc;
+        --primary: #3b82f6;
+        --primary-soft: #1e3a5f;
+        --primary-fg: #ffffff;
+        --redis: #ef4444;
+        --redis-soft: #451a1a;
+        --redis-border: #991b1b;
+        --ram: #f59e0b;
+        --ram-soft: #3b2a11;
+        --ram-border: #92400e;
+        --ok: #22c55e;
+        --ok-soft: #13311f;
+        --ok-border: #166534;
+        --info: #22d3ee;
+        --info-soft: #102f3a;
+        --info-border: #155e75;
+        --purple: #a78bfa;
+        --purple-soft: #2e1065;
+        --purple-border: #5b21b6;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100vh;
+      overflow: hidden; /* Không cuộn trang trên desktop */
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.42;
+    }
+
+    code, pre { font-family: var(--mono); font-size: 11.5px; }
+    code {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 1px 4px;
+      border-radius: 4px;
+      word-break: break-word;
+    }
+    pre {
+      margin: 6px 0 0;
+      padding: 9px 11px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      line-height: 1.42;
+      color: var(--text);
+    }
+
+    /* Khung ứng dụng 3 tầng cố định: Topbar / Stage (flex:1) / Footer */
+    .app {
+      height: 100vh;
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 14px 8px;
+      gap: 8px;
+    }
+
+    /* Topbar gọn 1 hàng */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 7px 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--redis);
+      color: #fff;
+      font-weight: 800;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 750;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-subtle);
+      white-space: nowrap;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 5px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      font-size: 12px;
+      font-weight: 650;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .tab-btn:hover { background: var(--bg-soft); color: var(--text); }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .theme-btn {
+      font-size: 11.5px;
+      font-weight: 650;
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .theme-btn:hover { border-color: var(--primary); }
+
+    /* Stage chính — chiếm đúng phần còn lại của 100vh */
+    .stage {
+      flex: 1 1 auto;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel {
+      display: none;
+      flex: 1 1 auto;
+      min-height: 0;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .panel.active { display: flex; }
+
+    /* Hàng sub-tab / controls */
+    .subbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .pill-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .sub-btn {
+      font-size: 11.8px;
+      font-weight: 650;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sub-btn:hover { border-color: var(--primary); color: var(--text); }
+    .sub-btn.active {
+      background: var(--text);
+      color: var(--card);
+      border-color: var(--text);
+    }
+
+    /* Footer điều hướng kiểu slide */
+    .footer {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--text-subtle);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 5px 12px;
+    }
+    .nav-btns { display: flex; align-items: center; gap: 6px; }
+    .nav-btn {
+      font-size: 11.5px;
+      font-weight: 650;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .nav-btn:hover:not(:disabled) { border-color: var(--primary); }
+    .nav-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .kbd {
+      display: inline-block;
+      padding: 0 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    /* Thẻ & Lưới co giãn theo chiều cao còn lại */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px 14px;
+      min-height: 0;
+    }
+    .card-fill {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 750; }
+    .card h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
+    .card p { margin: 0 0 6px; color: var(--text-muted); }
+    .card p:last-child { margin-bottom: 0; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; min-height: 0; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; min-height: 0; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .fill-grid { flex: 1 1 auto; min-height: 0; }
+
+    .subview { display: none; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 8px; }
+    .subview.active { display: flex; }
+
+    /* Badges */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.8px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .pill-ok { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok); }
+    .pill-warn { background: var(--ram-soft); border-color: var(--ram-border); color: var(--ram); }
+    .pill-danger { background: var(--redis-soft); border-color: var(--redis-border); color: var(--redis); }
+    .pill-info { background: var(--info-soft); border-color: var(--info-border); color: var(--info); }
+    .pill-purple { background: var(--purple-soft); border-color: var(--purple-border); color: var(--purple); }
+    .pill-primary { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+
+    /* Alert strip gọn */
+    .strip {
+      border-radius: 9px;
+      padding: 8px 12px;
+      border: 1px solid;
+      flex-shrink: 0;
+      font-size: 12.2px;
+    }
+    .strip-danger { background: var(--redis-soft); border-color: var(--redis-border); }
+    .strip-warn { background: var(--ram-soft); border-color: var(--ram-border); }
+    .strip-ok { background: var(--ok-soft); border-color: var(--ok-border); }
+    .strip-info { background: var(--info-soft); border-color: var(--info-border); }
+
+    /* Thẻ thông số nhỏ */
+    .kpi {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .kpi-lbl { font-size: 10.2px; text-transform: uppercase; letter-spacing: 0.3px; color: var(--text-subtle); font-weight: 700; }
+    .kpi-val { font-size: 17px; font-weight: 800; margin: 2px 0; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 11px; color: var(--text-muted); }
+
+    /* Latency bar visual */
+    .lat-row { display: grid; grid-template-columns: 155px 1fr 78px; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+    .lat-track { height: 14px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+    .lat-fill { height: 100%; border-radius: 999px; }
+
+    /* Thẻ kiểu dữ liệu / Cache pattern */
+    .mini-card {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 0;
+    }
+    .mini-card.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+    .clickable { cursor: pointer; transition: border-color 0.14s ease, background 0.14s ease; }
+    .clickable:hover { border-color: var(--primary); }
+
+    /* Bảng gọn */
+    .table-wrap {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.9px;
+      text-align: left;
+    }
+    th, td {
+      padding: 7px 9px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-soft);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.25px;
+      color: var(--text-subtle);
+      white-space: nowrap;
+    }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--card-hover); }
+
+    /* SVG co giãn khít trong stage */
+    .svg-box {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px;
+      overflow: hidden;
+    }
+    .svg-box svg {
+      width: 100%;
+      height: 100%;
+      max-height: 100%;
+      display: block;
+    }
+    .arch-node { cursor: pointer; }
+    .arch-node:hover rect.node-box { stroke-width: 2.5; }
+    .arch-node.selected rect.node-box { stroke-width: 3 !important; }
+
+    /* Mô phỏng sự cố */
+    .env-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--card);
+    }
+    .env-toggle button {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .env-toggle button.active { background: var(--text); color: var(--card); }
+
+    .sim-card {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .sim-card.status-keep { background: var(--ok-soft); border-color: var(--ok-border); }
+    .sim-card.status-partial { background: var(--ram-soft); border-color: var(--ram-border); }
+    .sim-card.status-lost { background: var(--redis-soft); border-color: var(--redis-border); }
+    .sim-card.status-blocked { background: var(--info-soft); border-color: var(--info-border); }
+    .sim-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+    .sim-title { font-weight: 700; font-size: 12.5px; }
+    .sim-sub { font-size: 10.8px; color: var(--text-muted); }
+    .sim-body { font-size: 11.6px; color: var(--text); }
+
+    /* Timeline RDB vs AOF */
+    .tl-bar {
+      height: 28px;
+      border-radius: 7px;
+      overflow: hidden;
+      display: flex;
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 700;
+      margin: 4px 0;
+    }
+    .tl-seg { display: flex; align-items: center; justify-content: center; padding: 0 6px; white-space: nowrap; }
+
+    /* Tìm kiếm & phân trang */
+    .search-input {
+      flex: 1 1 200px;
+      max-width: 340px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--primary); }
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-subtle);
+      padding-top: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Master-detail cho 7 phát hiện lỗi */
+    .md-layout {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      gap: 10px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .issue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-height: 0;
+    }
+    .issue-btn {
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 11.8px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .issue-btn:hover { border-color: var(--primary); }
+    .issue-btn.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    /* Quiz 1 câu mỗi màn hình */
+    .quiz-opt {
+      text-align: left;
+      width: 100%;
+      padding: 10px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text);
+      font-size: 12.8px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .quiz-opt:hover:not(:disabled) { border-color: var(--primary); }
+    .quiz-opt.correct { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 650; }
+    .quiz-opt.wrong { background: var(--redis-soft); border-color: var(--redis); color: var(--redis); }
+
+    .dot-row { display: flex; gap: 5px; align-items: center; }
+    .dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dot.active { border-color: var(--primary); background: var(--primary); color: #fff; }
+    .dot.right { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+    .dot.wrong { border-color: var(--redis); background: var(--redis-soft); color: var(--redis); }
+
+    ul.tight { margin: 4px 0 0; padding-left: 16px; color: var(--text-muted); }
+    ul.tight li { margin-bottom: 3px; }
+
+    /* Màn hình quá nhỏ (điện thoại) mới cho phép cuộn tránh mất chữ */
+    @media (max-width: 920px), (max-height: 600px) {
+      html, body { height: auto; overflow: auto; }
+      .app { height: auto; min-height: 100vh; }
+      .grid-2, .grid-3, .grid-4, .grid-5, .md-layout { grid-template-columns: 1fr; }
+      .topbar { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- ==================== THANH TIÊU ĐỀ & TAB ==================== -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">RD</div>
+        <div style="min-width:0;">
+          <h1>Redis — Lý thuyết &amp; WDP301</h1>
+          <div class="brand-sub">Chế độ Slide 1 màn hình • Offline 100% • Đối soát code thật</div>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="theory">1. Lý thuyết</button>
+        <button class="tab-btn" data-tab="arch">2. Kiến trúc thật</button>
+        <button class="tab-btn" data-tab="survival">3. Wi-Fi &amp; Restart</button>
+        <button class="tab-btn" data-tab="keys">4. Key (22 file)</button>
+        <button class="tab-btn" data-tab="config">5. Docker &amp; Lỗi</button>
+        <button class="tab-btn" data-tab="quiz">6. Hội đồng &amp; Quiz</button>
+      </nav>
+
+      <button id="themeToggle" class="theme-btn" type="button">Sáng / Tối</button>
+    </header>
+
+    <!-- ==================== STAGE CHÍNH ==================== -->
+    <main class="stage">
+
+      <!-- ===========================================================
+           TAB 1: LÝ THUYẾT REDIS (6 SUB-SLIDE KHÔNG CUỘN)
+           =========================================================== -->
+      <section id="tab-theory" class="panel active">
+        <div class="subbar">
+          <div class="pill-row">
+            <button class="sub-btn active" data-sub="theory:intro">Tổng quan</button>
+            <button class="sub-btn" data-sub="theory:types">5 Kiểu dữ liệu</button>
+            <button class="sub-btn" data-sub="theory:ram">Cấp phát RAM</button>
+            <button class="sub-btn" data-sub="theory:patterns">Cache Patterns</button>
+            <button class="sub-btn" data-sub="theory:persist">RDB / AOF &amp; LRU</button>
+            <button class="sub-btn" data-sub="theory:pitfalls">3 Sự cố Cache</button>
+            <button class="sub-btn" data-sub="theory:compare">Redis vs Kafka vs DB</button>
+          </div>
+          <span class="pill pill-info">Chạm mục bên trái hoặc bấm ← → để lật</span>
+        </div>
+
+        <!-- Sub 1.1: Tổng quan Redis -->
+        <div class="subview active" data-subview="theory:intro">
+          <div class="grid-2" style="flex: 0 0 auto;">
+            <div class="card">
+              <h2>Redis là gì?</h2>
+              <p><strong>Redis</strong> (<em>Remote Dictionary Server</em>) là kho dữ liệu <strong>key-value lưu trực tiếp trên RAM</strong> (in-memory), mã nguồn mở, phản hồi siêu nhanh ở mức <strong>sub-millisecond (&lt;1ms)</strong>.</p>
+              <ul class="tight">
+                <li><strong>Kiến trúc đơn luồng (Single-threaded Event Loop):</strong> Không tốn chi phí lock/mutex khi xử lý lệnh nối tiếp, tận dụng I/O multiplexing (epoll/kqueue).</li>
+                <li><strong>Hỗ trợ TTL tự hết hạn:</strong> Tự dọn key cũ mà không cần cron job.</li>
+                <li><strong>Đa năng:</strong> Làm Cache, Session Store, Rate Limiter, Distributed Lock, Pub/Sub, Hàng đợi nhẹ (List/Stream).</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h2>So sánh tốc độ truy xuất (ước lượng thực tế)</h2>
+              <div class="lat-row">
+                <span><strong>RAM tiến trình (Map)</strong></span>
+                <div class="lat-track"><div class="lat-fill" style="width:4%; background:var(--purple);"></div></div>
+                <span style="text-align:right;font-weight:700;">~0.001 ms</span>
+              </div>
+              <div class="lat-row">
+                <span><strong>Redis (RAM + socket)</strong></span>
+                <div class="lat-track"><div class="lat-fill" style="width:12%; background:var(--redis);"></div></div>
+                <span style="text-align:right;font-weight:700;">~0.2–1 ms</span>
+              </div>
+              <div class="lat-row">
+                <span><strong>MongoDB (Index hit)</strong></span>
+                <div class="lat-track"><div class="lat-fill" style="width:42%; background:var(--ok);"></div></div>
+                <span style="text-align:right;font-weight:700;">~5–20 ms</span>
+              </div>
+              <div class="lat-row">
+                <span><strong>MongoDB (Scan + Join)</strong></span>
+                <div class="lat-track"><div class="lat-fill" style="width:76%; background:var(--ram);"></div></div>
+                <span style="text-align:right;font-weight:700;">~50–300 ms</span>
+              </div>
+              <div class="lat-row">
+                <span><strong>LLM / AI Vision / CDN</strong></span>
+                <div class="lat-track"><div class="lat-fill" style="width:100%; background:var(--info);"></div></div>
+                <span style="text-align:right;font-weight:700;">~1–10 giây</span>
+              </div>
+              <p style="font-size:11px; margin-top:6px;">Nhờ vậy, trong WDP301 báo cáo mùa vụ AI hay danh mục thuốc chỉ tính 1 lần rồi cache lại → lần sau trả ngay &lt;5ms.</p>
+            </div>
+          </div>
+
+          <div class="grid-3 fill-grid">
+            <div class="card">
+              <span class="pill pill-ok">NÊN DÙNG REDIS KHI</span>
+              <ul class="tight" style="margin-top:8px;">
+                <li>Dữ liệu đọc nhiều, ít thay đổi (danh mục thuốc, filter, barcode, sơ đồ kho).</li>
+                <li>Trạng thái ngắn hạn cần chia sẻ giữa nhiều server (session, OTP, nonce FIDO2, rate limit).</li>
+                <li>Giảm tải gọi AI/LLM tốn tiền &amp; tốn thời gian.</li>
+                <li>Đệm tạm event khẩn khi Kafka ngắt kết nối ngắn hạn.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="pill pill-danger">KHÔNG NÊN CHỈ DÙNG REDIS</span>
+              <ul class="tight" style="margin-top:8px;">
+                <li>Dữ liệu pháp lý/tài chính phải lưu vĩnh viễn (đơn hàng, tồn kho gốc, thanh toán, chấp thuận điều khoản AI).</li>
+                <li>File dung lượng lớn (ảnh gốc, video, PDF, base64 hàng MB) → nên dùng S3/MinIO.</li>
+                <li>Truy vấn phức tạp JOIN/filter nhiều chiều → nên dùng MongoDB/PostgreSQL.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="pill pill-warn">NGUYÊN TẮC VÀNG</span>
+              <h3 style="margin-top:8px; color:var(--ram);">Cache ≠ Database (Source of Truth)</h3>
+              <p>Luôn thiết kế theo hướng: <strong>mất sạch Redis, hệ thống vẫn chạy đúng</strong> (chỉ chậm hơn ở lượt đọc đầu rồi tự nạp lại từ DB).</p>
+              <p style="margin-top:6px;">Kiểm tra WDP301: phần lớn controller đã bọc <code>try/catch</code> fallback sang Kafka → rất đúng tinh thần <em>graceful degradation</em>!</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub 1.2: 5 kiểu dữ liệu cốt lõi -->
+        <div class="subview" data-subview="theory:types">
+          <div class="grid-5" style="flex:0 0 auto;">
+            <div class="mini-card clickable selected" data-dtype="string">
+              <span class="pill pill-primary">String</span>
+              <strong>Chuỗi / JSON / Số</strong>
+              <span style="font-size:11px;color:var(--text-muted);">GET · SET · INCR · EX</span>
+            </div>
+            <div class="mini-card clickable" data-dtype="list">
+              <span class="pill pill-danger">List</span>
+              <strong>Hàng đợi FIFO/LIFO</strong>
+              <span style="font-size:11px;color:var(--text-muted);">RPUSH · LPOP · LLEN</span>
+            </div>
+            <div class="mini-card clickable" data-dtype="hash">
+              <span class="pill pill-ok">Hash</span>
+              <strong>Object field→value</strong>
+              <span style="font-size:11px;color:var(--text-muted);">HSET · HGET · HINCRBY</span>
+            </div>
+            <div class="mini-card clickable" data-dtype="set">
+              <span class="pill pill-warn">Set</span>
+              <strong>Tập không trùng lặp</strong>
+              <span style="font-size:11px;color:var(--text-muted);">SADD · SISMEMBER</span>
+            </div>
+            <div class="mini-card clickable" data-dtype="zset">
+              <span class="pill pill-purple">Sorted Set</span>
+              <strong>Tập có điểm xếp hạng</strong>
+              <span style="font-size:11px;color:var(--text-muted);">ZADD · ZRANGE</span>
+            </div>
+          </div>
+
+          <div id="dtypeDetail" class="card card-fill"></div>
+        </div>
+
+        <!-- Sub 1.3: Cơ chế Redis cấp phát & quản lý cache trong RAM -->
+        <div class="subview" data-subview="theory:ram">
+          <div class="card" style="flex-shrink:0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+              <h2 style="margin:0;">Bản đồ 128MB RAM container <code>wdp301-redis</code> (bấm trạng thái để mô phỏng)</h2>
+              <div class="pill-row">
+                <button type="button" class="sub-btn active" data-ram="normal">Bình thường</button>
+                <button type="button" class="sub-btn" data-ram="full">Chạm trần 64MB</button>
+                <button type="button" class="sub-btn" data-ram="fork">fork() chụp dump.rdb</button>
+                <button type="button" class="sub-btn" data-ram="del">DEL / Hết TTL</button>
+              </div>
+            </div>
+            <div class="tl-bar" id="ramBar" style="height:32px;"></div>
+            <div id="ramNote" class="strip strip-info" style="margin-top:6px;"></div>
+          </div>
+
+          <div class="grid-2 fill-grid">
+            <div class="card">
+              <span class="pill pill-primary">1. CẤU TRÚC TRONG RAM</span>
+              <h3 style="margin-top:6px;">Bảng băm (<code>Hash Table</code>) + <code>redisObject</code></h3>
+              <ul class="tight">
+                <li>Toàn bộ dữ liệu nằm trong một dict khổng lồ ngay trên RAM tiến trình <code>redis-server</code> (không đợi đọc/ghi đĩa → <b>~0.2–1 ms</b>).</li>
+                <li>Mỗi key trỏ tới <code>redisObject</code> chứa: kiểu dữ liệu, <code>encoding</code> nén tối ưu (<code>int</code>, <code>embstr</code>, <code>listpack</code>), metadata LRU/LFU và giá trị thật.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="pill pill-purple">2. BỘ CẤP PHÁT BỘ NHỚ</span>
+              <h3 style="margin-top:6px;"><code>jemalloc</code> (mặc định trên <code>redis:7-alpine</code>)</h3>
+              <ul class="tight">
+                <li>Redis <b>không xin OS từng byte lẻ</b> mà gọi <code>jemalloc</code> cấp phát theo block chuẩn → cực nhanh và giảm phân mảnh (<i>fragmentation</i>).</li>
+                <li>Khi <code>DEL</code> hoặc hết hạn, RAM được trả về <b>pool của jemalloc</b> để tái dùng cho key mới (nên RSS hiển thị ở OS có thể chưa giảm ngay).</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="pill pill-warn">3. THU HỒI KEY HẾT HẠN (TTL)</span>
+              <h3 style="margin-top:6px;">Kết hợp <code>Lazy</code> + <code>Active</code></h3>
+              <ul class="tight">
+                <li><strong>Lazy (Thụ động):</strong> Chỉ khi client <code>GET</code> đúng key đã quá hạn → Redis xóa ngay lúc đó và trả <code>nil</code>.</li>
+                <li><strong>Active (Chủ động):</strong> Khoảng <b>10 lần/giây</b>, Redis bốc ngẫu nhiên 1 nhóm key có TTL để quét xóa key hết hạn (chống key rác nằm lì trong RAM).</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="pill pill-danger">4. TRẦN RAM &amp; ĐUỔI KEY (WDP301)</span>
+              <h3 style="margin-top:6px;"><code>--maxmemory 64mb</code> &lt; Container <code>128m</code></h3>
+              <ul class="tight">
+                <li><strong>Approximated LRU:</strong> Chạm 64MB, Redis lấy mẫu ngẫu nhiên vài key rồi xóa key ít chạm gần đây nhất (không quét cả RAM để khỏi đứng hình).</li>
+                <li><strong>Lưu ý WDP301:</strong> Chừa 64MB dư cho <code>jemalloc</code> &amp; <code>fork()</code> <b>Copy-on-Write</b>. Đổi <code>allkeys-lru</code> → <code>volatile-lru</code> để bảo vệ <code>audit_fallback_queue</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub 1.4: Cache Patterns -->
+        <div class="subview" data-subview="theory:patterns">
+          <div class="grid-2 fill-grid">
+            <div class="card">
+              <span class="pill pill-primary">WDP301 ĐANG DÙNG MÔ HÌNH NÀY</span>
+              <h2 style="margin-top:6px;">1. Cache-Aside (Lazy Loading)</h2>
+              <p>Ứng dụng tự điều phối: <b>Đọc Redis trước</b> → Hit trả ngay → Miss đọc DB qua Kafka → Ghi ngược vào Redis kèm TTL.</p>
+              <pre>1. GET key        → có? trả ngay (Cache Hit ⚡)
+2. Không có (Miss) → gọi Kafka → MongoDB
+3. SET key data EX ttl
+4. Khi Ghi/Sửa/Xóa → DEL key (Cache Eviction)</pre>
+              <p style="margin-top:6px;"><strong>Ưu:</strong> Chỉ cache dữ liệu thật sự được hỏi; Redis sập vẫn fallback DB. <strong>Nhược:</strong> Lần đọc đầu chậm + dễ lệch dữ liệu nếu quên <code>DEL</code> khi cập nhật.</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-info">3 MÔ HÌNH PHỔ BIẾN KHÁC</span>
+              <div style="display:grid; gap:7px; margin-top:6px;">
+                <div class="mini-card">
+                  <strong>2. Read-Through</strong>
+                  <span style="font-size:11.8px;color:var(--text-muted);">Cache provider tự đứng giữa, app chỉ gọi cache; khi Miss thì tầng cache tự query DB.</span>
+                </div>
+                <div class="mini-card">
+                  <strong>3. Write-Through (Ghi đồng bộ)</strong>
+                  <span style="font-size:11.8px;color:var(--text-muted);">Mỗi lần ghi phải cập nhật <b>cả Cache lẫn DB</b> xong mới trả OK. Ít dữ liệu cũ nhưng ghi chậm hơn.</span>
+                </div>
+                <div class="mini-card">
+                  <strong>4. Write-Behind / Write-Back (Ghi trễ)</strong>
+                  <span style="font-size:11.8px;color:var(--text-muted);">Ghi vào RAM/Cache trước rồi trả OK ngay, gom batch ghi xuống DB sau. Rất nhanh nhưng <b>rủi ro mất dữ liệu</b> nếu sập nguồn trước khi flush.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="strip strip-ok">
+            <strong>3 cách vô hiệu hóa cache (Invalidation) đang có trong WDP301:</strong>
+            (1) <b>TTL tự hết hạn</b> (15s–24h) · (2) <b>Xóa chủ động (<code>DEL</code>)</b> khi tạo/duyệt GRN, bán hàng, kiểm kê · (3) <b>Cache Versioning</b> (<code>medicines:warehouse-map:v${ver}</code> trong <code>warehouse-map-cache.helper.ts</code> — chỉ tăng số version thay vì quét xóa hàng nghìn key!).
+          </div>
+        </div>
+
+        <!-- Sub 1.4: Persistence & Eviction -->
+        <div class="subview" data-subview="theory:persist">
+          <div class="grid-2" style="flex:0 0 auto;">
+            <div class="card">
+              <h2>Độ bền dữ liệu (Persistence): RDB vs AOF vs Hybrid</h2>
+              <div class="table-wrap" style="margin-top:6px;">
+                <table>
+                  <thead>
+                    <tr><th>Tiêu chí</th><th>RDB (Snapshot)</th><th>AOF (Append-Only)</th><th>Hybrid (RDB+AOF)</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Cách ghi</td><td>Chụp toàn bộ RAM định kỳ (<code>dump.rdb</code>)</td><td>Ghi nối từng lệnh thay đổi (<code>appendonly.aof</code>)</td><td>File đầu RDB + đuôi AOF</td></tr>
+                    <tr><td>Mất dữ liệu khi crash</td><td>Tới khoảng cách snapshot (<b>≤60s</b> với <code>60 1</code>)</td><td><code>everysec</code>: <b>≤1s</b> · <code>always</code>: ~0</td><td><b>≤1s</b></td></tr>
+                    <tr><td>Khởi động lại</td><td>Rất nhanh (nạp ảnh gọn)</td><td>Chậm hơn (phải phát lại log)</td><td>Nhanh + an toàn</td></tr>
+                    <tr><td>WDP301 hiện tại</td><td><span class="pill pill-ok">Đang bật (60 1)</span></td><td><span class="pill pill-danger">Chưa bật</span></td><td><span class="pill pill-warn">Khuyến nghị Prod</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Chính sách đuổi key khi đầy RAM (Eviction Policy)</h2>
+              <div class="table-wrap" style="margin-top:6px;">
+                <table>
+                  <thead>
+                    <tr><th>Policy</th><th>Hành vi khi chạm <code>maxmemory</code></th><th>Rủi ro</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><code>noeviction</code></td><td>Không xóa; trả lỗi cho lệnh ghi mới</td><td>An toàn Queue, kẹt app nếu đầy</td></tr>
+                    <tr><td><code>allkeys-lru</code></td><td>Xóa key ít dùng nhất (<b>mọi key</b>)</td><td><span class="pill pill-danger">WDP301 đang dùng — có thể xóa Queue!</span></td></tr>
+                    <tr><td><code>volatile-lru</code></td><td>Chỉ xóa key ít dùng nhất <b>có đặt TTL</b></td><td><span class="pill pill-ok">Khuyến nghị!</span> Queue (no TTL) an toàn</td></tr>
+                    <tr><td><code>allkeys-lfu</code></td><td>Xóa key ít <i>tần suất</i> dùng nhất</td><td>Hợp cache đọc phân tầng</td></tr>
+                    <tr><td><code>volatile-ttl</code></td><td>Xóa key có TTL còn lại ngắn nhất</td><td>Đơn giản, dễ dự đoán</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div class="card card-fill" style="justify-content:center;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+              <span>Cửa sổ mất dữ liệu nếu VPS mất điện: RDB hiện tại (<code>--save 60 1</code>)</span>
+              <span style="color:var(--redis);">Mất tối đa ~60 giây ghi mới nhất</span>
+            </div>
+            <div class="tl-bar">
+              <div class="tl-seg tl-safe" style="width:65%; background:var(--ok-soft); color:var(--ok);">t = 0s … dump.rdb đã ghi xuống volume (AN TOÀN)</div>
+              <div class="tl-seg tl-risk" style="width:35%; background:var(--redis-soft); color:var(--redis);">0–60s chỉ nằm RAM (MẤT nếu crash)</div>
+            </div>
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700; margin-top:8px;">
+              <span>Nếu bật thêm AOF (<code>--appendonly yes --appendfsync everysec</code>)</span>
+              <span style="color:var(--ok);">Mất tối đa ~1 giây</span>
+            </div>
+            <div class="tl-bar">
+              <div class="tl-seg" style="width:94%; background:var(--ok-soft); color:var(--ok);">Ghi nối lệnh xuống đĩa mỗi giây (fsync everysec — AN TOÀN)</div>
+              <div class="tl-seg" style="width:6%; background:var(--ram-soft); color:var(--ram);">≤1s</div>
+            </div>
+            <p style="font-size:11.5px; margin-top:6px;">💡 Ghi nhớ: Khi container <b>restart êm ái</b> (<code>SIGTERM</code>), Redis tự lưu <code>dump.rdb</code> trước khi tắt nên không mất dữ liệu (miễn là có volume <code>/data</code>).</p>
+          </div>
+        </div>
+
+        <!-- Sub 1.5: 3 sự cố kinh điển của Cache -->
+        <div class="subview" data-subview="theory:pitfalls">
+          <div class="grid-3 fill-grid">
+            <div class="card" style="display:flex;flex-direction:column;gap:7px;">
+              <span class="pill pill-danger" style="align-self:flex-start;">1. CACHE STAMPEDE (THUNDERING HERD)</span>
+              <h3>Hiện tượng</h3>
+              <p>1 key cực nóng (VD: <code>medicines:stats:all</code>) vừa hết hạn đúng lúc 500 user cùng bấm → 500 request đồng thời đều Cache Miss và <b>dội thẳng xuống Kafka/MongoDB</b> làm treo DB.</p>
+              <h3>Cách chống chuẩn</h3>
+              <ul class="tight">
+                <li><strong>Request Coalescing / Single-flight:</strong> Gom các request trùng key thành 1 Promise duy nhất.</li>
+                <li><strong>Mutex Lock:</strong> Chỉ 1 worker tái tạo cache, người khác chờ.</li>
+                <li><strong>Refresh ahead:</strong> Làm tươi ngầm trước khi hết hạn.</li>
+              </ul>
+              <div class="strip strip-ok" style="margin-top:auto;">
+                <strong>Có thật trong WDP301:</strong> <code>inventory-stats-cache.helper.ts</code> dùng <code>inFlightStatsRequests</code> Map để gom trùng request Kafka lúc đăng nhập!
+              </div>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;gap:7px;">
+              <span class="pill pill-warn" style="align-self:flex-start;">2. CACHE AVALANCHE (TUYẾT LỞ)</span>
+              <h3>Hiện tượng</h3>
+              <p>Hàng loạt key được nạp cùng lúc với <b>cùng một TTL</b> (VD: 3600s) → 1 giờ sau tất cả <b>hết hạn đồng loạt</b>, hoặc cả Redis sập → toàn bộ tải đổ ập xuống MongoDB.</p>
+              <h3>Cách chống chuẩn</h3>
+              <ul class="tight">
+                <li><strong>TTL Jitter (ngẫu nhiên hóa):</strong> <code>ttl + random(0..15%)</code> để các key hết hạn lệch nhau.</li>
+                <li><strong>High Availability:</strong> Redis Sentinel / Cluster.</li>
+                <li><strong>Circuit Breaker / Rate Limit:</strong> Chặn dội tải xuống DB khi cache sập.</li>
+              </ul>
+              <div class="strip strip-info" style="margin-top:auto;">
+                <strong>Liên hệ WDP301:</strong> Các key thuốc hiện đặt TTL khác nhau (15s, 60s, 2m, 5m, 10m, 30m, 1h), chưa thêm random jitter.
+              </div>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;gap:7px;">
+              <span class="pill pill-purple" style="align-self:flex-start;">3. CACHE PENETRATION (ĐÂM XUYÊN)</span>
+              <h3>Hiện tượng</h3>
+              <p>Kẻ tấn công hoặc client gửi liên tục ID <b>không tồn tại</b> (VD: barcode giả <code>999999999</code>). Redis luôn Miss, DB trả <code>null</code> nên không được cache → <b>mọi request đều đâm thẳng vào DB</b>.</p>
+              <h3>Cách chống chuẩn</h3>
+              <ul class="tight">
+                <li><strong>Validate đầu vào sớm:</strong> Chặn ObjectId / format sai ngay ở API Gateway (HTTP 400).</li>
+                <li><strong>Cache giá trị Null TTL ngắn:</strong> Lưu sentinel “NOT_FOUND” trong 30–60s.</li>
+                <li><strong>Bloom Filter:</strong> Lọc nhanh key chắc chắn không tồn tại.</li>
+              </ul>
+              <div class="strip strip-ok" style="margin-top:auto;">
+                <strong>Liên hệ WDP301:</strong> Regex ObjectId 24 ký tự tại Gateway + validate mã phiếu DSP chặn penetration bước đầu rất tốt.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub 1.6: Redis vs Kafka vs MongoDB -->
+        <div class="subview" data-subview="theory:compare">
+          <div class="card card-fill">
+            <h2>Phân vai 3 trụ cột dữ liệu trong WDP301 (để trả lời Hội đồng không bao giờ nhầm)</h2>
+            <div class="table-wrap" style="margin-top:6px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tiêu chí</th>
+                    <th style="color:var(--redis);">Redis (:6379)</th>
+                    <th style="color:var(--info);">Kafka (:29092)</th>
+                    <th style="color:var(--ok);">MongoDB</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Vai trò chính</strong></td><td>Cache siêu nhanh, đếm tạm, fallback queue nhẹ</td><td>Trục giao tiếp sự kiện giữa 6 microservices</td><td>Cơ sở dữ liệu gốc (Source of Truth)</td></tr>
+                  <tr><td><strong>Lưu trữ chính</strong></td><td>RAM (tùy chọn RDB/AOF ra đĩa)</td><td>Log tuần tự trên đĩa (giữ 24h trong Prod)</td><td>Đĩa bền vững, Replica / Atlas</td></tr>
+                  <tr><td><strong>Độ trễ</strong></td><td>~0.2–1 ms</td><td>~5–30 ms</td><td>~5–50 ms</td></tr>
+                  <tr><td><strong>Đọc lại dữ liệu cũ</strong></td><td>Chỉ key chưa hết TTL / chưa bị evict</td><td>Replay theo offset trong thời gian retention</td><td>Lưu vĩnh viễn, query lịch sử bất kỳ lúc nào</td></tr>
+                  <tr><td><strong>Mất dữ liệu thì sao?</strong></td><td>Chậm hơn tạm thời, tự nạp lại từ MongoDB</td><td>Đứt mạch message bất đồng bộ nếu chưa persist</td><td><strong>Nghiêm trọng!</strong> (phải backup định kỳ)</td></tr>
+                  <tr><td><strong>Ví dụ trong WDP301</strong></td><td><code>audit_fallback_queue</code>, <code>audit_log_dlq</code> (+ dự kiến <code>CACHE_MANAGER</code>)</td><td><code>inventory.medicine.list</code>, <code>orders.create</code>, <code>audit.created</code>, <code>sensor.telemetry.ingest</code></td><td>Collections: medicines, orders, grns, prescriptions, audit_logs</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="strip strip-info" style="margin-top:8px;">
+              <strong>Tóm gọn 1 câu dễ nhớ:</strong> <b>MongoDB</b> là <i>sổ kế toán chính thức</i> · <b>Kafka</b> là <i>băng chuyền vận chuyển chứng từ giữa các phòng ban</i> · <b>Redis</b> là <i>tờ giấy nháp dán ngay trên bàn làm việc cho nhanh</i>.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===========================================================
+           TAB 2: KIẾN TRÚC THẬT TRONG WDP301 (SVG + CHI TIẾT GỌN)
+           =========================================================== -->
+      <section id="tab-arch" class="panel">
+        <div class="strip strip-danger">
+          <strong>Sự thật trong code:</strong> <code>app.module.ts:83-86</code> gọi <code>CacheModule.register({ isGlobal: true, ttl: 3600 })</code> <b>chưa gắn Redis store</b> → 15+ controller đang lưu vào <b>RAM Node.js</b>. Chỉ <code>AuditFallbackProcessor</code> dùng <b>Redis thật</b> (<code>ioredis</code>)!
+        </div>
+
+        <div class="svg-box">
+          <svg viewBox="0 0 980 352" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arrG" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#64748b" /></marker>
+              <marker id="arrR" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#dc2626" /></marker>
+              <marker id="arrGr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#16a34a" /></marker>
+            </defs>
+
+            <rect x="10" y="10" width="192" height="332" rx="11" fill="none" stroke="#94a3b8" stroke-dasharray="5,5" />
+            <text x="22" y="29" font-size="10.5" font-weight="700" fill="#64748b">PHÍA CLIENT (WI-FI / 4G)</text>
+
+            <rect x="226" y="10" width="744" height="332" rx="11" fill="none" stroke="#3b82f6" stroke-dasharray="6,5" />
+            <text x="240" y="29" font-size="10.5" font-weight="700" fill="#2563eb">MÁY CHỦ / DOCKER NETWORK (wdp301-network)</text>
+
+            <g class="arch-node selected" data-node="client">
+              <rect class="node-box" x="24" y="48" width="164" height="106" rx="10" fill="var(--card)" stroke="#0891b2" stroke-width="1.8" />
+              <text x="38" y="72" font-size="12.5" font-weight="700" fill="var(--text)">Web &amp; Mobile App</text>
+              <text x="38" y="92" font-size="10.8" fill="var(--text-muted)">• React 19: sessionStorage,</text>
+              <text x="38" y="107" font-size="10.8" fill="var(--text-muted)">  Map cache (60s–2m)</text>
+              <text x="38" y="124" font-size="10.8" fill="var(--text-muted)">• Expo: AsyncStorage</text>
+              <text x="38" y="142" font-size="10" font-weight="700" fill="#0891b2">Không nối trực tiếp Redis</text>
+            </g>
+
+            <g class="arch-node" data-node="esp32">
+              <rect class="node-box" x="24" y="190" width="164" height="104" rx="10" fill="var(--card)" stroke="#16a34a" stroke-width="1.8" />
+              <text x="38" y="214" font-size="12.5" font-weight="700" fill="var(--text)">Cảm biến ESP32</text>
+              <text x="38" y="234" font-size="10.8" fill="var(--text-muted)">• KHÔNG dùng Redis</text>
+              <text x="38" y="250" font-size="10.8" fill="var(--text-muted)">• Mất Wi-Fi: lưu Flash</text>
+              <text x="38" y="266" font-size="10.8" fill="var(--text-muted)">• Có mạng: gửi bù batch</text>
+              <text x="38" y="282" font-size="10" font-weight="700" fill="#16a34a">sensor.controller.ts</text>
+            </g>
+
+            <path d="M188 101 L250 101" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrG)" />
+            <text x="195" y="94" font-size="9.2" fill="#64748b">HTTP/WS</text>
+            <path d="M188 242 L250 175" stroke="#16a34a" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrGr)" />
+
+            <g class="arch-node" data-node="gateway">
+              <rect class="node-box" x="252" y="46" width="242" height="168" rx="10" fill="var(--card)" stroke="#2563eb" stroke-width="1.8" />
+              <text x="266" y="68" font-size="12.8" font-weight="750" fill="var(--text)">api-gateway (Node.js :4000)</text>
+              <rect x="264" y="80" width="218" height="64" rx="7" fill="var(--ram-soft)" stroke="#d97706" stroke-width="1.4" />
+              <text x="274" y="98" font-size="11" font-weight="700" fill="var(--ram)">CACHE_MANAGER (In-Memory RAM)</text>
+              <text x="274" y="114" font-size="10" fill="var(--text)">15+ controllers • thiếu Redis store!</text>
+              <text x="274" y="129" font-size="9.8" fill="var(--text-muted)">auth, medicines, ai_terms, po_inspection…</text>
+              <rect x="264" y="152" width="218" height="50" rx="7" fill="var(--redis-soft)" stroke="#dc2626" stroke-width="1.4" />
+              <text x="274" y="170" font-size="11" font-weight="700" fill="var(--redis)">RedisService (ioredis v5.10.1)</text>
+              <text x="274" y="186" font-size="10" fill="var(--text)">Dùng duy nhất: AuditFallbackProcessor</text>
+            </g>
+
+            <g class="arch-node" data-node="ai">
+              <rect class="node-box" x="252" y="238" width="242" height="86" rx="10" fill="var(--ram-soft)" stroke="#d97706" stroke-width="1.8" />
+              <text x="266" y="261" font-size="12.2" font-weight="700" fill="var(--text)">ai-service (Python :8000)</text>
+              <text x="266" y="280" font-size="10.8" fill="var(--text)">• SHA256ImageCache (dict RAM)</text>
+              <text x="266" y="295" font-size="10.3" fill="var(--text-muted)">• TTL 30 phút, tối đa 200 ảnh</text>
+              <text x="266" y="311" font-size="10.2" font-weight="700" fill="var(--ram)">• Mất 100% khi restart ai-service</text>
+            </g>
+
+            <g class="arch-node" data-node="mongo">
+              <rect class="node-box" x="556" y="42" width="398" height="48" rx="10" fill="var(--ok-soft)" stroke="#16a34a" stroke-width="1.8" />
+              <text x="572" y="64" font-size="12" font-weight="750" fill="var(--ok)">Kafka (:29092) + Microservices → MongoDB (Source of Truth)</text>
+              <text x="572" y="80" font-size="10.2" fill="var(--text-muted)">Dữ liệu gốc đơn hàng, thuốc, kiểm kho, audit log nằm vĩnh viễn ở đây</text>
+            </g>
+
+            <g class="arch-node" data-node="redis">
+              <rect class="node-box" x="556" y="108" width="212" height="118" rx="10" fill="var(--redis-soft)" stroke="#dc2626" stroke-width="2" />
+              <text x="570" y="130" font-size="12.8" font-weight="750" fill="var(--redis)">wdp301-redis (:6379)</text>
+              <text x="570" y="148" font-size="10.6" fill="var(--text)">redis:7-alpine • limit 128MB</text>
+              <text x="570" y="164" font-size="10.2" fill="var(--text)">• --save 60 1 (chỉ RDB, chưa AOF)</text>
+              <text x="570" y="179" font-size="10.2" fill="var(--text)">• --maxmemory 64mb allkeys-lru</text>
+              <text x="570" y="196" font-size="10.3" font-weight="700" fill="var(--redis)">• audit_fallback_queue</text>
+              <text x="570" y="211" font-size="10.3" font-weight="700" fill="var(--redis)">• audit_log_dlq</text>
+            </g>
+
+            <g class="arch-node" data-node="volume">
+              <rect class="node-box" x="806" y="108" width="148" height="84" rx="10" fill="var(--ok-soft)" stroke="#16a34a" stroke-width="1.8" />
+              <text x="818" y="130" font-size="11.5" font-weight="750" fill="var(--ok)">Volume /data</text>
+              <text x="818" y="147" font-size="10.2" fill="var(--text)">dump.rdb (RDB)</text>
+              <text x="818" y="163" font-size="10" fill="var(--text-muted)">Prod: redis_data ✅</text>
+              <text x="818" y="179" font-size="10" font-weight="700" fill="var(--redis)">Dev: KHÔNG CÓ ❌</text>
+            </g>
+
+            <g class="arch-node" data-node="logfile">
+              <rect class="node-box" x="556" y="248" width="212" height="76" rx="10" fill="var(--card)" stroke="#64748b" stroke-width="1.6" />
+              <text x="570" y="270" font-size="11.8" font-weight="700" fill="var(--text)">Fallback Tầng 3 (Đĩa Local)</text>
+              <text x="570" y="288" font-size="10.4" fill="var(--text-muted)">logs/audit-critical.log</text>
+              <text x="570" y="303" font-size="10" fill="var(--text-muted)">Khi Kafka VÀ Redis đều sập</text>
+              <text x="570" y="317" font-size="9.8" fill="var(--text-muted)">Xoay vòng 100MB × 10 file</text>
+            </g>
+
+            <rect x="806" y="206" width="148" height="118" rx="10" fill="var(--bg-soft)" stroke="var(--border-strong)" stroke-dasharray="4,3" />
+            <text x="818" y="227" font-size="10.8" font-weight="700" fill="var(--text-muted)">5 service khác</text>
+            <text x="818" y="244" font-size="9.9" fill="var(--text-subtle)">auth, user, inventory,</text>
+            <text x="818" y="258" font-size="9.9" fill="var(--text-subtle)">supplier, orders</text>
+            <text x="818" y="278" font-size="9.8" fill="var(--text-muted)">Có nhận REDIS_HOST</text>
+            <text x="818" y="294" font-size="9.8" font-weight="700" fill="var(--ram)">nhưng code chưa</text>
+            <text x="818" y="308" font-size="9.8" font-weight="700" fill="var(--ram)">kết nối Redis.</text>
+
+            <path d="M494 176 L554 176" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrR)" />
+            <text x="502" y="169" font-size="9.5" font-weight="700" fill="#dc2626">ioredis</text>
+            <path d="M494 82 L554 66" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arrGr)" />
+            <path d="M768 150 L804 150" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGr)" />
+            <text x="774" y="143" font-size="9" fill="#16a34a">60s</text>
+            <path d="M482 202 L554 276" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrG)" />
+            <path d="M625 108 L625 92" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrR)" />
+            <text x="633" y="103" font-size="8.8" fill="#dc2626">Retry 10s (max 5)</text>
+            <path d="M482 112 L554 128" stroke="#d97706" stroke-width="1.5" stroke-dasharray="3,4" opacity="0.65" />
+            <text x="488" y="110" font-size="9.2" font-weight="700" fill="#d97706">CHƯA NỐI ✗</text>
+          </svg>
+        </div>
+
+        <div id="nodeDetailBox" class="card" style="flex-shrink:0; border-left:4px solid #0891b2; padding:9px 13px;"></div>
+      </section>
+
+      <!-- ===========================================================
+           TAB 3: MẤT WI-FI & RESTART (MÔ PHỎNG + MA TRẬN)
+           =========================================================== -->
+      <section id="tab-survival" class="panel">
+        <div class="subbar">
+          <div class="pill-row">
+            <button class="sub-btn active" data-sub="survival:sim">Mô phỏng 6 kịch bản</button>
+            <button class="sub-btn" data-sub="survival:matrix">Ma trận tổng hợp</button>
+          </div>
+          <div class="env-toggle" role="group" aria-label="Môi trường">
+            <button type="button" data-env="prod" class="active">Production (VPS)</button>
+            <button type="button" data-env="dev">Dev (Local)</button>
+          </div>
+        </div>
+
+        <div class="subview active" data-subview="survival:sim">
+          <div class="pill-row" id="scenarioBtns" style="flex-shrink:0;">
+            <button class="sub-btn active" data-scen="wifi">1. Mất Wi-Fi</button>
+            <button class="sub-btn" data-scen="gw_restart">2. Restart api-gateway</button>
+            <button class="sub-btn" data-scen="redis_graceful">3. Restart Redis (êm)</button>
+            <button class="sub-btn" data-scen="power_loss">4. Sập điện / Crash</button>
+            <button class="sub-btn" data-scen="compose_down">5. compose down &amp; up</button>
+            <button class="sub-btn" data-scen="oom_64mb">6. Đầy trần 64MB</button>
+          </div>
+          <div id="simHeadline" class="strip strip-ok"></div>
+          <div id="simGrid" class="grid-3 fill-grid"></div>
+        </div>
+
+        <div class="subview" data-subview="survival:matrix">
+          <div class="card card-fill">
+            <h2>Ma trận độ bền dữ liệu (Production vs Dev)</h2>
+            <div class="table-wrap" style="margin-top:6px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tình huống</th>
+                    <th>Redis thật — Prod</th>
+                    <th>Redis thật — Dev</th>
+                    <th>CACHE_MANAGER (RAM)</th>
+                    <th>MongoDB &amp; File local</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>Mất Wi-Fi Client / POS / Mobile</td><td><span class="pill pill-ok">Còn nguyên</span></td><td><span class="pill pill-ok">Còn nguyên</span></td><td><span class="pill pill-ok">Còn nguyên</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                  <tr><td>ESP32 cảm biến kho mất Wi-Fi</td><td><span class="pill pill-info">Không dùng Redis</span></td><td><span class="pill pill-info">Không dùng Redis</span></td><td><span class="pill pill-info">Không ảnh hưởng</span></td><td>Đệm Flash → batch recovery</td></tr>
+                  <tr><td>Restart container <code>api-gateway</code></td><td><span class="pill pill-ok">Còn nguyên</span></td><td><span class="pill pill-ok">Còn nguyên</span></td><td><span class="pill pill-danger">MẤT 100%</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                  <tr><td><code>docker compose restart redis</code></td><td><span class="pill pill-ok">Còn (SIGTERM save)</span></td><td><span class="pill pill-ok">Còn (cùng container)</span></td><td><span class="pill pill-info">Không ảnh hưởng</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                  <tr><td><code>docker compose down &amp;&amp; up</code></td><td><span class="pill pill-ok">Còn (redis_data:/data)</span></td><td><span class="pill pill-danger">MẤT 100% (no volume)</span></td><td><span class="pill pill-danger">MẤT 100%</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                  <tr><td><code>docker compose down -v</code></td><td><span class="pill pill-danger">MẤT 100% (xóa vol)</span></td><td><span class="pill pill-danger">MẤT 100%</span></td><td><span class="pill pill-danger">MẤT 100%</span></td><td>Atlas còn; vol local xóa</td></tr>
+                  <tr><td>Sập nguồn VPS / <code>kill -9</code> / OOM</td><td><span class="pill pill-warn">Mất ≤60s (chưa AOF)</span></td><td><span class="pill pill-warn">Mất ≤60s (chưa AOF)</span></td><td><span class="pill pill-danger">MẤT 100%</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                  <tr><td>Redis chạm trần 64MB RAM</td><td><span class="pill pill-warn">Evict LRU (kể cả queue!)</span></td><td><span class="pill pill-warn">Evict LRU (kể cả queue!)</span></td><td><span class="pill pill-info">Không ảnh hưởng</span></td><td><span class="pill pill-ok">Còn nguyên</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===========================================================
+           TAB 4: BẢNG KEY & CONTROLLER (PHÂN TRANG 5 DÒNG/TRANG)
+           =========================================================== -->
+      <section id="tab-keys" class="panel">
+        <div class="subbar">
+          <input id="keySearch" class="search-input" type="text" placeholder="Tìm controller, key, ghi chú (vd: barcode, ai_terms, audit)..." />
+          <div class="pill-row">
+            <button class="sub-btn active" data-filter="all">Tất cả</button>
+            <button class="sub-btn" data-filter="redis">Redis thật</button>
+            <button class="sub-btn" data-filter="ram">RAM</button>
+            <button class="sub-btn" data-filter="bug">Có lỗi</button>
+            <button class="sub-btn" data-filter="evict">Chỉ Evict</button>
+          </div>
+        </div>
+
+        <div class="card card-fill">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:21%;">File / Module</th>
+                  <th style="width:14%;">Lớp thật</th>
+                  <th style="width:24%;">Key Pattern</th>
+                  <th style="width:14%;">TTL thực tế</th>
+                  <th style="width:27%;">Xóa / Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody id="keysTbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span id="keysCount"></span>
+            <div class="nav-btns">
+              <button type="button" class="nav-btn" id="keysPrev">← Trước</button>
+              <span id="keysPageInfo" style="font-weight:700; min-width:74px; text-align:center;"></span>
+              <button type="button" class="nav-btn" id="keysNext">Sau →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="strip strip-warn">
+          <strong>Bẫy đơn vị TTL:</strong> <code>RedisService.set(k, v, ttlSeconds)</code> dùng cờ <code>EX</code> (<b>GIÂY</b>) — còn <code>cache-manager</code> v5 dùng <b>MILI-GIÂY</b> (nên <code>ttl: 3600</code> chỉ là 3,6s, và <code>set(..., 300)</code> chỉ là 0,3s!).
+        </div>
+      </section>
+
+      <!-- ===========================================================
+           TAB 5: DOCKER & 7 PHÁT HIỆN LỖI (MASTER-DETAIL)
+           =========================================================== -->
+      <section id="tab-config" class="panel">
+        <div class="subbar">
+          <div class="pill-row">
+            <button class="sub-btn active" data-sub="config:issues">7 phát hiện trong code</button>
+            <button class="sub-btn" data-sub="config:docker">Docker Dev vs Prod &amp; Đề xuất fix</button>
+          </div>
+          <span class="pill pill-warn">Chỉ tài liệu hóa — chưa sửa code nguồn</span>
+        </div>
+
+        <!-- Master-Detail 7 lỗi -->
+        <div class="subview active" data-subview="config:issues">
+          <div class="md-layout">
+            <div class="card issue-list" id="issueList"></div>
+            <div class="card card-fill" id="issueDetail"></div>
+          </div>
+        </div>
+
+        <!-- Docker + Snippet nâng cấp -->
+        <div class="subview" data-subview="config:docker">
+          <div class="grid-2 fill-grid">
+            <div class="card" style="display:flex;flex-direction:column;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <h3 style="margin:0;"><code>docker-compose.yml</code> (Dev / Local)</h3>
+                <span class="pill pill-danger">Thiếu volume</span>
+              </div>
+              <pre>redis:
+  image: redis:7-alpine
+  ports:
+    - "6380:6379"  # tránh đụng 6379 host
+  command: redis-server --save 60 1 \
+    --loglevel warning --maxmemory 64mb \
+    --maxmemory-policy allkeys-lru
+  deploy: { resources: { limits: { memory: 128M } } }
+  # ❌ KHÔNG có volumes: - redis_data:/data</pre>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:10px;">
+                <h3 style="margin:0;"><code>docker-compose.prod.yml</code> (VPS)</h3>
+                <span class="pill pill-ok">Có redis_data:/data</span>
+              </div>
+              <pre>redis:
+  image: redis:7-alpine
+  container_name: wdp301-redis
+  restart: unless-stopped
+  command: redis-server --save 60 1 \
+    --loglevel warning --maxmemory 64mb \
+    --maxmemory-policy allkeys-lru
+  volumes: [redis_data:/data]  # dòng 66, 486
+  healthcheck: { test: ["CMD","redis-cli","ping"] }</pre>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <h3 style="margin:0;">Đề xuất 1: Bật AOF + <code>volatile-lru</code></h3>
+                <span class="pill pill-ok">An toàn Queue</span>
+              </div>
+              <pre>command: >
+  redis-server --save 60 1
+  --appendonly yes --appendfsync everysec
+  --maxmemory 128mb
+  --maxmemory-policy volatile-lru
+volumes: [redis_data:/data]</pre>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:10px;">
+                <h3 style="margin:0;">Đề xuất 2: Gắn Redis store vào <code>CacheModule</code></h3>
+                <span class="pill pill-primary">Đồng bộ Gateway</span>
+              </div>
+              <pre>import { redisStore } from 'cache-manager-ioredis-yet';
+CacheModule.registerAsync({
+  isGlobal: true,
+  useFactory: async () => ({
+    store: await redisStore({
+      host: process.env.REDIS_HOST || 'localhost',
+      port: Number(process.env.REDIS_PORT) || 6379,
+      ttl: 3600 * 1000, // ms = 1 giờ
+    }),
+  }),
+})</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===========================================================
+           TAB 6: TRẢ LỜI HỘI ĐỒNG & QUIZ (1 CÂU / MÀN HÌNH)
+           =========================================================== -->
+      <section id="tab-quiz" class="panel">
+        <div class="subbar">
+          <div class="pill-row">
+            <button class="sub-btn active" data-sub="quiz:script">Kịch bản 30s bảo vệ</button>
+            <button class="sub-btn" data-sub="quiz:test">Quiz tự kiểm tra (7 câu)</button>
+          </div>
+          <span id="quizScore" class="pill pill-primary">Điểm Quiz: 0 / 7</span>
+        </div>
+
+        <div class="subview active" data-subview="quiz:script">
+          <div class="grid-3 fill-grid">
+            <div class="card">
+              <span class="pill pill-primary">1. VAI TRÒ</span>
+              <h3 style="margin-top:8px;">Ứng dụng Redis thế nào?</h3>
+              <p>“<strong>MongoDB</strong> luôn là nguồn sự thật gốc. <strong>Redis</strong> chạy nội bộ Docker (<code>wdp301-redis:6379</code>) với 2 vai trò: (1) <b>Fallback Queue + DLQ</b> qua <code>ioredis</code> khi Kafka lỗi (<code>audit_fallback_queue</code>, retry mỗi 10s, tầng 3 ghi <code>logs/audit-critical.log</code>); (2) <b>Cache-Aside</b> tăng tốc đọc thuốc, barcode, sơ đồ kho, báo cáo mùa vụ, RFM và chống replay FIDO2.”</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-ok">2. MẤT WI-FI &amp; RESTART</span>
+              <h3 style="margin-top:8px;">Có mất dữ liệu không?</h3>
+              <p>“<b>Mất Wi-Fi phía client/ESP32 không làm mất dữ liệu Redis</b> vì Redis chạy ngay trên VPS (ESP32 có Flash cục bộ để gửi bù batch). <b>Restart Redis êm ái trên Prod</b> vẫn giữ dữ liệu nhờ RDB <code>--save 60 1</code> + volume <code>redis_data:/data</code>; chỉ khi mất điện đột ngột mới có cửa sổ mất ≤60s do chưa bật AOF.”</p>
+            </div>
+            <div class="card">
+              <span class="pill pill-warn">3. TRUNG THỰC &amp; LỘ TRÌNH</span>
+              <h3 style="margin-top:8px;">Điểm đã kiểm tra &amp; hướng cải tiến</h3>
+              <p>“Qua audit code, <code>CacheModule</code> hiện đang chạy in-memory mặc định nên restart <code>api-gateway</code> sẽ làm trống cache đọc (và tự nạp lại từ MongoDB), còn queue <code>ioredis</code> vẫn nằm nguyên trong Redis. Hướng nâng cấp tiếp theo: gắn Redis store adapter, bật AOF <code>everysec</code>, đổi sang <code>volatile-lru</code> và thêm volume cho Dev.”</p>
+            </div>
+          </div>
+          <div class="strip strip-ok">
+            Mẹo khi hỏi xoáy: <strong>“Redis sập thì sao?”</strong> → <em>“Hệ thống vẫn hoạt động bình thường nhờ <code>try/catch</code> fallback sang Kafka/MongoDB; riêng audit log khi cả Kafka &amp; Redis đều sập vẫn được ghi xuống đĩa <code>logs/audit-critical.log</code>!”</em>
+          </div>
+        </div>
+
+        <div class="subview" data-subview="quiz:test">
+          <div class="card card-fill" style="justify-content:space-between;">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+                <span class="pill pill-info" id="qCounter">Câu 1 / 6</span>
+                <div class="dot-row" id="qDots"></div>
+              </div>
+              <h2 id="qTitle" style="margin-bottom:10px; font-size:15.5px;"></h2>
+              <div id="qOpts" style="display:grid; gap:7px;"></div>
+              <div id="qExplain" class="strip strip-info" style="margin-top:10px; display:none;"></div>
+            </div>
+            <div class="pager" style="border-top:1px solid var(--border); margin-top:8px;">
+              <span class="brand-sub">Chọn 1 đáp án để xem giải thích ngay</span>
+              <div class="nav-btns">
+                <button type="button" class="nav-btn" id="qPrev">← Câu trước</button>
+                <button type="button" class="nav-btn" id="qNext">Câu tiếp →</button>
+                <button type="button" class="nav-btn" id="qReset">Làm lại</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== FOOTER ĐIỀU HƯỚNG SLIDE ==================== -->
+    <footer class="footer">
+      <div>Phím tắt: <span class="kbd">←</span> <span class="kbd">→</span> chuyển slide • Không cuộn trang • <code>docs/redis-wdp301-guide.html</code></div>
+      <div class="nav-btns">
+        <span id="slideCounter" style="font-weight:700;">1 / 15</span>
+        <button type="button" class="nav-btn" id="prevSlide">← Trước</button>
+        <button type="button" class="nav-btn" id="nextSlide">Tiếp →</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. CHỦ ĐỀ SÁNG / TỐI
+    // =========================================================================
+    const themeBtn = document.getElementById('themeToggle');
+    try {
+      const saved = localStorage.getItem('wdp301_redis_deck_theme');
+      if (saved === 'dark' || saved === 'light') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    } catch (_) {}
+
+    themeBtn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme');
+      const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const next = (cur ? cur === 'dark' : sysDark) ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('wdp301_redis_deck_theme', next); } catch (_) {}
+    });
+
+    // =========================================================================
+    // 2. ĐIỀU HƯỚNG SLIDE (TAB + SUB-TAB) BẰNG NÚT & PHÍM MŨI TÊN ← / →
+    // =========================================================================
+    const SLIDES = [
+      { tab: 'theory', sub: 'theory:intro' },
+      { tab: 'theory', sub: 'theory:types' },
+      { tab: 'theory', sub: 'theory:ram' },
+      { tab: 'theory', sub: 'theory:patterns' },
+      { tab: 'theory', sub: 'theory:persist' },
+      { tab: 'theory', sub: 'theory:pitfalls' },
+      { tab: 'theory', sub: 'theory:compare' },
+      { tab: 'arch', sub: null },
+      { tab: 'survival', sub: 'survival:sim' },
+      { tab: 'survival', sub: 'survival:matrix' },
+      { tab: 'keys', sub: null },
+      { tab: 'config', sub: 'config:issues' },
+      { tab: 'config', sub: 'config:docker' },
+      { tab: 'quiz', sub: 'quiz:script' },
+      { tab: 'quiz', sub: 'quiz:test' }
+    ];
+    let slideIdx = 0;
+
+    function goToSlide(idx) {
+      slideIdx = Math.max(0, Math.min(SLIDES.length - 1, idx));
+      const cur = SLIDES[slideIdx];
+      // Bật tab chính
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === cur.tab));
+      document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${cur.tab}`));
+      // Bật sub-tab nếu có
+      if (cur.sub) {
+        const panel = document.getElementById(`tab-${cur.tab}`);
+        panel.querySelectorAll('[data-sub]').forEach((b) => b.classList.toggle('active', b.dataset.sub === cur.sub));
+        panel.querySelectorAll('[data-subview]').forEach((v) => v.classList.toggle('active', v.dataset.subview === cur.sub));
+      }
+      document.getElementById('slideCounter').textContent = `${slideIdx + 1} / ${SLIDES.length}`;
+      document.getElementById('prevSlide').disabled = slideIdx === 0;
+      document.getElementById('nextSlide').disabled = slideIdx === SLIDES.length - 1;
+    }
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetTab = btn.dataset.tab;
+        const firstIdx = SLIDES.findIndex((s) => s.tab === targetTab);
+        if (firstIdx >= 0) goToSlide(firstIdx);
+      });
+    });
+
+    document.querySelectorAll('[data-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetSub = btn.dataset.sub;
+        const foundIdx = SLIDES.findIndex((s) => s.sub === targetSub);
+        if (foundIdx >= 0) goToSlide(foundIdx);
+      });
+    });
+
+    document.getElementById('prevSlide').addEventListener('click', () => goToSlide(slideIdx - 1));
+    document.getElementById('nextSlide').addEventListener('click', () => goToSlide(slideIdx + 1));
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowRight') goToSlide(slideIdx + 1);
+      if (e.key === 'ArrowLeft') goToSlide(slideIdx - 1);
+    });
+
+    // =========================================================================
+    // 3. TAB 1.2 — 5 KIỂU DỮ LIỆU REDIS
+    // =========================================================================
+    const DTYPES = {
+      string: {
+        title: 'String — Chuỗi nhị phân, JSON, số đếm (≤ 512MB / key)',
+        desc: 'Kiểu cơ bản và phổ biến nhất. Dùng được cả cho văn bản JSON cache lẫn bộ đếm nguyên tử (<code>INCR</code>) không bị race-condition.',
+        code: `SET medicine:barcode:893123456:ALL '{"name":"Paracetamol 500mg"}' EX 1800
+GET medicine:barcode:893123456:ALL
+INCR ratelimit:img:1.2.3.4:29980123    # Đếm request/phút nguyên tử
+EXPIRE ratelimit:img:1.2.3.4:29980123 65`,
+        wdp: 'WDP301: Dùng lưu JSON kết quả thuốc, barcode, session, nonce FIDO2, báo cáo mùa vụ, rate limit ảnh (hiện chạy trong CACHE_MANAGER).'
+      },
+      list: {
+        title: 'List — Danh sách liên kết (Hàng đợi FIFO / LIFO)',
+        desc: 'Thêm/lấy ở 2 đầu với độ phức tạp <code>O(1)</code>. Phù hợp nhất để làm hàng đợi nhẹ (push cuối, pop đầu).',
+        code: `RPUSH audit_fallback_queue '{"auditEventId":"uuid-1","retries":0}'
+LLEN  audit_fallback_queue                  # Readiness check < 1000
+LINDEX audit_fallback_queue 0               # Xem thử phần tử đầu
+LPOP  audit_fallback_queue                  # Xóa sau khi gửi Kafka OK`,
+        wdp: '✅ WDP301 ĐANG DÙNG THẬT: AuditFallbackProcessor (redis.service.ts) lưu 2 List là audit_fallback_queue và audit_log_dlq trong container wdp301-redis!'
+      },
+      hash: {
+        title: 'Hash — Ánh xạ field → value trong 1 key',
+        desc: 'Lưu cả object gọn gàng; có thể sửa/đọc <b>1 trường duy nhất</b> mà không cần tải lại và parse lại cả chuỗi JSON.',
+        code: `HSET user:profile:u101 name "Lan" role "pharmacist" branch "BR-001"
+HGET user:profile:u101 branch               # Chỉ lấy đúng 1 trường
+HINCRBY cart:u101 "med_para500" 2           # Cộng số lượng giỏ hàng`,
+        wdp: 'Gợi ý tối ưu cho WDP301: Thay vì lưu JSON user/giỏ hàng nguyên cục, Hash giúp cập nhật từng trường tiết kiệm RAM & băng thông.'
+      },
+      set: {
+        title: 'Set — Tập hợp phần tử không trùng lặp',
+        desc: 'Kiểm tra phần tử có tồn tại hay không cực nhanh <code>O(1)</code>; hỗ trợ phép giao/hợp/hiệu tập hợp.',
+        code: `SADD blacklist:tokens "jti-928374"
+SISMEMBER blacklist:tokens "jti-928374"     # Trả 1 nếu token đã thu hồi
+SADD online:branch:BR-001 "user-1" "user-2"
+SCARD online:branch:BR-001                  # Đếm nhân viên đang online`,
+        wdp: 'Gợi ý cho WDP301: Thu hồi JWT tức thì khi đổi mật khẩu / ban nhân viên (JWT Blacklist) hoặc theo dõi nonce đã dùng.'
+      },
+      zset: {
+        title: 'Sorted Set (ZSet) — Tập hợp sắp xếp theo điểm số (score)',
+        desc: 'Mỗi phần tử gắn 1 số thực <code>score</code>; Redis tự giữ thứ tự để lấy Top-N hoặc dọn cửa sổ thời gian cực nhanh.',
+        code: `ZINCRBY top:medicines:2026-12 1 "med_para500"
+ZREVRANGE top:medicines:2026-12 0 9 WITHSCORES   # Top 10 thuốc bán chạy
+# Sliding-window rate limit theo timestamp chính xác`,
+        wdp: 'Gợi ý cho WDP301: Bảng xếp hạng thuốc bán chạy theo chi nhánh / tháng hoặc sliding-window rate limiter chính xác hơn fixed minute.'
+      }
+    };
+
+    const dtypeDetail = document.getElementById('dtypeDetail');
+    function renderDtype(k) {
+      const d = DTYPES[k];
+      dtypeDetail.innerHTML = `
+        <h2 style="color:var(--primary);">${d.title}</h2>
+        <p>${d.desc}</p>
+        <pre>${d.code}</pre>
+        <div class="strip strip-ok" style="margin-top:auto;"><strong>Áp dụng tại WDP301:</strong> ${d.wdp}</div>
+      `;
+    }
+    document.querySelectorAll('[data-dtype]').forEach((el) => {
+      el.addEventListener('click', () => {
+        document.querySelectorAll('[data-dtype]').forEach((x) => x.classList.toggle('selected', x === el));
+        renderDtype(el.dataset.dtype);
+      });
+    });
+    renderDtype('string');
+
+    // =========================================================================
+    // 3b. TAB 1.3 — MÔ PHỎNG CẤP PHÁT 128MB RAM CONTAINER REDIS
+    // =========================================================================
+    const RAM_STATES = {
+      normal: {
+        tone: 'strip-ok',
+        segs: [
+          { w: 28, bg: 'var(--primary-soft)', fg: 'var(--primary)', txt: 'Dữ liệu ~36MB (Hash Table)' },
+          { w: 12, bg: 'var(--purple-soft)', fg: 'var(--purple)', txt: 'jemalloc' },
+          { w: 10, bg: 'var(--bg)', fg: 'var(--text-subtle)', txt: '28MB trống' },
+          { w: 50, bg: 'var(--ok-soft)', fg: 'var(--ok)', txt: '64MB dự phòng (OS buffer + fork CoW)' }
+        ],
+        note: '<strong>Trạng thái bình thường:</strong> Dữ liệu thật nằm dưới trần <code>--maxmemory 64mb</code>. Mọi lệnh <code>SET</code> xin block nhớ từ pool <code>jemalloc</code> cực nhanh (~0.2–1ms).'
+      },
+      full: {
+        tone: 'strip-danger',
+        segs: [
+          { w: 50, bg: 'var(--redis-soft)', fg: 'var(--redis)', txt: '64MB ĐẦY TRẦN (Approximated LRU đuổi key!)' },
+          { w: 15, bg: 'var(--purple-soft)', fg: 'var(--purple)', txt: 'jemalloc/buf' },
+          { w: 35, bg: 'var(--ram-soft)', fg: 'var(--ram)', txt: '~45MB dự phòng' }
+        ],
+        note: '<strong>Chạm trần 64MB:</strong> Trước khi ghi key mới, Redis bốc mẫu ngẫu nhiên vài key và xóa key ít chạm gần đây nhất. Với <code>allkeys-lru</code> hiện tại, cả <code>audit_fallback_queue</code> cũng có thể bị xóa!'
+      },
+      fork: {
+        tone: 'strip-warn',
+        segs: [
+          { w: 42, bg: 'var(--primary-soft)', fg: 'var(--primary)', txt: 'Parent 54MB (đang nhận ghi)' },
+          { w: 26, bg: 'var(--ram-soft)', fg: 'var(--ram)', txt: 'CoW pages ~34MB (khi ghi đè)' },
+          { w: 14, bg: 'var(--purple-soft)', fg: 'var(--purple)', txt: 'jemalloc' },
+          { w: 18, bg: 'var(--ok-soft)', fg: 'var(--ok)', txt: 'Còn dư ~22MB' }
+        ],
+        note: '<strong>Đang fork() chụp <code>dump.rdb</code> (--save 60 1):</strong> Tiến trình con dùng <b>Copy-on-Write (CoW)</b> — chỉ nhân đôi những trang RAM nào bị tiến trình cha ghi đè. Nhờ đặt <code>maxmemory 64mb &lt; 128m</code> nên container KHÔNG bị Linux OOM Kill!'
+      },
+      del: {
+        tone: 'strip-info',
+        segs: [
+          { w: 18, bg: 'var(--primary-soft)', fg: 'var(--primary)', txt: '23MB đang dùng' },
+          { w: 22, bg: 'var(--info-soft)', fg: 'var(--info)', txt: 'Pool jemalloc giữ sẵn ~28MB' },
+          { w: 60, bg: 'var(--ok-soft)', fg: 'var(--ok)', txt: 'Phần còn lại chưa chạm tới (RSS OS có thể chưa giảm ngay)' }
+        ],
+        note: '<strong>Sau DEL / hết TTL (Lazy + Active 10 lần/s):</strong> Redis giải phóng object vào <b>pool của jemalloc</b> để cấp lại ngay cho key mới mà không cần xin lại hệ điều hành — tối ưu tốc độ tối đa.'
+      }
+    };
+    const ramBar = document.getElementById('ramBar');
+    const ramNote = document.getElementById('ramNote');
+    function renderRam(state) {
+      const s = RAM_STATES[state];
+      ramBar.innerHTML = s.segs.map((g) => `<div class="tl-seg" style="width:${g.w}%;background:${g.bg};color:${g.fg};border-right:1px solid var(--border);">${g.txt}</div>`).join('');
+      ramNote.className = `strip ${s.tone}`;
+      ramNote.innerHTML = s.note;
+    }
+    document.querySelectorAll('[data-ram]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-ram]').forEach((x) => x.classList.toggle('active', x === b));
+      renderRam(b.dataset.ram);
+    }));
+    renderRam('normal');
+
+    // =========================================================================
+    // 4. TAB 2 — SƠ ĐỒ KIẾN TRÚC TƯƠNG TÁC
+    // =========================================================================
+    const NODE_DETAILS = {
+      client: { border: '#0891b2', title: 'Web React 19 & Mobile Expo', body: 'Web cache phía trình duyệt (<code>sessionStorage</code> <code>cached_customer_orders_v2</code>, <code>Map</code> 2p/60s). Mobile dùng <code>AsyncStorage</code> (giữ khi mất Wi-Fi). Tuyệt đối không kết nối trực tiếp Redis.' },
+      esp32: { border: '#16a34a', title: 'Cảm biến ESP32 (sensor.controller.ts)', body: '<b>KHÔNG dùng Redis.</b> Mất Wi-Fi thì tự đệm vào Flash trên mạch; có mạng lại gửi bù batch qua <code>processBatchRecords()</code> → bắn Socket.IO + Kafka <code>sensor.telemetry.ingest</code>.' },
+      gateway: { border: '#2563eb', title: 'api-gateway (app.module.ts:83-86 & redis/)', body: 'Có 2 lớp tách biệt: (1) <code>CacheModule.register({ isGlobal:true, ttl:3600 })</code> thiếu store → chạy RAM Node.js cho 15+ controller. (2) <code>RedisService</code> (<code>ioredis</code>) kết nối Redis thật nhưng chỉ dùng ở <code>AuditFallbackProcessor</code>.' },
+      ai: { border: '#d97706', title: 'ai-service Python (cache_service.py)', body: '<code>SHA256ImageCache</code> dùng <code>dict</code> Python trên RAM (TTL 30p, tối đa 200 ảnh). Độc lập với Redis, mất 100% khi restart <code>ai-service</code>.' },
+      redis: { border: '#dc2626', title: 'wdp301-redis (:6379)', body: 'Image <code>redis:7-alpine</code>, RAM limit 128MB, <code>--save 60 1 --maxmemory 64mb --maxmemory-policy allkeys-lru</code>. Hiện chỉ chứa 2 List: <code>audit_fallback_queue</code> và <code>audit_log_dlq</code>.' },
+      volume: { border: '#16a34a', title: 'Volume /data (dump.rdb)', body: '<b>Prod</b> (<code>docker-compose.prod.yml:66,486</code>): có <code>redis_data:/data</code>. <b>Dev</b> (<code>docker-compose.yml</code>): <b>KHÔNG mount volume</b> → <code>down/up</code> là mất sạch!' },
+      logfile: { border: '#64748b', title: 'Fallback tầng 3 — logs/audit-critical.log', body: 'Khi cả Kafka LẪN Redis đều sập, <code>audit-fallback.processor.ts:60-99</code> ghi thẳng xuống đĩa (xoay vòng 100MB × 10 file).' },
+      mongo: { border: '#16a34a', title: 'Kafka + Microservices → MongoDB', body: 'Nguồn sự thật (Source of Truth) lưu vĩnh viễn toàn bộ đơn hàng, thuốc, tồn kho, GRN, PR/PO và audit log.' }
+    };
+    const nodeBox = document.getElementById('nodeDetailBox');
+    function selectNode(key) {
+      const info = NODE_DETAILS[key];
+      if (!info) return;
+      document.querySelectorAll('.arch-node').forEach((n) => n.classList.toggle('selected', n.dataset.node === key));
+      nodeBox.style.borderLeftColor = info.border;
+      nodeBox.innerHTML = `<strong>${info.title}:</strong> ${info.body}`;
+    }
+    document.querySelectorAll('.arch-node').forEach((n) => n.addEventListener('click', () => selectNode(n.dataset.node)));
+    selectNode('client');
+
+    // =========================================================================
+    // 5. TAB 3 — MÔ PHỎNG MẤT WI-FI & RESTART
+    // =========================================================================
+    let currentEnv = 'prod';
+    let currentScen = 'wifi';
+    const SCENARIOS = {
+      wifi: {
+        prod: { tone: 'strip-ok', msg: '<strong>Mất Wi-Fi phía Client / ESP32:</strong> Dữ liệu trên server <b>KHÔNG mất</b>. Redis nằm trong mạng Docker nội bộ VPS.', items: [
+          ['Redis thật (audit queues)', 'wdp301-redis', 'CÒN 100%', 'keep', 'Chạy ổn định trong Docker, tiếp tục retry Kafka.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'CÒN 100%', 'keep', 'Session, thuốc, báo cáo, ai_terms giữ đến hết TTL.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Kết quả OCR đã cache không bị ảnh hưởng.'],
+          ['ESP32 Cảm biến kho', 'sensor.controller.ts', 'ĐỆM FLASH', 'blocked', 'Lưu tạm Flash nội bộ; có Wi-Fi gửi bù batch.'],
+          ['Mobile Expo / Web', 'Thiết bị user', 'NGOẠI TUYẾN', 'blocked', 'AsyncStorage vẫn còn; thao tác mới cần có mạng.'],
+          ['MongoDB & File local', 'Source of Truth', 'CÒN 100%', 'keep', 'Hoàn toàn độc lập Wi-Fi máy khách.']
+        ]},
+        dev: { tone: 'strip-ok', msg: '<strong>Dev — Mất Wi-Fi:</strong> Redis cục bộ (<code>localhost:6380</code>) vẫn <b>CÒN 100%</b>. (DB Atlas cloud sẽ tạm không truy cập được.)', items: [
+          ['Redis thật (audit queues)', 'localhost:6380', 'CÒN 100%', 'keep', 'Chạy ngay trong Docker trên máy bạn.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'CÒN 100%', 'keep', 'Không phụ thuộc mạng ngoài.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Dict RAM cục bộ.'],
+          ['MongoDB (nếu Atlas cloud)', 'Kết nối Internet', 'TẠM GIÁN ĐOẠN', 'blocked', 'Dữ liệu còn trên cloud, chờ có mạng lại.'],
+          ['Mobile test', 'Mạng LAN', 'NGOẠI TUYẾN', 'blocked', 'Không gọi được backend nếu rớt LAN.'],
+          ['logs/audit-critical.log', 'Đĩa máy dev', 'CÒN 100%', 'keep', 'Ghi thẳng xuống ổ cứng.']
+        ]}
+      },
+      gw_restart: {
+        prod: { tone: 'strip-warn', msg: '<strong>Prod — Restart api-gateway:</strong> Queue Redis thật <b>CÒN</b>, nhưng toàn bộ <code>CACHE_MANAGER</code> (<code>ai_terms</code>, <code>po_inspection</code>, cache thuốc…) <b>MẤT 100%</b>!', items: [
+          ['Redis thật (audit queues)', 'wdp301-redis', 'CÒN 100%', 'keep', 'Container Redis vẫn sống, chờ gateway nối lại.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'MẤT 100%', 'lost', 'Mất auth:session, ai_terms (30d!), po_inspection, medicines:*, img:thumb.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Container riêng nên không ảnh hưởng.'],
+          ['Rate limit & Nonce Gate', 'In-memory Set', 'RESET VỀ 0', 'lost', 'Reset bộ đếm ảnh và processingNonces.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Cache tự nạp lại ở lượt đọc tiếp theo.'],
+          ['logs/audit-critical.log', 'Container FS', 'CHÚ Ý MOUNT', 'partial', 'Nên mount volume nếu muốn giữ qua recreate.']
+        ]},
+        dev: { tone: 'strip-warn', msg: '<strong>Dev — Watch reload / Restart backend:</strong> Mỗi lần restart <code>api-gateway</code>, RAM của tiến trình Node bị xóa sạch!', items: [
+          ['Redis thật (audit queues)', 'container redis', 'CÒN 100%', 'keep', 'Tách container riêng ở cổng 6380.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'MẤT 100%', 'lost', 'Trống sạch sau mỗi lần reload watch mode.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Chỉ mất khi uvicorn reload.'],
+          ['Rate limit & Nonce Gate', 'In-memory', 'RESET VỀ 0', 'lost', 'Challenge FIDO2 đang chờ sẽ hết hiệu lực.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'An toàn tuyệt đối.'],
+          ['logs/audit-critical.log', 'Bind ./backend', 'CÒN 100%', 'keep', 'Nằm trên máy host qua bind mount.']
+        ]}
+      },
+      redis_graceful: {
+        prod: { tone: 'strip-ok', msg: '<strong>Prod — Restart Redis êm ái (<code>SIGTERM</code>):</strong> Redis tự lưu <code>dump.rdb</code> xuống volume <code>redis_data:/data</code> trước khi tắt → <b>CÒN DỮ LIỆU</b>.', items: [
+          ['Redis thật (audit queues)', 'redis_data:/data', 'CÒN 100%*', 'keep', '*Trừ key hết TTL hoặc từng bị LRU evict.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'CÒN 100%', 'keep', 'Chưa nối Redis nên không ảnh hưởng.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Không ảnh hưởng.'],
+          ['Audit phát sinh lúc tắt', 'Fallback tầng 3', 'RƠI RA FILE', 'partial', 'Nếu Kafka cũng sập đúng lúc đó → logs/audit-critical.log.'],
+          ['Kết nối ioredis', 'auto-reconnect', 'TỰ NỐI LẠI', 'keep', 'Tự kết nối lại khi Redis lên.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.']
+        ]},
+        dev: { tone: 'strip-warn', msg: '<strong>Dev — <code>docker compose restart redis</code>:</strong> Tạm còn vì dùng lại container cũ (chưa mount volume nên cực kỳ mong manh).', items: [
+          ['Redis thật (audit queues)', 'Container layer', 'TẠM CÒN', 'partial', 'Chỉ giữ khi restart; down/up là mất 100%.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'CÒN 100%', 'keep', 'Nằm trong Node.'],
+          ['Cache AI Python', 'ai-service RAM', 'CÒN 100%', 'keep', 'Không ảnh hưởng.'],
+          ['Audit lúc tắt', 'Fallback file', 'RƠI RA FILE', 'partial', 'Ghi vào backend/logs/audit-critical.log.'],
+          ['Kết nối ioredis', 'localhost:6380', 'TỰ NỐI LẠI', 'keep', 'Tự nối lại sau vài giây.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.']
+        ]}
+      },
+      power_loss: {
+        prod: { tone: 'strip-danger', msg: '<strong>Prod — Sập điện / OOM / <code>kill -9</code>:</strong> Redis mất <b>≤60 giây mới nhất</b> (chưa bật AOF); <code>CACHE_MANAGER</code> mất 100%!', items: [
+          ['Redis thật (audit queues)', 'Chỉ RDB 60 1', 'MẤT ≤60 GIÂY', 'partial', 'Phần ghi sau snapshot cuối chưa xuống đĩa sẽ bay hơi.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'MẤT 100%', 'lost', 'Toàn bộ RAM mất khi sập nguồn.'],
+          ['Cache AI Python', 'ai-service RAM', 'MẤT 100%', 'lost', 'RAM bay hơi.'],
+          ['Kafka (/tmp no volume)', 'cp-kafka:7.4.0', 'RỦI RO CAO', 'partial', 'KAFKA_LOG_DIRS đặt trong /tmp chưa mount volume.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Dữ liệu đã commit bền vững.'],
+          ['logs/audit-critical.log', 'Đĩa OS', 'CÒN (đã flush)', 'partial', 'Có thể mất buffer vài ms chưa fsync.']
+        ]},
+        dev: { tone: 'strip-danger', msg: '<strong>Dev — Sập điện / Crash cứng:</strong> Mất ≤60s trên Redis; nếu container hỏng/tạo lại thì mất 100% (do thiếu volume).', items: [
+          ['Redis thật (audit queues)', 'RDB + No volume', 'MẤT ≤60s→100%', 'lost', 'Nguy cơ mất trắng khi recreate container.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'MẤT 100%', 'lost', 'RAM xóa sạch.'],
+          ['Cache AI Python', 'ai-service RAM', 'MẤT 100%', 'lost', 'RAM xóa sạch.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'An toàn các bản ghi đã ghi.'],
+          ['logs/audit-critical.log', 'Bind mount', 'CÒN', 'keep', 'Nằm trên ổ đĩa máy host.'],
+          ['ESP32 / Mobile', 'Bộ nhớ riêng', 'CÒN', 'keep', 'Độc lập với server.']
+        ]}
+      },
+      compose_down: {
+        prod: { tone: 'strip-warn', msg: '<strong>Prod — <code>docker compose down &amp;&amp; up</code>:</strong> Redis <b>CÒN</b> nhờ volume <code>redis_data</code> (tránh thêm cờ <code>-v</code>!). RAM Node/Python mất.', items: [
+          ['Redis thật (audit queues)', 'redis_data:/data', 'CÒN 100%', 'keep', 'Named volume được giữ nguyên sau down.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway mới', 'MẤT 100%', 'lost', 'Container mới khởi động rỗng RAM.'],
+          ['Cache AI Python', 'ai-service mới', 'MẤT 100%', 'lost', 'Dict mới rỗng.'],
+          ['Cảnh báo down -v', 'Xóa volume', 'MẤT SẠCH', 'lost', 'Đừng bao giờ chạy down -v trên Prod!'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.'],
+          ['Qdrant vector DB', 'qdrant_data', 'CÒN 100%', 'keep', 'Có named volume qdrant_data.']
+        ]},
+        dev: { tone: 'strip-danger', msg: '<strong>Dev — <code>docker compose down &amp;&amp; up</code>:</strong> Redis <b>MẤT 100%</b> vì <code>docker-compose.yml</code> quên mount volume!', items: [
+          ['Redis thật (audit queues)', 'NO VOLUME!', 'MẤT 100%', 'lost', 'Container mới có /data trống hoàn toàn.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway mới', 'MẤT 100%', 'lost', 'Trống khi khởi động lại.'],
+          ['Cache AI Python', 'ai-service mới', 'MẤT 100%', 'lost', 'Trống.'],
+          ['Qdrant vector DB', 'qdrant_data', 'CÒN 100%', 'keep', 'Có volume cho Qdrant nhưng quên Redis!'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.'],
+          ['logs/audit-critical.log', 'Bind ./backend', 'CÒN', 'keep', 'Giữ nguyên trên host.']
+        ]}
+      },
+      oom_64mb: {
+        prod: { tone: 'strip-danger', msg: '<strong>Chạm trần 64MB RAM Redis:</strong> <code>allkeys-lru</code> có thể <b>XÓA CẢ <code>audit_fallback_queue</code> và <code>audit_log_dlq</code></b>!', items: [
+          ['audit_fallback_queue', 'List (no TTL)', 'BỊ EVICT', 'lost', 'Mất log kiểm toán chưa kịp retry Kafka!'],
+          ['audit_log_dlq', 'Dead Letter Queue', 'BỊ EVICT', 'lost', 'Key ít đọc nhất bị LRU xóa đầu tiên.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'KHÔNG CHUNG', 'keep', 'Chưa ăn 64MB Redis nhưng đang ăn RAM gateway.'],
+          ['Ảnh img:thumb base64', 'Rủi ro nếu nối', 'TRÀN NGAY', 'partial', 'Nối Redis xong phải tách ảnh khỏi Redis!'],
+          ['Cách sửa đúng', 'volatile-lru', 'NÊN ĐỔI', 'blocked', 'Chỉ evict key có TTL; queue không đặt TTL an toàn.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.']
+        ]},
+        dev: { tone: 'strip-danger', msg: '<strong>Dev — Chạm trần 64MB:</strong> Cấu hình giống Prod (<code>64mb + allkeys-lru</code>) nên cũng xóa cả Queue.', items: [
+          ['audit_fallback_queue', 'List (no TTL)', 'BỊ EVICT', 'lost', 'Bị đuổi khi đầy 64MB.'],
+          ['audit_log_dlq', 'Dead Letter Queue', 'BỊ EVICT', 'lost', 'Ít đọc nhất → bị xóa đầu tiên.'],
+          ['CACHE_MANAGER (Node RAM)', 'api-gateway RAM', 'ĐỘC LẬP', 'keep', 'Đang chạy trên heap Node.'],
+          ['Ảnh img:thumb base64', 'RAM gateway', 'CHÚ Ý', 'partial', 'Hiện giữ 24h trong RAM backend.'],
+          ['Cách sửa đúng', 'volatile-lru', 'NÊN ĐỔI', 'blocked', 'Không trộn allkeys-lru giữa cache & queue.'],
+          ['MongoDB', 'Source of Truth', 'CÒN 100%', 'keep', 'Không ảnh hưởng.']
+        ]}
+      }
+    };
+    const bCls = { keep: 'pill-ok', partial: 'pill-warn', lost: 'pill-danger', blocked: 'pill-info' };
+    function renderSim() {
+      const s = SCENARIOS[currentScen][currentEnv];
+      const hl = document.getElementById('simHeadline');
+      hl.className = `strip ${s.tone}`;
+      hl.innerHTML = s.msg;
+      document.getElementById('simGrid').innerHTML = s.items.map(([n, sub, b, c, d]) => `
+        <div class="sim-card status-${c}">
+          <div class="sim-head">
+            <div><div class="sim-title">${n}</div><div class="sim-sub">${sub}</div></div>
+            <span class="pill ${bCls[c]}">${b}</span>
+          </div>
+          <div class="sim-body">${d}</div>
+        </div>
+      `).join('');
+    }
+    document.querySelectorAll('[data-scen]').forEach((b) => b.addEventListener('click', () => {
+      currentScen = b.dataset.scen;
+      document.querySelectorAll('[data-scen]').forEach((x) => x.classList.toggle('active', x === b));
+      renderSim();
+    }));
+    document.querySelectorAll('[data-env]').forEach((b) => b.addEventListener('click', () => {
+      currentEnv = b.dataset.env;
+      document.querySelectorAll('[data-env]').forEach((x) => x.classList.toggle('active', x === b));
+      renderSim();
+    }));
+    renderSim();
+
+    // =========================================================================
+    // 6. TAB 4 — BẢNG KEY PHÂN TRANG 5 DÒNG / TRANG (KHÔNG CUỘN)
+    // =========================================================================
+    const KEYS_DATA = [
+      { file: 'redis.service.ts + audit-fallback.processor.ts', layer: 'redis', lbl: 'Redis thật', keys: 'audit_fallback_queue, audit_log_dlq', ttl: 'Không TTL (List)', note: 'Retry 10s (max 5). Fallback file logs/audit-critical.log. Coi chừng allkeys-lru!', bug: true },
+      { file: 'auth.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'auth:session:*, auth:profile:*, bio:challenge:*', ttl: '1h · nonce 60s', note: 'DEL khi login/logout/đổi MK; nonce hủy ngay khi đọc + Set chống replay 65s.', bug: false },
+      { file: 'medicine.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'medicines:{filters,dropdown,stats,list,infinite-scroll,branch-search,expiration_report,warehouse-map,shelf-*,bin-*,reserve-batches}, medicine:barcode:*', ttl: '15s–1h', note: 'invalidateMedicineCaches() + version key sơ đồ kho.', bug: false },
+      { file: 'inventory-stats-cache.helper.ts', layer: 'ram', lbl: 'RAM Node', keys: 'medicines:stats:${branch||"all"}', ttl: '60s', note: 'Gom trùng request Kafka (inFlightStatsRequests Map) chống Stampede.', bug: false },
+      { file: 'warehouse-map-cache.helper.ts', layer: 'ram', lbl: 'RAM Node', keys: 'medicines:warehouse-map:version', ttl: '24h', note: 'Bump thêm +1s & +3s khi isAsyncEvent = true.', bug: false },
+      { file: 'dispatch-order.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'dispatch:orders:list:ALL, detail:${id}', ttl: '15s · 5m', note: 'WS event notification.dispatch_* tự xóa.', bug: false },
+      { file: 'goods-receipt.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'po_inspection:${poId}', ttl: '24h', note: 'Đồng bộ Mobile→Web; MẤT khi restart api-gateway! Xóa seasonal + bump map.', bug: true },
+      { file: 'prescription.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'ai_terms:user:*, ai_terms:session:*', ttl: '30 ngày', note: 'Comment nói giữ qua restart nhưng THỰC TẾ MẤT khi restart api-gateway!', bug: true },
+      { file: 'report.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'reports:seasonal-analysis:${branch}:${YYYY-MM}', ttl: '24h', note: 'Có POST /seasonal-analysis/evict và tự lọc từ khóa cũ.', bug: false },
+      { file: 'order.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'orders:my:${userId}:${phone}', ttl: '30s', note: 'Cache ngắn giảm tải Kafka orders.my-orders.', bug: false },
+      { file: 'user.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'rfm:customer:${phone}, rfm:overview:${branch}', ttl: '24h · 1h', note: 'Recalculate chỉ xóa 4 key cứng (bỏ sót chi nhánh khác nếu có).', bug: true },
+      { file: 'feedback.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'feedback:chain_summary', ttl: '15m', note: 'DEL khi tạo feedback hoặc resolve.', bug: false },
+      { file: 'product-review.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'reviews:list:${id}:${query}, reviews:summary:${id}', ttl: '5m · 15m', note: 'BUG: DEL thiếu :${query} nên list phân trang còn stale cache!', bug: true },
+      { file: 'marketing-campaign.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'email:campaign:${id}', ttl: '300ms (0,3s!)', note: 'BUG TTL: comment ghi 5 phút nhưng truyền 300ms (thiếu * 1000).', bug: true },
+      { file: 'recommendation.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'rec:for-you:*, rec:searches:*', ttl: '5m', note: 'DEL khi search hoặc xóa lịch sử.', bug: false },
+      { file: 'image-proxy.controller.ts', layer: 'ram', lbl: 'RAM Node', keys: 'img:thumb:${md5}:*, ratelimit:img:${ip}:${min}', ttl: '24h · 65s', note: 'Lưu ảnh WebP base64 tốn RAM heap; nối Redis dễ tràn 64MB.', bug: true },
+      { file: 'inventory-check · stock-transfer · sales', layer: 'evict', lbl: 'Chỉ Evict', keys: 'medicines:*, reports:seasonal-analysis:*, map ver', ttl: '—', note: 'Chỉ xóa cache sau khi nghiệp vụ cập nhật tồn kho.', bug: false },
+      { file: 'websocket.controller.ts', layer: 'evict', lbl: 'Chỉ Evict', keys: 'dispatch:orders:*, medicines:*', ttl: '—', note: 'Dòng 52 xóa medicines:warehouse-map thiếu :v${ver}.', bug: true },
+      { file: 'ai-service/services/cache_service.py', layer: 'ram', lbl: 'Python RAM', keys: 'SHA-256(branch_id + image_bytes[])', ttl: '30m (max 200)', note: 'Dict RAM Python; mất 100% khi restart ai-service.', bug: false }
+    ];
+
+    const PAGE_SIZE = 5;
+    let keyFilter = 'all';
+    let keyPage = 1;
+    const keySearch = document.getElementById('keySearch');
+
+    function getFilteredKeys() {
+      const q = (keySearch.value || '').trim().toLowerCase();
+      return KEYS_DATA.filter((r) => {
+        if (keyFilter === 'redis' && r.layer !== 'redis') return false;
+        if (keyFilter === 'ram' && r.layer !== 'ram') return false;
+        if (keyFilter === 'evict' && r.layer !== 'evict') return false;
+        if (keyFilter === 'bug' && !r.bug) return false;
+        if (!q) return true;
+        return (r.file + ' ' + r.keys + ' ' + r.note + ' ' + r.lbl).toLowerCase().includes(q);
+      });
+    }
+
+    function renderKeys() {
+      const list = getFilteredKeys();
+      const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      keyPage = Math.max(1, Math.min(totalPages, keyPage));
+      const slice = list.slice((keyPage - 1) * PAGE_SIZE, keyPage * PAGE_SIZE);
+      document.getElementById('keysTbody').innerHTML = slice.map((r) => {
+        const cls = r.layer === 'redis' ? 'pill-danger' : r.layer === 'ram' ? 'pill-warn' : 'pill-info';
+        return `<tr>
+          <td><code>${r.file}</code></td>
+          <td><span class="pill ${cls}">${r.lbl}</span>${r.bug ? ' <span class="pill pill-danger">!</span>' : ''}</td>
+          <td><code style="font-size:10.8px;">${r.keys}</code></td>
+          <td>${r.ttl}</td>
+          <td>${r.note}</td>
+        </tr>`;
+      }).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--text-subtle);padding:24px;">Không có kết quả khớp.</td></tr>`;
+      document.getElementById('keysCount').textContent = `Tổng ${list.length} mục (22 file) • Hiển thị 5 dòng/trang để không cuộn`;
+      document.getElementById('keysPageInfo').textContent = `Trang ${keyPage} / ${totalPages}`;
+      document.getElementById('keysPrev').disabled = keyPage <= 1;
+      document.getElementById('keysNext').disabled = keyPage >= totalPages;
+    }
+
+    keySearch.addEventListener('input', () => { keyPage = 1; renderKeys(); });
+    document.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+      keyFilter = b.dataset.filter;
+      keyPage = 1;
+      document.querySelectorAll('[data-filter]').forEach((x) => x.classList.toggle('active', x === b));
+      renderKeys();
+    }));
+    document.getElementById('keysPrev').addEventListener('click', () => { keyPage--; renderKeys(); });
+    document.getElementById('keysNext').addEventListener('click', () => { keyPage++; renderKeys(); });
+    renderKeys();
+
+    // =========================================================================
+    // 7. TAB 5 — MASTER-DETAIL 7 PHÁT HIỆN LỖI
+    // =========================================================================
+    const ISSUES = [
+      { sev: 'CAO', cls: 'pill-danger', title: '#1 CacheModule thiếu Redis store', loc: 'app.module.ts:83-86',
+        why: '15+ controller đang ghi vào RAM của tiến trình Node.js api-gateway dù comment ghi “Redis Cache”. Khi restart api-gateway, toàn bộ session cache, ai_terms (comment 30 ngày!), po_inspection, ảnh thumbnail đều mất sạch. Nếu scale ≥2 replica, dữ liệu cache, nonce FIDO2 và rate limit sẽ bị lệch giữa các instance.',
+        fix: `CacheModule.registerAsync({\n  isGlobal: true,\n  useFactory: async () => ({\n    store: await redisStore({\n      host: process.env.REDIS_HOST || 'localhost',\n      port: Number(process.env.REDIS_PORT) || 6379,\n      ttl: 3600 * 1000,\n    }),\n  }),\n});` },
+      { sev: 'CAO', cls: 'pill-danger', title: '#2 allkeys-lru dùng chung với Queue', loc: 'docker-compose.prod.yml:64',
+        why: 'audit_fallback_queue và audit_log_dlq là hàng đợi không có TTL. Khi Redis đầy 64MB, thuật toán allkeys-lru được phép xóa cả key không TTL → có nguy cơ mất vĩnh viễn audit log chưa kịp gửi sang Kafka (đặc biệt nếu nối thêm ảnh base64 vào Redis).',
+        fix: `--maxmemory 128mb --maxmemory-policy volatile-lru\n# volatile-lru CHỈ evict key có đặt TTL (cache)\n# Queue không đặt TTL sẽ được bảo vệ.` },
+      { sev: 'TB', cls: 'pill-warn', title: '#3 Chưa bật AOF (chỉ có RDB)', loc: 'docker-compose*.yml:7,64',
+        why: 'Hiện chỉ chạy --save 60 1. Nếu VPS mất điện đột ngột, OOM kill hoặc kill -9, tối đa 60 giây ghi mới nhất trong Redis chưa kịp chụp snapshot dump.rdb sẽ bị mất.',
+        fix: `--save 60 1 --appendonly yes --appendfsync everysec\n# Giảm cửa sổ mất dữ liệu từ ≤60s xuống ≤1s.` },
+      { sev: 'TB', cls: 'pill-warn', title: '#4 Dev thiếu volume redis_data', loc: 'docker-compose.yml:2-13',
+        why: 'Khác với Prod (có redis_data:/data), file docker-compose.yml của Dev quên mount volume cho Redis (dù có mount cho Qdrant). Chạy docker compose down && up sẽ xóa sạch mọi key.',
+        fix: `volumes:\n  - redis_data:/data\n# ... cuối file:\nvolumes:\n  qdrant_data:\n  redis_data:` },
+      { sev: 'TB', cls: 'pill-warn', title: '#5 Sai đơn vị TTL (300ms ≠ 300s)', loc: 'app.module.ts:85 · marketing-campaign:191',
+        why: 'cache-manager v5 tính TTL theo mili-giây. app.module.ts đặt ttl: 3600 (chỉ 3,6 giây thay vì 1 giờ). marketing-campaign.controller.ts:191 gọi set(..., 300) kèm comment “5 phút (300 giây)” → thực tế hết hạn sau 0,3 giây, gần như 0% Cache Hit!',
+        fix: `// app.module.ts\nttl: 3600 * 1000 // 1 giờ\n// marketing-campaign.controller.ts\nawait this.cacheManager.set(cacheKey, campaign, 300 * 1000);` },
+      { sev: 'THẤP', cls: 'pill-info', title: '#6 Key DEL không khớp key SET', loc: 'product-review:126,144 · websocket:52',
+        why: 'product-review lưu theo reviews:list:${id}:${JSON.stringify(query)} nhưng khi tạo review mới chỉ xóa reviews:list:${id} → danh sách phân trang giữ data cũ 5 phút. websocket.controller.ts:52 xóa medicines:warehouse-map thiếu hậu tố :v${ver}.',
+        fix: `// Dùng version key giống sơ đồ kho:\nawait bumpWarehouseMapCacheVersion(this.cacheManager);\n// Hoặc lưu danh sách key / tăng reviews:version:${medicineId}.` },
+      { sev: 'THẤP', cls: 'pill-info', title: '#7 Lưu ai_terms / po_inspection ở cache', loc: 'prescription:759 · goods-receipt:488',
+        why: 'Nội quy đồng ý AI (pháp lý y tế) và kết quả kiểm đếm PO Mobile đang chỉ dựa vào cacheManager (+ Map RAM). Nguyên tắc Cache ≠ Database: dữ liệu nghiệp vụ cần đối soát phải lưu MongoDB làm nguồn sự thật chính.',
+        fix: `// Lưu bản ghi gốc vào MongoDB collection:\n// - ai_term_consents\n// - po_mobile_inspections\n// Redis chỉ giữ bản sao đọc nhanh.` }
+    ];
+    const issueList = document.getElementById('issueList');
+    const issueDetail = document.getElementById('issueDetail');
+    function selectIssue(idx) {
+      const it = ISSUES[idx];
+      issueList.querySelectorAll('.issue-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+      issueDetail.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <span class="pill ${it.cls}">${it.sev}</span>
+          <h2 style="margin:0;">${it.title}</h2>
+          <code>${it.loc}</code>
+        </div>
+        <h3>Nguyên nhân &amp; tác động thực tế</h3>
+        <p>${it.why}</p>
+        <h3 style="margin-top:8px;">Cách sửa đề xuất</h3>
+        <pre>${it.fix}</pre>
+      `;
+    }
+    issueList.innerHTML = ISSUES.map((it, i) => `
+      <button type="button" class="issue-btn" data-idx="${i}">
+        <span class="pill ${it.cls}" style="min-width:44px;justify-content:center;">${it.sev}</span>
+        <span style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${it.title}</span>
+      </button>
+    `).join('');
+    issueList.querySelectorAll('.issue-btn').forEach((b) => b.addEventListener('click', () => selectIssue(Number(b.dataset.idx))));
+    selectIssue(0);
+
+    // =========================================================================
+    // 8. TAB 6 — QUIZ 1 CÂU / MÀN HÌNH
+    // =========================================================================
+    const QUIZ = [
+      { q: 'Thành phần nào hiện thực sự ghi vào container Redis thật qua ioredis?', opts: ['Tất cả 15 controller inject CACHE_MANAGER', 'Chỉ AuditFallbackProcessor (audit_fallback_queue & audit_log_dlq)', 'Cảm biến ESP32 trong sensor.controller.ts', 'SHA256ImageCache trong ai-service Python'], ans: 1, exp: 'CacheModule.register({ isGlobal: true, ttl: 3600 }) thiếu Redis store nên đang chạy RAM Node.js; chỉ AuditFallbackProcessor dùng RedisService (ioredis).' },
+      { q: 'Mất Wi-Fi tại máy POS hoặc cảm biến ESP32 có làm mất dữ liệu Redis không?', opts: ['Có, xóa sau 10 giây', 'Có, Redis nằm trên trình duyệt', 'Không, Redis chạy nội bộ trong Docker trên VPS', 'Chỉ mất nếu dùng 4G'], ans: 2, exp: 'Client mất Wi-Fi chỉ gián đoạn kết nối. ESP32 tự lưu Flash cục bộ và gửi bù batch qua processBatchRecords() khi có mạng lại.' },
+      { q: 'Restart container api-gateway trên Production thì ai_terms & po_inspection hiện tại ra sao?', opts: ['Vẫn còn nguyên trong Redis', 'Mất 100% vì CACHE_MANAGER đang dùng RAM Node.js', 'Tự chuyển sang logs/audit-critical.log', 'Tự backup sang MongoDB'], ans: 1, exp: 'Dù comment ghi “tồn tại qua restart”, do thiếu Redis store nên toàn bộ CACHE_MANAGER bay hơi khi api-gateway restart.' },
+      { q: 'Nếu VPS sập điện đột ngột (cấu hình Prod hiện tại), Redis có thể mất tối đa bao nhiêu dữ liệu?', opts: ['0 giây (AOF always)', 'Tối đa ~60 giây cuối (chỉ RDB --save 60 1, chưa AOF)', 'Mất 100% vì không volume', 'Mất 24 giờ'], ans: 1, exp: 'Prod có volume redis_data:/data nên giữ được dump.rdb cũ, nhưng chưa bật --appendonly yes nên ghi mới trong 60s cuối bị mất.' },
+      { q: 'Trên máy Dev (docker-compose.yml), thao tác nào xóa trắng 100% dữ liệu Redis?', opts: ['Mở tab ẩn danh', 'docker compose restart redis', 'docker compose down && docker compose up -d (thiếu volume)', 'Gọi GET /health/ready'], ans: 2, exp: 'docker-compose.yml chưa mount volume cho service redis nên tạo lại container là /data trống hoàn toàn.' },
+      { q: 'Tại sao cacheManager.set(key, campaign, 300) ở marketing-campaign.controller.ts:191 ít khi Hit?', opts: ['Redis bị khóa đọc', 'cache-manager v5 tính TTL theo mili-giây (300ms = 0,3 giây!)', 'Key sai cú pháp', 'Campaign luôn rỗng'], ans: 1, exp: 'Muốn lưu 5 phút trong cache-manager v5 phải truyền 300 * 1000 (300000 ms).' },
+      { q: 'Vì sao WDP301 đặt --maxmemory 64mb thấp hơn limit container 128m?', opts: ['Vì Redis 7 cấm dùng quá 64MB', 'Để chừa RAM cho jemalloc, buffer mạng và Copy-on-Write (CoW) khi fork() chụp dump.rdb', 'Để nhường RAM cho frontend React', 'Vì 64MB là giới hạn của Docker Compose'], ans: 1, exp: 'Khi chụp snapshot RDB bằng fork(), các trang RAM bị ghi đè sẽ nhân đôi qua cơ chế Copy-on-Write. Chừa khoảng trống giúp tránh Linux OOM Kill container.' }
+    ];
+    let qIdx = 0;
+    let qCorrect = 0;
+    const qAnswers = {};
+
+    function renderQuiz() {
+      const item = QUIZ[qIdx];
+      document.getElementById('qCounter').textContent = `Câu ${qIdx + 1} / ${QUIZ.length}`;
+      document.getElementById('qTitle').textContent = item.q;
+      document.getElementById('qDots').innerHTML = QUIZ.map((_, i) => {
+        const cls = i === qIdx ? 'active' : (qAnswers[i] === undefined ? '' : (qAnswers[i] === QUIZ[i].ans ? 'right' : 'wrong'));
+        return `<button type="button" class="dot ${cls}" data-dot="${i}">${i + 1}</button>`;
+      }).join('');
+      const picked = qAnswers[qIdx];
+      document.getElementById('qOpts').innerHTML = item.opts.map((opt, oi) => {
+        let cls = 'quiz-opt';
+        if (picked !== undefined) {
+          if (oi === item.ans) cls += ' correct';
+          else if (oi === picked) cls += ' wrong';
+        }
+        return `<button type="button" class="${cls}" data-oi="${oi}" ${picked !== undefined ? 'disabled' : ''}>${String.fromCharCode(65 + oi)}. ${opt}</button>`;
+      }).join('');
+      const expEl = document.getElementById('qExplain');
+      if (picked !== undefined) {
+        expEl.style.display = 'block';
+        expEl.innerHTML = `<strong>Giải thích:</strong> ${item.exp}`;
+      } else {
+        expEl.style.display = 'none';
+      }
+      document.getElementById('qPrev').disabled = qIdx === 0;
+      document.getElementById('qNext').disabled = qIdx === QUIZ.length - 1;
+      document.getElementById('quizScore').textContent = `Điểm Quiz: ${qCorrect} / ${QUIZ.length}`;
+    }
+
+    document.getElementById('qOpts').addEventListener('click', (e) => {
+      const btn = e.target.closest('.quiz-opt');
+      if (!btn || qAnswers[qIdx] !== undefined) return;
+      const oi = Number(btn.dataset.oi);
+      qAnswers[qIdx] = oi;
+      if (oi === QUIZ[qIdx].ans) qCorrect++;
+      renderQuiz();
+    });
+    document.getElementById('qDots').addEventListener('click', (e) => {
+      const dot = e.target.closest('[data-dot]');
+      if (!dot) return;
+      qIdx = Number(dot.dataset.dot);
+      renderQuiz();
+    });
+    document.getElementById('qPrev').addEventListener('click', () => { if (qIdx > 0) { qIdx--; renderQuiz(); } });
+    document.getElementById('qNext').addEventListener('click', () => { if (qIdx < QUIZ.length - 1) { qIdx++; renderQuiz(); } });
+    document.getElementById('qReset').addEventListener('click', () => {
+      qIdx = 0; qCorrect = 0;
+      Object.keys(qAnswers).forEach((k) => delete qAnswers[k]);
+      renderQuiz();
+    });
+    renderQuiz();
+
+    // Khởi tạo slide đầu tiên
+    goToSlide(0);
+  </script>
+</body>
+</html>

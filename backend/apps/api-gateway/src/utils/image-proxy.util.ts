@@ -53,13 +53,18 @@ export const RATE_LIMIT_PER_MINUTE = 60;
 export function isPrivateOrReservedHost(hostname: string): boolean {
   const host = hostname.toLowerCase().trim();
 
-  // Kiểm tra hostname cục bộ
+  // Kiểm tra hostname cục bộ & IPv6 nội bộ/loopback/mapped IPv4
   if (
     host === 'localhost' ||
     host === '127.0.0.1' ||
     host === '0.0.0.0' ||
     host === '::1' ||
-    host === '[::1]'
+    host === '[::1]' ||
+    host.startsWith('[::ffff:') ||
+    host.startsWith('::ffff:') ||
+    host.startsWith('[fc') ||
+    host.startsWith('[fd') ||
+    host.startsWith('[fe80:')
   ) {
     return true;
   }
