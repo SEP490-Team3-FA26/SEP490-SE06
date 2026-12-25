@@ -17,6 +17,8 @@ import {
 import { ClientKafka, RpcException } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { CreateOrderDto, CreatePayOSLinkDto } from '../dto/create-order.dto';
 import {
@@ -78,8 +80,24 @@ export class OrderController implements OnModuleInit {
       }
     }
 
-    if (data.type === 'PRESCRIPTION' && !req.user?.sub) {
-      throw new RpcException({ message: 'Chỉ dược sĩ đã đăng nhập mới được tạo đơn kê đơn', statusCode: 403 });
+    // Chặn khách vãng lai/user thường giả mạo đơn tại quầy (RETAIL/WHOLESALE) hoặc trả tiền mặt để trừ kho trực tiếp
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    const isOrderStaff = ['pharmacist', 'admin', 'director', 'head_branch', 'branch', 'warehouse'].includes(callerRole);
+    if (!isOrderStaff) {
+      if (data.type === 'PRESCRIPTION') {
+        throw new ForbiddenException('Chỉ dược sĩ/quản trị viên đã đăng nhập mới được tạo đơn kê đơn');
+      }
+      if (data.type && data.type !== 'ONLINE') {
+        throw new ForbiddenException('Khách hàng chỉ được phép tạo đơn đặt mua trực tuyến (ONLINE)');
+      }
+      if (data.paymentMethod && data.paymentMethod !== 'QR_PAY') {
+        throw new ForbiddenException('Đơn đặt mua trực tuyến bắt buộc thanh toán qua PayOS (QR_PAY)');
+      }
+      data.type = 'ONLINE';
+      data.paymentMethod = 'QR_PAY';
+    }
+    if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(callerRole)) {
+      throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }
     if (req.user) {
       const isStaff = ['pharmacist', 'admin', 'director', 'warehouse'].includes(req.user.role);
@@ -115,11 +133,27 @@ export class OrderController implements OnModuleInit {
   }
 
   @Get('check/:orderCode')
-  @ApiOperation({ summary: 'Kiểm tra trạng thái thanh toán đơn hàng tức thời' })
-  async checkOrderPayment(@Param('orderCode') orderCode: string) {
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Kiểm tra trạng thái thanh toán đơn hàng tức thời (tự che thông tin cá nhân nếu chưa đăng nhập)' })
+  async checkOrderPayment(@Param('orderCode') orderCode: string, @Req() req?: any) {
     const result: any = await sendKafkaMessage(this.orderClient, 'orders.check', { orderCode: Number(orderCode) });
     if (result?.success || result?.status === 'PAID') {
       await this.clearMedicineCache();
+    }
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist'].includes(role);
+    const order = result?.order;
+    const isOwner = Boolean(req?.user?.sub && order?.userId && String(order.userId) === String(req.user.sub));
+    if (order && !isStaff && !isOwner) {
+      const safeOrder = { ...(order._doc || order) };
+      if (typeof safeOrder.patientPhone === 'string' && safeOrder.patientPhone.length >= 4) {
+        safeOrder.patientPhone = `***${safeOrder.patientPhone.slice(-3)}`;
+      }
+      if (typeof safeOrder.patientName === 'string' && safeOrder.patientName.trim()) {
+        safeOrder.patientName = `${safeOrder.patientName.trim().slice(0, 1)}***`;
+      }
+      delete safeOrder.shippingAddress;
+      return { ...result, order: safeOrder };
     }
     return result;
   }
@@ -141,7 +175,8 @@ export class OrderController implements OnModuleInit {
   // 2. POS EMERGENCY OVERRIDE (DƯỢC SĨ XÁC NHẬN KHẨN CẤP KHI MẤT MẠNG)
   // =========================================================================
   @Post('reconciliation/override')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Dược sĩ xác nhận thanh toán khẩn cấp tại quầy khi mạng đối tác gặp sự cố' })
   async manualOverridePayment(@Body() body: ManualOverridePaymentDto, @Req() req: any) {
     const cashierId = req.user?.sub || req.user?.id || 'POS-CASHIER';
@@ -158,7 +193,8 @@ export class OrderController implements OnModuleInit {
   // 3. KẾ TOÁN: TRUY VẤN DANH SÁCH CHÊNH LỆCH ĐỐI SOÁT
   // =========================================================================
   @Get('reconciliation/discrepancies')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Lấy danh sách các đơn hàng sai lệch đối soát (Thừa, Thiếu, Khẩn cấp, Mồ côi)' })
   async getReconciliationDiscrepancies(@Query() query: ReconciliationQueryDto) {
     return await sendKafkaMessage(this.orderClient, 'orders.reconciliation.get_discrepancies', query);
@@ -168,7 +204,8 @@ export class OrderController implements OnModuleInit {
   // 4. BAN GIÁM ĐỐC / KẾ TOÁN: BÁO CÁO TỔNG QUAN ĐỐI SOÁT
   // =========================================================================
   @Get('reconciliation/summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo tỷ lệ khớp và tổng hợp dòng tiền đối soát theo chi nhánh' })
   async getReconciliationSummary(@Query() query: ReconciliationQueryDto) {
     return await sendKafkaMessage(this.orderClient, 'orders.reconciliation.summary', query);
@@ -178,7 +215,8 @@ export class OrderController implements OnModuleInit {
   // 5. KẾ TOÁN: XỬ LÝ BIÊN BẢN CHÊNH LỆCH
   // =========================================================================
   @Patch('reconciliation/:id/resolve')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Kế toán xử lý giải trình và khép lại biên bản sai lệch đối soát' })
   async resolveDiscrepancy(
     @Param('id') id: string,
@@ -195,7 +233,9 @@ export class OrderController implements OnModuleInit {
 
   @Get('payos-callback')
   async payosCallback(@Query() query: any, @Res() res: any) {
-    const orderCode = query.orderCode;
+    // Chỉ chấp nhận orderCode dạng số để chống reflected XSS khi render HTML và redirect deep link
+    const rawOrderCode = String(query.orderCode ?? '').trim();
+    const orderCode = /^\d{1,20}$/.test(rawOrderCode) ? rawOrderCode : '';
     let isSuccess = false;
     let message = 'Đang kiểm tra trạng thái thanh toán...';
 
@@ -272,8 +312,21 @@ export class OrderController implements OnModuleInit {
       }
     }
 
-    if (data.type === 'PRESCRIPTION' && !req.user?.sub) {
-      throw new RpcException({ message: 'Chỉ dược sĩ đã đăng nhập mới được tạo đơn kê đơn', statusCode: 403 });
+    // Kiểm tra quyền tạo đơn kê đơn và ngăn khách thường tạo đơn tại quầy
+    const linkCallerRole = String(req.user?.role || '').toLowerCase();
+    const isLinkStaff = ['pharmacist', 'admin', 'director', 'head_branch', 'branch', 'warehouse'].includes(linkCallerRole);
+    if (!isLinkStaff) {
+      if (data.type === 'PRESCRIPTION') {
+        throw new ForbiddenException('Chỉ dược sĩ/quản trị viên đã đăng nhập mới được tạo đơn kê đơn');
+      }
+      if (data.type && data.type !== 'ONLINE') {
+        throw new ForbiddenException('Khách hàng chỉ được phép tạo link thanh toán cho đơn ONLINE');
+      }
+      data.type = 'ONLINE';
+      data.branchId = 'CENTRAL_WH';
+    }
+    if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(linkCallerRole)) {
+      throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }
     if (req.user) {
       const isStaff = ['pharmacist', 'admin', 'director', 'warehouse'].includes(req.user.role);
@@ -298,7 +351,8 @@ export class OrderController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Danh sách đơn hàng (Phân trang chống tràn tải Kafka)' })
   async listOrders(
     @Query('page') page?: string,
@@ -330,7 +384,13 @@ export class OrderController implements OnModuleInit {
     }
 
     const fullName = req.user?.fullName || '';
-    const userPhone = phone || req.user?.phone || '';
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist'].includes(callerRole);
+    // Chống IDOR: khách hàng thường không được tự truyền SĐT người khác để xem trộm đơn hàng
+    if (!isStaff && phone && String(phone).trim() && String(phone).trim() !== String(req.user?.phone || '').trim()) {
+      throw new ForbiddenException('Bạn không có quyền xem đơn hàng của số điện thoại khác.');
+    }
+    const userPhone = isStaff ? (phone || req.user?.phone || '') : (req.user?.phone || '');
     const cacheKey = 'orders:my:' + userId + ':' + userPhone;
 
     // Kiểm tra Cache Redis trước (Cache Hit)

@@ -1,4 +1,4 @@
-﻿// product-review.controller.spec.ts - Bộ kiểm thử đơn vị cho API Gateway ProductReviewController (UC-77)
+// product-review.controller.spec.ts - Bộ kiểm thử đơn vị cho API Gateway ProductReviewController (UC-77)
 // Tuân thủ Test-Coupled Mandate & phân loại 3 nhóm giá trị chuẩn
 
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
@@ -216,7 +216,7 @@ describe('ProductReviewController (API Gateway)', () => {
       mockCacheManager.get.mockResolvedValue(null);
       jest.spyOn(kafkaHelper, 'sendKafkaMessage').mockResolvedValue([]);
 
-      const res = await controller.getCustomerReviews('0912345678');
+      const res = await controller.getCustomerReviews('0912345678', { user: { role: 'user', phone: '0912345678' } });
 
       expect(res).toEqual([]);
     });

@@ -10,6 +10,7 @@ import {
   OnModuleInit,
   UseGuards,
   Req,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -17,6 +18,9 @@ import { Cache } from 'cache-manager';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import {
   CreateFeedbackDto,
   ResolveFeedbackDto,
@@ -52,8 +56,9 @@ export class FeedbackController implements OnModuleInit {
   // 1. PUBLIC: Tra cứu thông tin đơn hàng từ mã QR hóa đơn để mở Form Đánh Giá
   // =========================================================================
   @Get('lookup/:orderCode')
-  @ApiOperation({ summary: 'Tra cứu thông tin đơn hàng từ mã QR trên hóa đơn' })
-  async lookupOrderForFeedback(@Param('orderCode') orderCode: string) {
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Tra cứu thông tin đơn hàng từ mã QR trên hóa đơn (tự che SĐT/tên nếu chưa đăng nhập)' })
+  async lookupOrderForFeedback(@Param('orderCode') orderCode: string, @Req() req?: any) {
     let orderInfo: any = null;
     try {
       const numCode = Number(orderCode);
@@ -65,12 +70,20 @@ export class FeedbackController implements OnModuleInit {
     }
 
     const orderData = orderInfo?.order || orderInfo || {};
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'branch', 'pharmacist'].includes(role);
+    const isOwner = Boolean(req?.user?.sub && orderData.userId && String(orderData.userId) === String(req.user.sub));
+    const rawPhone = String(orderData.patientPhone || orderData.phone || '');
+    const rawName = String(orderData.patientName || orderData.customerName || '');
+    const maskedPhone = (!isStaff && !isOwner && rawPhone.length >= 4) ? `***${rawPhone.slice(-3)}` : rawPhone;
+    const maskedName = (!isStaff && !isOwner && rawName.trim()) ? `${rawName.trim().slice(0, 1)}***` : rawName;
+
     return {
       orderCode,
       branchId: orderData.branchId || 'BR-001',
       branchName: orderData.branchName || 'Chi nhánh ABC Pharmacy',
-      customerPhone: orderData.patientPhone || orderData.phone || '',
-      customerName: orderData.patientName || orderData.customerName || '',
+      customerPhone: maskedPhone,
+      customerName: maskedName,
       pharmacistName: orderData.pharmacistName || orderData.staffName || 'Dược sĩ phụ trách',
       totalAmount: orderData.totalAmount || 0,
       createdAt: orderData.createdAt || new Date(),
@@ -90,8 +103,14 @@ export class FeedbackController implements OnModuleInit {
   }
 
   @Get('customer/:phone')
-  @ApiOperation({ summary: 'Lấy danh sách phản hồi của khách hàng theo số điện thoại' })
-  async getFeedbacksByCustomerPhone(@Param('phone') phone: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Lấy danh sách phản hồi của khách hàng theo số điện thoại (yêu cầu đăng nhập đúng chủ SĐT hoặc nhân sự)' })
+  async getFeedbacksByCustomerPhone(@Param('phone') phone: string, @Req() req: any) {
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'branch', 'pharmacist'].includes(role);
+    if (!isStaff && String(req?.user?.phone || '') !== String(phone || '')) {
+      throw new ForbiddenException('Bạn không có quyền xem phản hồi của số điện thoại khác.');
+    }
     return await sendKafkaMessage(this.userClient, 'user.feedback.get_by_customer', { customerPhone: phone });
   }
 
@@ -99,7 +118,8 @@ export class FeedbackController implements OnModuleInit {
   // 3. TRƯỞNG CHI NHÁNH / ADMIN: Lấy danh sách phản hồi & CSAT của chi nhánh
   // =========================================================================
   @Get('branch/:branchId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy danh sách phản hồi & CSAT của chi nhánh' })
   async getFeedbacksByBranch(
     @Param('branchId') branchId: string,
@@ -118,7 +138,8 @@ export class FeedbackController implements OnModuleInit {
   // 4. TRƯỞNG CHI NHÁNH: Đóng phiếu xử lý khiếu nại (1-2 sao) trong SLA 24h
   // =========================================================================
   @Patch(':id/resolve')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Trưởng chi nhánh cập nhật biên bản giải quyết khiếu nại' })
   async resolveFeedback(
     @Param('id') id: string,
@@ -143,7 +164,8 @@ export class FeedbackController implements OnModuleInit {
   // 5. ADMIN / BAN GIÁM ĐỐC: Báo cáo xếp hạng CSAT toàn chuỗi (Redis Cache-Aside)
   // =========================================================================
   @Get('analytics/chain-summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo xếp hạng mức độ hài lòng CSAT toàn chuỗi (Redis Cache)' })
   async getChainFeedbackSummary() {
     // 1. Kiểm tra cache
@@ -164,7 +186,8 @@ export class FeedbackController implements OnModuleInit {
   // 6. BÁO CÁO HIỆU SUẤT DƯỢC SĨ BÁN HÀNG: Top 5* & Cảnh báo 1-2*
   // =========================================================================
   @Get('analytics/staff-performance')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo hiệu suất nhân viên bán hàng: Top 5 sao & nhân viên có tỷ lệ 1-2 sao' })
   async getStaffPerformance(
     @Query('branchId') branchId?: string,
@@ -182,7 +205,8 @@ export class FeedbackController implements OnModuleInit {
   // 7. BÁO CÁO HIỆU SUẤT TỪNG CHI NHÁNH & CHẤT LƯỢNG PHỤC VỤ (Kèm dữ liệu mua bán)
   // =========================================================================
   @Get('analytics/branch-performance')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo hiệu suất từng chi nhánh: Xếp hạng chất lượng phục vụ tốt/xấu kèm dữ liệu mua bán' })
   async getBranchPerformance(
     @Query('branchId') branchId?: string,

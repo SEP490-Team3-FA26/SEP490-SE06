@@ -47,7 +47,8 @@ export class VoucherController implements OnModuleInit {
 
   // Thiết lập quy tắc Voucher theo điều kiện (Mua X tặng Y)
   @Post('advanced-rules')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'marketing', 'director')
   @AuditLogAction({
     actionCode: 'VOUCHER_ADVANCED_RULES_CREATE',
     actionName: 'Thiết lập quy tắc Voucher nâng cao (Mua X tặng Y)',

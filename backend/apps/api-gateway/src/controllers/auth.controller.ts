@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   HttpException,
+  ForbiddenException,
   UseGuards,
   Request,
   Req,
@@ -158,8 +159,12 @@ export class AuthController implements OnModuleInit {
   // ============================================================
   @Post('demo-token')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Tạo token JWT giả lập cho demo/test' })
+  @ApiOperation({ summary: 'Tạo token JWT giả lập cho demo/test (chỉ cho phép ở môi trường dev khi bật cờ ENABLE_DEMO_TOKEN=true)' })
   async demoToken(@Body('role') roleStr: string) {
+    // Khóa chặt cửa hậu phát token giả lập: tuyệt đối không cho phép ở production hoặc khi chưa bật cờ rõ ràng
+    if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEMO_TOKEN !== 'true') {
+      throw new ForbiddenException('Endpoint demo-token đã bị vô hiệu hóa vì lý do bảo mật.');
+    }
     const mockUserId = '65f01234567890abcdef1234';
     const role = roleStr?.toLowerCase() || 'customer';
     
