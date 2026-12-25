@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { PurchaseOrderController } from './purchase-order.controller';
 import { PrescriptionController } from './prescription.controller';
@@ -19,6 +19,11 @@ import { SalesController } from './sales.controller';
 import { GoodsReceiptController } from './goods-receipt.controller';
 import { ReportController } from './report.controller';
 import { PricingGatewayController } from './pricing.controller';
+import { VoucherController } from './voucher.controller';
+import { UserController } from './user.controller';
+import { FinanceController } from './finance.controller';
+import { MedicineController } from './medicine.controller';
+import { NotificationController } from '../notification/notification.controller';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { HttpStatus } from '@nestjs/common';
@@ -214,6 +219,105 @@ describe('API Gateway P0/P1 Auth Hardening', () => {
       expect(anonRes.order.patientPhone).toBe('***321');
       expect(anonRes.order.patientName).toBe('T***');
       expect(anonRes.order.shippingAddress).toBeUndefined();
+    });
+
+    it('[Abnormal Values] POST /orders chặn khách vãng lai tạo đơn RETAIL/CASH và chặn user thường tạo đơn PRESCRIPTION', async () => {
+      const ctrl = new OrderController({ send: jest.fn().mockReturnValue(of({ success: true })) } as any, {} as any);
+      await expect(
+        ctrl.createOrder({ type: 'RETAIL', paymentMethod: 'CASH', items: [] } as any, {}),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        ctrl.createOrder({ type: 'ONLINE', paymentMethod: 'CASH', items: [] } as any, {}),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        ctrl.createOrder({ type: 'PRESCRIPTION', paymentMethod: 'QR_PAY', items: [] } as any, { user: { sub: 'u1', role: 'user' } }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('[Abnormal Values] GET /orders/my-orders chặn khách hàng A truyền SĐT khách hàng B (IDOR)', async () => {
+      const ctrl = new OrderController({ send: jest.fn() } as any, {} as any);
+      await expect(
+        ctrl.getMyOrders({ user: { sub: 'u1', role: 'user', phone: '0911111111' } }, '0999999999'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('[Normal Values] GET /orders, voucher advanced-rules, và user audit-logs/rfm đều có RolesGuard', () => {
+      expect(Reflect.getMetadata('__guards__', OrderController.prototype.listOrders))
+        .toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      expect(Reflect.getMetadata('__guards__', VoucherController.prototype.createAdvancedRules))
+        .toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      for (const method of [
+        UserController.prototype.getAuditLogs,
+        UserController.prototype.exportAuditLogs,
+        UserController.prototype.getCustomerRFM,
+        UserController.prototype.recalculateRFM,
+        UserController.prototype.getAtRiskCustomers,
+      ]) {
+        expect(Reflect.getMetadata('__guards__', method)).toEqual(expect.arrayContaining([RolesGuard]));
+      }
+    });
+
+    it('[Normal Values] đợt rà soát cuối: finance, feedback nội bộ, medicine báo cáo/ghi, PO ghi, sensor đọc, test-push đều có RolesGuard', () => {
+      for (const method of [
+        FinanceController.prototype.getExpenses,
+        FinanceController.prototype.getCashFlowSummary,
+        FinanceController.prototype.getDailySummary,
+        FinanceController.prototype.getPaymentVouchers,
+        FeedbackController.prototype.getFeedbacksByBranch,
+        FeedbackController.prototype.resolveFeedback,
+        FeedbackController.prototype.getChainFeedbackSummary,
+        FeedbackController.prototype.getStaffPerformance,
+        FeedbackController.prototype.getBranchPerformance,
+        MedicineController.prototype.getStats,
+        MedicineController.prototype.getExpirationReport,
+        MedicineController.prototype.getLowStockReport,
+        MedicineController.prototype.getMedicinesDropdown,
+        MedicineController.prototype.getSafeStockChain,
+        MedicineController.prototype.getAnomalyDetection,
+        MedicineController.prototype.generateBarcode,
+        MedicineController.prototype.updateMedicineStatus,
+        MedicineController.prototype.updateMedicinePriceTiers,
+        PurchaseOrderController.prototype.createAutoRoutedPurchaseOrders,
+        PurchaseOrderController.prototype.approveAndPayPurchaseOrder,
+        PurchaseOrderController.prototype.rejectPurchaseOrderDelivery,
+        PurchaseOrderController.prototype.markPurchaseOrderArrived,
+        PurchaseOrderController.prototype.receivePurchaseOrder,
+        SensorController.prototype.getLatest,
+        SensorController.prototype.getHistory,
+        SensorController.prototype.getStations,
+      ]) {
+        expect(Reflect.getMetadata('__guards__', method)).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      }
+      expect(Reflect.getMetadata('__guards__', NotificationController.prototype.testPush))
+        .toEqual(expect.arrayContaining([RolesGuard]));
+    });
+
+    it('[Abnormal Values] chặn IDOR loyalty/lookup, path traversal tải audit-log và reflected XSS payos-callback', async () => {
+      const userCtrl = new UserController({ send: jest.fn().mockReturnValue(of({ points: 10 })) } as any, {} as any);
+      await expect(
+        userCtrl.lookupLoyalty({ user: { role: 'user', phone: '0911111111' }, query: { phone: '0999999999' } }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        userCtrl.downloadAuditLog('../../.env', { setHeader: jest.fn() }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const sendHtml = jest.fn();
+      const orderCtrl = new OrderController({ send: jest.fn() } as any, {} as any);
+      await orderCtrl.payosCallback(
+        { orderCode: '1<script>alert(1)</script>' },
+        { type: jest.fn().mockReturnValue({ send: sendHtml }) },
+      );
+      expect(sendHtml.mock.calls[0][0]).not.toContain('<script>alert(1)</script>');
+    });
+
+    it('[Abnormal Values] DELETE notification chặn xóa thông báo không thuộc phòng/quyền của người dùng', async () => {
+      const notifCtrl = new NotificationController(
+        { deleteForUser: jest.fn().mockResolvedValue(null) } as any,
+        {} as any,
+      );
+      await expect(
+        notifCtrl.deleteNotification('notif-123', { user: { role: 'user', branchId: undefined } }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 

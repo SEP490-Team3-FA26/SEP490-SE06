@@ -80,8 +80,24 @@ export class OrderController implements OnModuleInit {
       }
     }
 
-    if (data.type === 'PRESCRIPTION' && !req.user?.sub) {
-      throw new RpcException({ message: 'Chỉ dược sĩ đã đăng nhập mới được tạo đơn kê đơn', statusCode: 403 });
+    // Chặn khách vãng lai/user thường giả mạo đơn tại quầy (RETAIL/WHOLESALE) hoặc trả tiền mặt để trừ kho trực tiếp
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    const isOrderStaff = ['pharmacist', 'admin', 'director', 'head_branch', 'branch', 'warehouse'].includes(callerRole);
+    if (!isOrderStaff) {
+      if (data.type === 'PRESCRIPTION') {
+        throw new ForbiddenException('Chỉ dược sĩ/quản trị viên đã đăng nhập mới được tạo đơn kê đơn');
+      }
+      if (data.type && data.type !== 'ONLINE') {
+        throw new ForbiddenException('Khách hàng chỉ được phép tạo đơn đặt mua trực tuyến (ONLINE)');
+      }
+      if (data.paymentMethod && data.paymentMethod !== 'QR_PAY') {
+        throw new ForbiddenException('Đơn đặt mua trực tuyến bắt buộc thanh toán qua PayOS (QR_PAY)');
+      }
+      data.type = 'ONLINE';
+      data.paymentMethod = 'QR_PAY';
+    }
+    if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(callerRole)) {
+      throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }
     if (req.user) {
       const isStaff = ['pharmacist', 'admin', 'director', 'warehouse'].includes(req.user.role);
@@ -217,7 +233,9 @@ export class OrderController implements OnModuleInit {
 
   @Get('payos-callback')
   async payosCallback(@Query() query: any, @Res() res: any) {
-    const orderCode = query.orderCode;
+    // Chỉ chấp nhận orderCode dạng số để chống reflected XSS khi render HTML và redirect deep link
+    const rawOrderCode = String(query.orderCode ?? '').trim();
+    const orderCode = /^\d{1,20}$/.test(rawOrderCode) ? rawOrderCode : '';
     let isSuccess = false;
     let message = 'Đang kiểm tra trạng thái thanh toán...';
 
@@ -294,8 +312,21 @@ export class OrderController implements OnModuleInit {
       }
     }
 
-    if (data.type === 'PRESCRIPTION' && !req.user?.sub) {
-      throw new RpcException({ message: 'Chỉ dược sĩ đã đăng nhập mới được tạo đơn kê đơn', statusCode: 403 });
+    // Kiểm tra quyền tạo đơn kê đơn và ngăn khách thường tạo đơn tại quầy
+    const linkCallerRole = String(req.user?.role || '').toLowerCase();
+    const isLinkStaff = ['pharmacist', 'admin', 'director', 'head_branch', 'branch', 'warehouse'].includes(linkCallerRole);
+    if (!isLinkStaff) {
+      if (data.type === 'PRESCRIPTION') {
+        throw new ForbiddenException('Chỉ dược sĩ/quản trị viên đã đăng nhập mới được tạo đơn kê đơn');
+      }
+      if (data.type && data.type !== 'ONLINE') {
+        throw new ForbiddenException('Khách hàng chỉ được phép tạo link thanh toán cho đơn ONLINE');
+      }
+      data.type = 'ONLINE';
+      data.branchId = 'CENTRAL_WH';
+    }
+    if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(linkCallerRole)) {
+      throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }
     if (req.user) {
       const isStaff = ['pharmacist', 'admin', 'director', 'warehouse'].includes(req.user.role);
@@ -320,7 +351,8 @@ export class OrderController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Danh sách đơn hàng (Phân trang chống tràn tải Kafka)' })
   async listOrders(
     @Query('page') page?: string,
@@ -352,7 +384,13 @@ export class OrderController implements OnModuleInit {
     }
 
     const fullName = req.user?.fullName || '';
-    const userPhone = phone || req.user?.phone || '';
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist'].includes(callerRole);
+    // Chống IDOR: khách hàng thường không được tự truyền SĐT người khác để xem trộm đơn hàng
+    if (!isStaff && phone && String(phone).trim() && String(phone).trim() !== String(req.user?.phone || '').trim()) {
+      throw new ForbiddenException('Bạn không có quyền xem đơn hàng của số điện thoại khác.');
+    }
+    const userPhone = isStaff ? (phone || req.user?.phone || '') : (req.user?.phone || '');
     const cacheKey = 'orders:my:' + userId + ':' + userPhone;
 
     // Kiểm tra Cache Redis trước (Cache Hit)

@@ -26,6 +26,8 @@ import { SensorIngestDto } from '../dto/sensor-telemetry.dto';
 import { PushNotificationService } from '../notification/push-notification.service';
 import { NotificationService } from '../notification/notification.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 
 @ApiTags('IoT Telemetry Sensor')
 @Controller(['api/sensor', 'api/sensors'])
@@ -575,7 +577,8 @@ export class SensorController implements OnModuleInit {
   // API TRUY VẤN DÀNH CHO DASHBOARD FRONTEND (YÊU CẦU ĐĂNG NHẬP RBAC)
   // =========================================================================
   @Get(['latest', 'telemetry'])
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy chỉ số quan trắc mới nhất của trạm cảm biến' })
   async getLatest(@Query('deviceId') deviceId?: string) {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_latest', {
@@ -584,7 +587,8 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('history')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy dữ liệu chuỗi thời gian lịch sử (5m, 1h, 24h, 7d hoặc theo khoảng thời gian quá khứ)' })
   async getHistory(
     @Query('deviceId') deviceId?: string,
@@ -601,7 +605,8 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('stations')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Danh sách các trạm quan trắc IoT trong hệ thống' })
   async getStations() {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_stations', {});

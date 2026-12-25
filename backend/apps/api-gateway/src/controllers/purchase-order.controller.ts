@@ -31,7 +31,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post('auto-route')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager')
   @AuditLogAction({
     actionCode: 'PO_AUTO_ROUTE',
     actionName: 'Tạo đơn đặt hàng NCC tự động',
@@ -101,7 +102,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post('approve-pay')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch')
   @AuditLogAction({
     actionCode: 'PO_APPROVE_PAY',
     actionName: 'Phê duyệt và thanh toán đơn đặt hàng',
@@ -122,7 +124,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post('reject-delivery')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager')
   @AuditLogAction({
     actionCode: 'PO_REJECT_DELIVERY',
     actionName: 'Từ chối nhận hàng đơn đặt hàng',
@@ -171,7 +174,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post(':id/mark-arrived')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff')
   @AuditLogAction({
     actionCode: 'PO_MARK_ARRIVED',
     actionName: 'Xác nhận xe hàng đơn PO đã đến kho (Gate-in)',
@@ -200,7 +204,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post(':id/receive')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff')
   async receivePurchaseOrder(@Param('id') id: string, @Body() data: ReceivePoDto) {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.po.receive', {
       id,

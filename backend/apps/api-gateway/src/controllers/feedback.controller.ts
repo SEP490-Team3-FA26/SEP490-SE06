@@ -19,6 +19,8 @@ import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import {
   CreateFeedbackDto,
   ResolveFeedbackDto,
@@ -116,7 +118,8 @@ export class FeedbackController implements OnModuleInit {
   // 3. TRƯỞNG CHI NHÁNH / ADMIN: Lấy danh sách phản hồi & CSAT của chi nhánh
   // =========================================================================
   @Get('branch/:branchId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy danh sách phản hồi & CSAT của chi nhánh' })
   async getFeedbacksByBranch(
     @Param('branchId') branchId: string,
@@ -135,7 +138,8 @@ export class FeedbackController implements OnModuleInit {
   // 4. TRƯỞNG CHI NHÁNH: Đóng phiếu xử lý khiếu nại (1-2 sao) trong SLA 24h
   // =========================================================================
   @Patch(':id/resolve')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Trưởng chi nhánh cập nhật biên bản giải quyết khiếu nại' })
   async resolveFeedback(
     @Param('id') id: string,
@@ -160,7 +164,8 @@ export class FeedbackController implements OnModuleInit {
   // 5. ADMIN / BAN GIÁM ĐỐC: Báo cáo xếp hạng CSAT toàn chuỗi (Redis Cache-Aside)
   // =========================================================================
   @Get('analytics/chain-summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo xếp hạng mức độ hài lòng CSAT toàn chuỗi (Redis Cache)' })
   async getChainFeedbackSummary() {
     // 1. Kiểm tra cache
@@ -181,7 +186,8 @@ export class FeedbackController implements OnModuleInit {
   // 6. BÁO CÁO HIỆU SUẤT DƯỢC SĨ BÁN HÀNG: Top 5* & Cảnh báo 1-2*
   // =========================================================================
   @Get('analytics/staff-performance')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo hiệu suất nhân viên bán hàng: Top 5 sao & nhân viên có tỷ lệ 1-2 sao' })
   async getStaffPerformance(
     @Query('branchId') branchId?: string,
@@ -199,7 +205,8 @@ export class FeedbackController implements OnModuleInit {
   // 7. BÁO CÁO HIỆU SUẤT TỪNG CHI NHÁNH & CHẤT LƯỢNG PHỤC VỤ (Kèm dữ liệu mua bán)
   // =========================================================================
   @Get('analytics/branch-performance')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo hiệu suất từng chi nhánh: Xếp hạng chất lượng phục vụ tốt/xấu kèm dữ liệu mua bán' })
   async getBranchPerformance(
     @Query('branchId') branchId?: string,
