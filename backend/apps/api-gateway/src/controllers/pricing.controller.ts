@@ -11,7 +11,8 @@ import { UpsertBranchPriceDto, BulkUpsertBranchPriceDto, CopyPriceListDto, SyncA
 @ApiTags('💰 Pricing')
 @ApiBearerAuth()
 @Controller('api/pricing')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
 export class PricingGatewayController implements OnModuleInit {
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,

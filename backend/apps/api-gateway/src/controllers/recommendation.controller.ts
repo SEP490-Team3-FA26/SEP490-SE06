@@ -9,11 +9,16 @@ import {
   HttpStatus,
   HttpCode,
   Optional,
+  Req,
+  UseGuards,
+  UnauthorizedException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { ClientKafka } from "@nestjs/microservices";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
 import { sendKafkaMessage } from "../common/kafka.helper";
+import { OptionalJwtAuthGuard } from "../guards/optional-jwt-auth.guard";
 import { ApiTags, ApiOperation, ApiQuery } from "@nestjs/swagger";
 
 @ApiTags("✨ Recommendations & Search Intent")
@@ -103,19 +108,38 @@ export class RecommendationController {
     return result;
   }
 
+  // Kiểm tra quyền truy cập lịch sử tìm kiếm theo phone/userId (cho phép ẩn danh chỉ khi dùng deviceId)
+  private assertSearchHistoryAccess(req: any, phone?: string, userId?: string) {
+    if (!phone && !userId) return;
+    if (!req?.user) {
+      throw new UnauthorizedException("Vui lòng đăng nhập để truy cập hoặc xóa lịch sử tìm kiếm theo tài khoản/SĐT.");
+    }
+    const role = String(req.user.role || "").toLowerCase();
+    const isStaff = ["admin", "director", "head_branch", "pharmacist", "branch"].includes(role);
+    if (isStaff) return;
+    const reqUserId = String(req.user.sub || req.user.id || "");
+    const reqPhone = String(req.user.phone || "");
+    if ((userId && userId !== reqUserId) || (phone && phone !== reqPhone)) {
+      throw new ForbiddenException("Bạn không có quyền truy cập hoặc xóa lịch sử tìm kiếm của người khác.");
+    }
+  }
+
   // =========================================================================
   // 3. LẤY TỪ KHÓA TÌM KIẾM GẦN ĐÂY
   // =========================================================================
   @Get("recent-searches")
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: "Lấy các từ khóa tìm kiếm gần đây của khách hàng" })
   @ApiQuery({ name: "phone", required: false })
   @ApiQuery({ name: "userId", required: false })
   @ApiQuery({ name: "deviceId", required: false })
   async getRecentSearches(
+    @Req() req: any,
     @Query("phone") phone?: string,
     @Query("userId") userId?: string,
     @Query("deviceId") deviceId?: string,
   ) {
+    this.assertSearchHistoryAccess(req, phone, userId);
     return await sendKafkaMessage(
       this.inventoryClient,
       "inventory.recommendation.recent_searches",
@@ -127,11 +151,14 @@ export class RecommendationController {
   // 4. XÓA LỊCH SỬ TÌM KIẾM (Bảo mật quyền riêng tư cá nhân theo NĐ 13/2023)
   // =========================================================================
   @Delete("recent-searches")
+  @UseGuards(OptionalJwtAuthGuard)
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Xóa lịch sử tìm kiếm cá nhân (Async Kafka Event)" })
   async clearRecentSearches(
+    @Req() req: any,
     @Body() dto: { phone?: string; userId?: string; deviceId?: string },
   ) {
+    this.assertSearchHistoryAccess(req, dto?.phone, dto?.userId);
     this.inventoryClient.emit("recommendation.event.clear_searches", JSON.stringify(dto));
 
     const identifier = dto.phone || dto.userId || dto.deviceId;

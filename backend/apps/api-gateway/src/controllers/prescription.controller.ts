@@ -1111,7 +1111,7 @@ export class PrescriptionController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard)
   async listPrescriptions(
     @Query('limit') limit?: number,
     @Query('page') page?: number,
@@ -1249,7 +1249,7 @@ export class PrescriptionController implements OnModuleInit {
   }
 
   @Get(":code")
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard)
   async getPrescriptionByCode(@Param("code") code: string) {
     return await sendKafkaMessage(
       this.inventoryClient,

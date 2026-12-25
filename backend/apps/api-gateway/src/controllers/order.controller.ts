@@ -17,6 +17,8 @@ import {
 import { ClientKafka, RpcException } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { CreateOrderDto, CreatePayOSLinkDto } from '../dto/create-order.dto';
 import {
@@ -115,11 +117,27 @@ export class OrderController implements OnModuleInit {
   }
 
   @Get('check/:orderCode')
-  @ApiOperation({ summary: 'Kiểm tra trạng thái thanh toán đơn hàng tức thời' })
-  async checkOrderPayment(@Param('orderCode') orderCode: string) {
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Kiểm tra trạng thái thanh toán đơn hàng tức thời (tự che thông tin cá nhân nếu chưa đăng nhập)' })
+  async checkOrderPayment(@Param('orderCode') orderCode: string, @Req() req?: any) {
     const result: any = await sendKafkaMessage(this.orderClient, 'orders.check', { orderCode: Number(orderCode) });
     if (result?.success || result?.status === 'PAID') {
       await this.clearMedicineCache();
+    }
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist'].includes(role);
+    const order = result?.order;
+    const isOwner = Boolean(req?.user?.sub && order?.userId && String(order.userId) === String(req.user.sub));
+    if (order && !isStaff && !isOwner) {
+      const safeOrder = { ...(order._doc || order) };
+      if (typeof safeOrder.patientPhone === 'string' && safeOrder.patientPhone.length >= 4) {
+        safeOrder.patientPhone = `***${safeOrder.patientPhone.slice(-3)}`;
+      }
+      if (typeof safeOrder.patientName === 'string' && safeOrder.patientName.trim()) {
+        safeOrder.patientName = `${safeOrder.patientName.trim().slice(0, 1)}***`;
+      }
+      delete safeOrder.shippingAddress;
+      return { ...result, order: safeOrder };
     }
     return result;
   }
@@ -141,7 +159,8 @@ export class OrderController implements OnModuleInit {
   // 2. POS EMERGENCY OVERRIDE (DƯỢC SĨ XÁC NHẬN KHẨN CẤP KHI MẤT MẠNG)
   // =========================================================================
   @Post('reconciliation/override')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Dược sĩ xác nhận thanh toán khẩn cấp tại quầy khi mạng đối tác gặp sự cố' })
   async manualOverridePayment(@Body() body: ManualOverridePaymentDto, @Req() req: any) {
     const cashierId = req.user?.sub || req.user?.id || 'POS-CASHIER';
@@ -158,7 +177,8 @@ export class OrderController implements OnModuleInit {
   // 3. KẾ TOÁN: TRUY VẤN DANH SÁCH CHÊNH LỆCH ĐỐI SOÁT
   // =========================================================================
   @Get('reconciliation/discrepancies')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Lấy danh sách các đơn hàng sai lệch đối soát (Thừa, Thiếu, Khẩn cấp, Mồ côi)' })
   async getReconciliationDiscrepancies(@Query() query: ReconciliationQueryDto) {
     return await sendKafkaMessage(this.orderClient, 'orders.reconciliation.get_discrepancies', query);
@@ -168,7 +188,8 @@ export class OrderController implements OnModuleInit {
   // 4. BAN GIÁM ĐỐC / KẾ TOÁN: BÁO CÁO TỔNG QUAN ĐỐI SOÁT
   // =========================================================================
   @Get('reconciliation/summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Báo cáo tỷ lệ khớp và tổng hợp dòng tiền đối soát theo chi nhánh' })
   async getReconciliationSummary(@Query() query: ReconciliationQueryDto) {
     return await sendKafkaMessage(this.orderClient, 'orders.reconciliation.summary', query);
@@ -178,7 +199,8 @@ export class OrderController implements OnModuleInit {
   // 5. KẾ TOÁN: XỬ LÝ BIÊN BẢN CHÊNH LỆCH
   // =========================================================================
   @Patch('reconciliation/:id/resolve')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'branch')
   @ApiOperation({ summary: 'Kế toán xử lý giải trình và khép lại biên bản sai lệch đối soát' })
   async resolveDiscrepancy(
     @Param('id') id: string,

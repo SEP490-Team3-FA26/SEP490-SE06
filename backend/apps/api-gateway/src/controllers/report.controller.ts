@@ -36,7 +36,8 @@ import { getInventoryStatsWithCache } from "../common/inventory-stats-cache.help
 
 @ApiTags("📊 Reports")
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager", "branch", "pharmacist")
 @Controller("api/reports")
 export class ReportController implements OnModuleInit {
   constructor(
@@ -631,12 +632,19 @@ export class ReportController implements OnModuleInit {
         console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
       }
 
+      const internalToken =
+        process.env.INTERNAL_SERVICE_TOKEN ||
+        process.env.JWT_SECRET ||
+        "wdp301-super-secret-key-change-in-production";
       const baseUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
       let aiUrl = `${baseUrl}/api/ai/forecast`;
       try {
         const response = await fetch(aiUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Internal-Token": internalToken,
+          },
           signal: AbortSignal.timeout(4000),
           body: JSON.stringify({ dataset: rawDataset || [], periodDays: days }),
         });
@@ -988,13 +996,20 @@ export class ReportController implements OnModuleInit {
       // 4. Gọi Python AI Service để thực hiện dự báo và phân tích
       let aiResult: any = null;
       try {
+        const internalToken =
+          process.env.INTERNAL_SERVICE_TOKEN ||
+          process.env.JWT_SECRET ||
+          "wdp301-super-secret-key-change-in-production";
         const baseUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
         let aiUrl = `${baseUrl}/api/ai/seasonal-analysis`;
         let aiResponse;
         try {
           aiResponse = await fetch(aiUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Internal-Token": internalToken,
+            },
             signal: AbortSignal.timeout(4000),
             body: JSON.stringify({
               dataset: rawDataset || [],
@@ -1007,7 +1022,10 @@ export class ReportController implements OnModuleInit {
           aiUrl = "http://localhost:8000/api/ai/seasonal-analysis";
           aiResponse = await fetch(aiUrl, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Internal-Token": internalToken,
+            },
             signal: AbortSignal.timeout(3000),
             body: JSON.stringify({
               dataset: rawDataset || [],

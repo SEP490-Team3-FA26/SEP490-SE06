@@ -2,13 +2,16 @@ import { Controller, Post, Get, Body, Param, Query, Inject, OnModuleInit, UseGua
 import { ClientKafka, RpcException } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
-import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 
 @Controller('api/sales')
-@UseGuards(OptionalJwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'branch', 'pharmacist', 'warehouse')
 export class SalesController implements OnModuleInit {
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,

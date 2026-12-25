@@ -4,6 +4,8 @@ import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper
 import { AppWebsocketGateway } from '../websocket/websocket.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 import { AutoRoutePoDto, ApprovePayPoDto, RejectPoDeliveryDto, ReceivePoDto } from '../dto/purchase-order.dto';
@@ -138,7 +140,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async listPurchaseOrders(
     @Query('status') status?: string,
     @Query('limit') limit?: number,
@@ -152,7 +155,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Get(':id')
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async getPurchaseOrderById(@Param('id') id: string) {
     if (!id || typeof id !== 'string' || !id.trim()) {
       throw new BadRequestException('Mã đơn hàng PO không được để trống');

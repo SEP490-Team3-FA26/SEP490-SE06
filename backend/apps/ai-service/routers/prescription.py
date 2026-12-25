@@ -31,19 +31,71 @@ import traceback
 import pymongo
 import json
 
+def _b64url_decode(data: str) -> bytes:
+    """Giải mã Base64URL an toàn cho JWT (tự bù padding '=')."""
+    import base64
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
+
+
+def _verify_hs256_jwt(token: str, secret: str) -> bool:
+    """
+    Xác thực chữ ký HS256 và hạn dùng (exp) của JWT bằng thư viện chuẩn Python
+    (không cần cài thêm gói pyjwt bên ngoài).
+    """
+    import hashlib
+    import hmac
+
+    if not token or not secret:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    header_b64, payload_b64, signature_b64 = parts
+    try:
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+        if header.get("alg") != "HS256":
+            return False
+        signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+        expected_sig = hmac.new(
+            secret.encode("utf-8"),
+            signing_input,
+            hashlib.sha256,
+        ).digest()
+        provided_sig = _b64url_decode(signature_b64)
+        if not compare_digest(expected_sig, provided_sig):
+            return False
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        exp = payload.get("exp")
+        if exp is not None and float(exp) <= time.time():
+            return False
+        return True
+    except Exception:
+        return False
+
+
 async def verify_internal_token(
     x_internal_token: str = Header(None),
     authorization: str = Header(None),
 ):
-    expected_token = (
+    """
+    Xác thực request nội bộ gửi vào AI Service:
+    - Ưu tiên so sánh hằng thời gian (compare_digest) với X-Internal-Token.
+    - Nếu dùng Authorization Bearer, bắt buộc xác minh chữ ký HS256 và hạn exp của JWT.
+    """
+    internal_secret = (
         os.getenv("INTERNAL_SERVICE_TOKEN")
         or os.getenv("JWT_SECRET")
         or "wdp301-super-secret-key-change-in-production"
     )
-    if x_internal_token and x_internal_token == expected_token:
+    jwt_secret = os.getenv("JWT_SECRET") or internal_secret
+
+    if x_internal_token and compare_digest(x_internal_token, internal_secret):
         return True
     if authorization and authorization.startswith("Bearer "):
-        return True
+        token = authorization[7:].strip()
+        if _verify_hs256_jwt(token, jwt_secret):
+            return True
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Unauthorized internal service request",
