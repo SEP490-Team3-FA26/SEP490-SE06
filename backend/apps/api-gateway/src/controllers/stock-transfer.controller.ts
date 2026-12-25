@@ -6,9 +6,12 @@ import { randomUUID } from 'crypto';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { bumpWarehouseMapCacheVersion } from '../common/warehouse-map-cache.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 
 @Controller('api/stock-transfers')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
 export class StockTransferController implements OnModuleInit {
   private readonly logger = new Logger(StockTransferController.name);
 

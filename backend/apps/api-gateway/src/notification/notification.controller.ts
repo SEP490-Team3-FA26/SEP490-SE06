@@ -3,6 +3,8 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
 import { PushNotificationService } from './push-notification.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -106,8 +108,17 @@ export class NotificationController {
 
   @Delete(':id')
   @ApiOperation({ summary: 'Xoá notification' })
-  async deleteNotification(@Param('id') id: string) {
-    await this.notificationService.delete(id);
+  async deleteNotification(@Param('id') id: string, @Req() req: any) {
+    const user = req.user || {};
+    const deleted = await this.notificationService.deleteForUser(
+      id,
+      user.role,
+      user.branchId,
+      Boolean(user.isBranchPIC),
+    );
+    if (!deleted) {
+      throw new ForbiddenException('Không tìm thấy hoặc bạn không có quyền xóa thông báo này');
+    }
     return { success: true, message: 'Notification deleted' };
   }
 
@@ -135,6 +146,8 @@ export class NotificationController {
   }
 
   @Post('test-push')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'director', 'warehouse', 'warehouse_manager')
   @ApiOperation({ summary: 'Gửi test thông báo còi hú đến điện thoại theo role' })
   async testPush(@Body() body: any) {
     const role = body.role || 'warehouse';

@@ -26,6 +26,8 @@ import { SensorIngestDto } from '../dto/sensor-telemetry.dto';
 import { PushNotificationService } from '../notification/push-notification.service';
 import { NotificationService } from '../notification/notification.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 
 @ApiTags('IoT Telemetry Sensor')
 @Controller(['api/sensor', 'api/sensors'])
@@ -440,6 +442,23 @@ export class SensorController implements OnModuleInit {
     const rawDeviceId = headerDeviceId || dto?.device_id || (req.headers['x-device-id'] as string);
     const deviceId = rawDeviceId ? String(rawDeviceId).trim() : '';
 
+    // Nếu đã cấu hình SENSOR_INGEST_KEY trên máy chủ thì bắt buộc thiết bị gửi đúng header x-device-key (so sánh hằng thời gian)
+    const configuredSensorKey = process.env.SENSOR_INGEST_KEY?.trim();
+    if (configuredSensorKey) {
+      const providedKey = String(req.headers?.['x-device-key'] || '').trim();
+      const expectedBuf = Buffer.from(configuredSensorKey, 'utf8');
+      const providedBuf = Buffer.from(providedKey, 'utf8');
+      const isValidKey =
+        providedBuf.length === expectedBuf.length &&
+        crypto.timingSafeEqual(expectedBuf, providedBuf);
+      if (!isValidKey) {
+        return res.status(HttpStatus.UNAUTHORIZED).json({
+          statusCode: HttpStatus.UNAUTHORIZED,
+          message: 'Invalid or missing X-Device-Key for sensor telemetry ingestion',
+        });
+      }
+    }
+
     const DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
     if (!deviceId || !DEVICE_ID_REGEX.test(deviceId)) {
       return res.status(HttpStatus.BAD_REQUEST).json({
@@ -558,7 +577,8 @@ export class SensorController implements OnModuleInit {
   // API TRUY VẤN DÀNH CHO DASHBOARD FRONTEND (YÊU CẦU ĐĂNG NHẬP RBAC)
   // =========================================================================
   @Get(['latest', 'telemetry'])
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy chỉ số quan trắc mới nhất của trạm cảm biến' })
   async getLatest(@Query('deviceId') deviceId?: string) {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_latest', {
@@ -567,7 +587,8 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('history')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy dữ liệu chuỗi thời gian lịch sử (5m, 1h, 24h, 7d hoặc theo khoảng thời gian quá khứ)' })
   async getHistory(
     @Query('deviceId') deviceId?: string,
@@ -584,7 +605,8 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('stations')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Danh sách các trạm quan trắc IoT trong hệ thống' })
   async getStations() {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_stations', {});

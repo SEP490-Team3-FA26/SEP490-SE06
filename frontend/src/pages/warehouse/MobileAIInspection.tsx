@@ -32,6 +32,7 @@ export function MobileAIInspection() {
   // Trạng thái Camera / Upload ảnh trên điện thoại
   const [isScanning, setIsScanning] = useState(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [aiConfidence, setAiConfidence] = useState<number | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const currentItemRef = useRef<any>(null);
@@ -71,8 +72,8 @@ export function MobileAIInspection() {
           } catch (_) {}
         }
 
-        // Tìm đơn đặt hàng PO tương ứng
-        const pos = await purchaseOrderService.getPurchaseOrders().catch(() => []);
+        // Tìm đơn đặt hàng PO tương ứng (lấy tối đa 100 đơn đang về để không sót trang 1)
+        const pos = await purchaseOrderService.getPurchaseOrders("SHIPPING,RECEIVING,PARTIAL_RECEIVED", { limit: 100 }).catch(() => []);
         const poList = Array.isArray(pos) ? pos : (pos?.data || []);
         const po = poList.find((p: any) => p._id === poId || p.poCode === poId || p.id === poId);
 
@@ -150,11 +151,50 @@ export function MobileAIInspection() {
 
       const receiptId = inspectionRecord?.receiptId || inspectionRecord?._id || "GRN-DEFAULT";
       const itemId = item.id || item.itemId || item._id || "ITEM-01";
+      const targetPoId = inspectionRecord?.poId || poId;
 
-      // Gọi endpoint AI kiểm đếm thực tế qua API Gateway
+      // Ở chế độ quét theo PO: đẩy ảnh trực tiếp lên API Gateway -> vừa chạy AI đếm hộp vừa bắn SSE thẳng lên Web
+      if (targetPoId) {
+        const pushRes = await goodsReceiptService.uploadPoInspectionPhoto(targetPoId, fileBlob, {
+          medicineId: String(item.medicineId || item._id || itemId),
+          itemId: String(itemId),
+          medicineName: item.medicineName || "",
+        });
+        if (pushRes && pushRes.success !== false) {
+          if (pushRes.detectedCount !== undefined) {
+            setActualQty(Number(pushRes.detectedCount));
+            setAiConfidence(pushRes.confidence ?? null);
+            // Cập nhật ngay vào local record + localStorage để mở lại vẫn thấy số đếm
+            setInspectionRecord((prev: any) => {
+              if (!prev) return prev;
+              const updatedItems = (prev.items || []).map((it: any) =>
+                String(it._id || it.medicineId) === String(item._id || item.medicineId)
+                  ? { ...it, actualQty: Number(pushRes.detectedCount), aiCountedQty: Number(pushRes.detectedCount) }
+                  : it
+              );
+              const nextRec = { ...prev, items: updatedItems };
+              localStorage.setItem(`PO_INSPECTION_${targetPoId}`, JSON.stringify(nextRec));
+              return nextRec;
+            });
+          }
+          if (pushRes.annotatedImage) setCapturedPhoto(pushRes.annotatedImage);
+          setBatchNo(item.batchNo || "");
+          setExpDate(item.expDate ? new Date(item.expDate).toISOString().slice(0, 10) : "");
+          setMsg({
+            type: "success",
+            text: pushRes.detectedCount !== undefined
+              ? `📤 Đã gửi ảnh lên Web & AI đếm được ${pushRes.detectedCount} hộp (Tin cậy: ${pushRes.confidence ?? 95}%)!`
+              : "📤 Đã gửi ảnh lên màn hình máy tính kho! Vui lòng kiểm tra trên Web.",
+          });
+          return;
+        }
+      }
+
+      // Gọi endpoint AI kiểm đếm thực tế qua API Gateway (chế độ GRN)
       const res = await goodsReceiptService.inspectReceiptItemAI(receiptId, itemId, fileBlob);
       if (res && res.success !== false) {
         setActualQty(res.aiCount ?? res.actualQty ?? item.expectedQty);
+        setAiConfidence(res.confidence ?? null);
         if (res.batchNo) {
           setBatchNo(res.batchNo);
         } else {
@@ -508,7 +548,9 @@ export function MobileAIInspection() {
                   </div>
                   <div>
                     <p className="text-xs font-bold text-slate-500">Số lượng AI phát hiện</p>
-                    <p className="text-xs font-semibold text-sky-700">Độ tin cậy mô hình: 98.8%</p>
+                    <p className="text-xs font-semibold text-sky-700">
+                      {aiConfidence !== null ? `Độ tin cậy mô hình: ${aiConfidence}%` : "Chưa có độ tin cậy — vui lòng đối chiếu ảnh"}
+                    </p>
                   </div>
                 </div>
 

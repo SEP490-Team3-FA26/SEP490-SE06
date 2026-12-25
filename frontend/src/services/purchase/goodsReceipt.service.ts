@@ -109,7 +109,32 @@ export const goodsReceiptService = {
 
   // Lấy kết quả kiểm đếm PO từ máy chủ về máy tính kho
   async getPoInspection(poId: string) {
-    const response = await api.get(`/api/goods-receipts/po-inspections/${poId}`);
+    const response = await api.get(`/api/goods-receipts/po-inspections/${encodeURIComponent(poId)}`);
+    return response.data;
+  },
+
+  // Lấy ảnh + kết quả AI kiểm đếm gần nhất do Mobile gửi lên (tách riêng khỏi SSE để tránh rớt gói lớn)
+  async getPoInspectionPhoto(poId: string) {
+    const response = await api.get(`/api/goods-receipts/po-inspections/${encodeURIComponent(poId)}/photo`);
+    return response.data;
+  },
+
+  // Gửi ảnh chụp trực tiếp từ Mobile -> chạy AI đếm hộp & đẩy realtime lên Web qua SSE
+  async uploadPoInspectionPhoto(
+    poId: string,
+    file: File | Blob,
+    meta: { medicineId?: string; itemId?: string; medicineName?: string } = {}
+  ): Promise<any> {
+    const formData = new FormData();
+    formData.append('file', file, (file as File).name || 'mobile_inspection.jpg');
+    if (meta.medicineId) formData.append('medicineId', meta.medicineId);
+    if (meta.itemId) formData.append('itemId', meta.itemId);
+    if (meta.medicineName) formData.append('medicineName', meta.medicineName);
+    const response = await api.post(`/api/goods-receipts/po-inspections/${encodeURIComponent(poId)}/photo`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
     return response.data;
   }
 };

@@ -150,6 +150,26 @@ export class NotificationService {
   }
 
   /**
+   * Xoá notification (chỉ cho phép xóa thông báo thuộc phòng của người dùng hiện tại hoặc admin/director)
+   */
+  async deleteForUser(
+    notificationId: string,
+    role: string,
+    branchId?: string,
+    isBranchPIC?: boolean,
+  ) {
+    const normalizedRole = String(role || '').toLowerCase();
+    if (normalizedRole === 'admin' || normalizedRole === 'director') {
+      return this.notificationModel.findByIdAndDelete(notificationId).exec();
+    }
+    const rooms = this.getUserRooms(role, branchId, isBranchPIC);
+    if (rooms.length === 0) return null;
+    return this.notificationModel
+      .findOneAndDelete({ _id: notificationId, targetRoom: { $in: rooms } })
+      .exec();
+  }
+
+  /**
    * Xoá notification
    */
   async delete(notificationId: string) {

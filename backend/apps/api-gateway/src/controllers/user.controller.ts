@@ -11,6 +11,8 @@ import {
   Inject,
   OnModuleInit,
   HttpException,
+  ForbiddenException,
+  BadRequestException,
   Query,
   Res,
   HttpStatus,
@@ -214,7 +216,13 @@ export class UserController implements OnModuleInit {
     @Request() queryReq?: any,
   ) {
     // Check both query param and body
-    const phone = req.query.phone || bodyPhone || paramPhone;
+    const phone = String(req.query?.phone || bodyPhone || paramPhone || '').trim();
+    const role = String(req.user?.role || '').toLowerCase();
+    const isStaff = ['admin', 'director', 'head_branch', 'branch', 'pharmacist'].includes(role);
+    // Chặn khách hàng thường tra cứu điểm thưởng của số điện thoại người khác (IDOR)
+    if (!isStaff && String(req.user?.phone || '').trim() !== phone) {
+      throw new ForbiddenException("Bạn không có quyền tra cứu điểm tích lũy của số điện thoại khác");
+    }
     return await sendKafkaMessage(this.kafkaClient, "user.loyalty.lookup", {
       phone,
     });
@@ -348,6 +356,8 @@ export class UserController implements OnModuleInit {
   // --- AUDIT LOG ENDPOINTS ---
 
   @Get("audit-logs")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch")
   @ApiOperation({
     summary: "Truy vấn danh sách Audit Log (Phân quyền theo Scope)",
   })
@@ -398,6 +408,8 @@ export class UserController implements OnModuleInit {
   }
 
   @Post("audit-logs/export")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch")
   @ApiOperation({ summary: "Yêu cầu tải xuất Audit Logs dạng nền (.csv.gz)" })
   async exportAuditLogs(
     @Request() req,
@@ -441,6 +453,8 @@ export class UserController implements OnModuleInit {
   }
 
   @Get("audit-logs/export-status/:jobId")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch")
   @ApiOperation({ summary: "Kiểm tra trạng thái tiến trình xuất file" })
   async getExportStatus(@Param("jobId") jobId: string) {
     return await sendKafkaMessage(
@@ -451,10 +465,20 @@ export class UserController implements OnModuleInit {
   }
 
   @Get("audit-logs/download/:filename")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch")
   @ApiOperation({ summary: "Tải xuống tệp Audit Log nén Gzip" })
   async downloadAuditLog(@Param("filename") filename: string, @Res() res) {
+    // Chống path traversal bằng basename và kiểm tra tiền tố thư mục temp
+    const safeFilename = path.basename(String(filename || ""));
+    if (!safeFilename || safeFilename !== filename || !/^[A-Za-z0-9._-]+$/.test(safeFilename)) {
+      throw new BadRequestException("Tên tệp không hợp lệ");
+    }
     const tempDir = path.resolve(process.cwd(), "temp");
-    const filePath = path.join(tempDir, filename);
+    const filePath = path.resolve(tempDir, safeFilename);
+    if (!filePath.startsWith(tempDir + path.sep)) {
+      throw new BadRequestException("Đường dẫn tệp không hợp lệ");
+    }
 
     if (!fs.existsSync(filePath)) {
       throw new HttpException(
@@ -464,7 +488,7 @@ export class UserController implements OnModuleInit {
     }
 
     res.setHeader("Content-Type", "application/x-gzip");
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}"`);
 
     const fileStream = fs.createReadStream(filePath);
     fileStream.pipe(res);
@@ -532,6 +556,8 @@ export class UserController implements OnModuleInit {
   // =========================================================================
 
   @Get("rfm/customer/:phone")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch", "branch", "pharmacist", "marketing")
   @ApiOperation({ summary: "Tra cứu phân khúc RFM & đề xuất voucher của khách hàng" })
   async getCustomerRFM(@Param("phone") phone: string) {
     const cacheKey = `rfm:customer:${phone}`;
@@ -546,6 +572,8 @@ export class UserController implements OnModuleInit {
   }
 
   @Get("rfm/overview")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch", "branch", "marketing")
   @ApiOperation({ summary: "Báo cáo ma trận phân nhóm RFM toàn chuỗi / chi nhánh" })
   async getRFMOverview(@Query("branchId") branchId?: string) {
     const cacheKey = `rfm:overview:${branchId || 'chain'}`;
@@ -560,6 +588,8 @@ export class UserController implements OnModuleInit {
   }
 
   @Post("rfm/recalculate")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director")
   @ApiOperation({ summary: "Kích hoạt tính toán lại phân cụm RFM khách hàng" })
   async recalculateRFM() {
     const res = await sendKafkaMessage(this.kafkaClient, "user.rfm.recalculate", {});
@@ -578,6 +608,8 @@ export class UserController implements OnModuleInit {
   }
 
   @Get("rfm/at-risk")
+  @UseGuards(RolesGuard)
+  @Roles("admin", "director", "head_branch", "branch", "pharmacist", "marketing")
   @ApiOperation({ summary: "Danh sách khách hàng có nguy cơ rời bỏ cần chăm sóc" })
   async getAtRiskCustomers(
     @Query("branchId") branchId?: string,

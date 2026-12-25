@@ -1,9 +1,11 @@
-import { Controller, Post, Get, Query, Param, Body, Inject, OnModuleInit, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Get, Query, Param, Body, Req, Inject, OnModuleInit, UseGuards, BadRequestException } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { AppWebsocketGateway } from '../websocket/websocket.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 import { AutoRoutePoDto, ApprovePayPoDto, RejectPoDeliveryDto, ReceivePoDto } from '../dto/purchase-order.dto';
@@ -23,12 +25,14 @@ export class PurchaseOrderController implements OnModuleInit {
       'inventory.po.reject_delivery',
       'inventory.po.list',
       'inventory.po.get_by_id',
+      'inventory.po.mark_arrived',
       'inventory.po.receive',
     ]);
   }
 
   @Post('auto-route')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager')
   @AuditLogAction({
     actionCode: 'PO_AUTO_ROUTE',
     actionName: 'Tạo đơn đặt hàng NCC tự động',
@@ -98,7 +102,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post('approve-pay')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch')
   @AuditLogAction({
     actionCode: 'PO_APPROVE_PAY',
     actionName: 'Phê duyệt và thanh toán đơn đặt hàng',
@@ -119,7 +124,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Post('reject-delivery')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager')
   @AuditLogAction({
     actionCode: 'PO_REJECT_DELIVERY',
     actionName: 'Từ chối nhận hàng đơn đặt hàng',
@@ -137,7 +143,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async listPurchaseOrders(
     @Query('status') status?: string,
     @Query('limit') limit?: number,
@@ -151,7 +158,8 @@ export class PurchaseOrderController implements OnModuleInit {
   }
 
   @Get(':id')
-  @UseGuards(OptionalJwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async getPurchaseOrderById(@Param('id') id: string) {
     if (!id || typeof id !== 'string' || !id.trim()) {
       throw new BadRequestException('Mã đơn hàng PO không được để trống');
@@ -165,8 +173,39 @@ export class PurchaseOrderController implements OnModuleInit {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.po.get_by_id', { id: cleanId });
   }
 
+  @Post(':id/mark-arrived')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff')
+  @AuditLogAction({
+    actionCode: 'PO_MARK_ARRIVED',
+    actionName: 'Xác nhận xe hàng đơn PO đã đến kho (Gate-in)',
+    module: 'Purchase',
+    eventType: 'UPDATE',
+    entityType: 'PurchaseOrder',
+  })
+  async markPurchaseOrderArrived(@Param('id') id: string, @Req() req: any) {
+    const cleanId = String(id || '').trim();
+    if (!/^[0-9a-fA-F]{24}$/.test(cleanId)) {
+      throw new BadRequestException('Định dạng mã đơn PO không hợp lệ');
+    }
+    const arrivedBy = req?.user?.fullName || req?.user?.email || 'Thủ Kho';
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.po.mark_arrived', {
+      id: cleanId,
+      arrivedBy,
+    });
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      server.to('warehouse').emit('po_updated', result);
+      server.to('admin').emit('po_updated', result);
+    } else {
+      server?.emit?.('po_updated', result);
+    }
+    return result;
+  }
+
   @Post(':id/receive')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff')
   async receivePurchaseOrder(@Param('id') id: string, @Body() data: ReceivePoDto) {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.po.receive', {
       id,

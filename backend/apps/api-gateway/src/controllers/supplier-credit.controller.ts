@@ -2,10 +2,13 @@ import { Controller, Get, Post, Put, Body, Param, Inject, OnModuleInit, UseGuard
 import { ClientKafka } from '@nestjs/microservices';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
 import { AuditLogAction } from '../decorators/audit-log.decorator';
 
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'director', 'head_branch', 'warehouse')
 export class SupplierCreditController implements OnModuleInit {
   constructor(
     @Inject('SUPPLIER_SERVICE') private readonly supplierClient: ClientKafka,
