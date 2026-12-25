@@ -45,5 +45,11 @@ export const purchaseOrderService = {
   async rejectDelivery(payload: any) {
     const response = await api.post(API_ENDPOINTS.PURCHASE_ORDERS.REJECT_DELIVERY, payload);
     return response.data;
+  },
+
+  // Xác nhận xe hàng đơn PO đã đến cổng kho (lưu bền vững trạng thái RECEIVING xuống MongoDB)
+  async markArrived(poId: string) {
+    const response = await api.post(`${API_ENDPOINTS.PURCHASE_ORDERS.DETAIL(poId)}/mark-arrived`);
+    return response.data;
   }
 };

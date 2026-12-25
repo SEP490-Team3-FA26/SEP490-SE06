@@ -42,6 +42,7 @@ import { goodsReceiptService } from "../../../services/purchase/goodsReceipt.ser
 import { BinLocationPicker } from "./BinLocationPicker";
 import { inventoryMapService } from "../../../services/inventory/inventoryMap.service";
 import { RoboflowVisionService, type RoboflowCountResult } from "../../../services/purchase/roboflowVision.service";
+import { useSocket } from "../../../hooks/useSocket";
 
 interface ShipmentLogisticsInfo {
   carrierName: string;
@@ -82,6 +83,7 @@ export function IncomingOrdersTab({
   // Shipment Tracking State
   const [trackingModalPo, setTrackingModalPo] = useState<any | null>(null);
   const [arrivedPoIds, setArrivedPoIds] = useState<Record<string, string>>({}); // poId -> timestamp
+  const { socket } = useSocket();
 
   // Tải danh sách đơn đặt hàng PO đang về và danh sách phiếu nhập kho GRN
   const fetchData = async () => {
@@ -122,7 +124,11 @@ export function IncomingOrdersTab({
   );
   const getGrnSupplierName = (grn: any) => {
     const linkedPo = getLinkedPo(grn);
-    return getSupplierName(grn.supplierId || linkedPo?.supplierId);
+    const resolvedId = grn.supplierId || linkedPo?.supplierId;
+    if (grn.supplierName && String(grn.supplierName).trim()) {
+      return String(grn.supplierName).trim();
+    }
+    return getSupplierName(resolvedId);
   };
 
   const filteredPo = poList.filter(po =>
@@ -232,17 +238,21 @@ export function IncomingOrdersTab({
   };
 
   // Đồng bộ kết quả kiểm đếm vừa thực hiện từ thiết bị Mobile (hỗ trợ liên thiết bị Mobile <-> PC)
-  const syncFromMobile = async () => {
+  const syncFromMobile = async (silent = false) => {
     if (!selectedPo?._id) return;
 
     let parsed: any = null;
-    // 1. Thử lấy từ máy chủ API Gateway (đồng bộ giữa điện thoại và máy tính thật)
-    try {
-      const serverRes = await goodsReceiptService.getPoInspection(selectedPo._id);
-      if (serverRes?.data && Array.isArray(serverRes.data.items) && serverRes.data.items.length > 0) {
-        parsed = serverRes.data;
-      }
-    } catch (_) {}
+    // 1. Thử lấy từ máy chủ API Gateway theo cả _id lẫn poCode (hỗ trợ cả Mobile Web & APK cũ gửi dạng GRN-PO-...)
+    const lookupKeys = [...new Set([selectedPo._id, selectedPo.poCode].filter(Boolean))];
+    for (const lookupKey of lookupKeys) {
+      try {
+        const serverRes = await goodsReceiptService.getPoInspection(lookupKey);
+        if (serverRes?.data && Array.isArray(serverRes.data.items) && serverRes.data.items.length > 0) {
+          parsed = serverRes.data;
+          break;
+        }
+      } catch (_) {}
+    }
 
     // 2. Dự phòng lấy từ localStorage nếu test trên cùng một trình duyệt máy tính
     if (!parsed) {
@@ -255,15 +265,16 @@ export function IncomingOrdersTab({
     }
 
     if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      let updatedCount = 0;
       setInspectionData(prev => {
         const next = { ...prev };
-        let updatedCount = 0;
         parsed.items.forEach((it: any) => {
-          const mId = it._id;
-          if (next[mId] && Number(it.actualQty) > 0) {
+          const mId = it._id || it.medicineId;
+          const qty = Number(it.actualQty ?? it.aiCountedQty);
+          if (mId && next[mId] && Number.isFinite(qty) && qty > 0) {
             next[mId] = {
               ...next[mId],
-              actualQty: it.actualQty,
+              actualQty: qty,
               batchNo: it.batchNo || next[mId].batchNo,
               expDate: it.expDate || next[mId].expDate,
               location: next[mId].location || null
@@ -271,6 +282,9 @@ export function IncomingOrdersTab({
             updatedCount++;
           }
         });
+        return next;
+      });
+      if (!silent) {
         if (updatedCount > 0) {
           onMsg({
             type: "success",
@@ -282,16 +296,151 @@ export function IncomingOrdersTab({
             text: "Chưa có mặt hàng nào được chốt số lượng trên thiết bị di động."
           });
         }
-        return next;
-      });
+      } else if (updatedCount > 0) {
+        onMsg({
+          type: "success",
+          text: `✅ Đã tự động nạp ${updatedCount} kết quả kiểm đếm từ Mobile!`
+        });
+      }
       return;
     }
 
-    onMsg({
-      type: "error",
-      text: "Chưa tìm thấy dữ liệu kiểm đếm Mobile cho đơn PO này. Vui lòng quét trên điện thoại trước!"
-    });
+    if (!silent) {
+      onMsg({
+        type: "error",
+        text: "Chưa tìm thấy dữ liệu kiểm đếm Mobile cho đơn PO này. Vui lòng quét trên điện thoại trước!"
+      });
+    }
   };
+
+  // Lắng nghe SSE realtime để tự động cập nhật trạng thái PO, số lượng kiểm đếm và ảnh chụp gửi từ Mobile
+  useEffect(() => {
+    if (!socket) return;
+
+    const handlePoUpdated = (updatedPo: any) => {
+      const targetId = updatedPo?._id || updatedPo?.id;
+      if (!targetId) return;
+      setPoList(prev => prev.map(po => (po._id === targetId ? { ...po, ...updatedPo } : po)));
+    };
+
+    const doesPoMatch = (po: any, refId?: string, refCode?: string) => {
+      if (!po) return false;
+      const cleanRefId = String(refId || "").replace(/^GRN-/i, "").trim().toLowerCase();
+      const cleanRefCode = String(refCode || "").replace(/^GRN-/i, "").trim().toLowerCase();
+      const poIdLower = String(po._id || "").toLowerCase();
+      const poCodeLower = String(po.poCode || "").toLowerCase();
+      return (
+        (cleanRefId && (poIdLower === cleanRefId || poCodeLower === cleanRefId)) ||
+        (cleanRefCode && (poIdLower === cleanRefCode || poCodeLower === cleanRefCode))
+      );
+    };
+
+    const resolveTargetItem = (po: any, medId?: string, medName?: string) => {
+      const items = po?.items || [];
+      return items.find((it: any) =>
+        (medId && String(it.medicineId || it.id) === String(medId)) ||
+        (medName && String(it.medicineName || "").trim().toLowerCase() === medName.trim().toLowerCase())
+      );
+    };
+
+    const handleMobileInspectionUpdated = (payload: any) => {
+      if (!payload?.poId || !Array.isArray(payload.items)) return;
+      if (!selectedPo || !doesPoMatch(selectedPo, payload.poId, payload.poCode)) return;
+      let updatedCount = 0;
+      setInspectionData(prev => {
+        const next = { ...prev };
+        payload.items.forEach((it: any) => {
+          const matchedPoItem = resolveTargetItem(selectedPo, it._id || it.medicineId, it.medicineName);
+          const mId = matchedPoItem ? (matchedPoItem.medicineId || matchedPoItem.id) : (it._id || it.medicineId);
+          const qty = Number(it.actualQty ?? it.aiCountedQty);
+          if (mId && next[mId] && Number.isFinite(qty) && qty > 0) {
+            next[mId] = {
+              ...next[mId],
+              actualQty: qty,
+              batchNo: it.batchNo || next[mId].batchNo,
+              expDate: it.expDate || next[mId].expDate,
+              location: next[mId].location || { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' },
+            };
+            updatedCount++;
+          }
+        });
+        return next;
+      });
+      if (updatedCount > 0) {
+        onMsg({ type: "success", text: `📲 Đã đồng bộ trực tiếp ${updatedCount} mặt hàng từ Mobile!` });
+      }
+    };
+
+    const handleMobilePhotoUploaded = async (payload: any) => {
+      if (!payload?.poId && !payload?.poCode) return;
+      const targetPo = poList.find(p => doesPoMatch(p, payload.poId, payload.poCode)) || selectedPo;
+      if (!targetPo || !doesPoMatch(targetPo, payload.poId, payload.poCode)) return;
+      if (!selectedPo || selectedPo._id !== targetPo._id) {
+        setSelectedPo(targetPo);
+      }
+      const targetItem = resolveTargetItem(targetPo, payload.medicineId || payload.itemId, payload.medicineName);
+      const mId = targetItem ? (targetItem.medicineId || targetItem.id) : (payload.medicineId || payload.itemId);
+      if (mId && payload.detectedCount !== undefined) {
+        setInspectionData(prev => ({
+          ...prev,
+          [mId]: {
+            ...prev[mId],
+            batchNo: prev[mId]?.batchNo || "",
+            expDate: prev[mId]?.expDate || "",
+            actualQty: Number(payload.detectedCount),
+            location: prev[mId]?.location || { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' as const },
+          },
+        }));
+        setInspectionErrors(prev => ({ ...prev, [mId]: { ...prev[mId], actualQty: undefined } }));
+      }
+
+      // Tải ảnh đầy đủ qua HTTP thường nếu gói SSE chỉ gửi metadata gọn (chống Nginx/Cloudflare drop)
+      let previewImage = payload.annotatedImage || payload.imageDataUrl;
+      let resolvedBoxes = Array.isArray(payload.boxes) ? payload.boxes : [];
+      if (!previewImage && payload.hasPhoto) {
+        const photoLookupKeys = [...new Set([payload.poCode, payload.poId, targetPo.poCode, targetPo._id].filter(Boolean))];
+        for (const pKey of photoLookupKeys) {
+          try {
+            const pRes = await goodsReceiptService.getPoInspectionPhoto(pKey);
+            if (pRes?.data?.annotatedImage || pRes?.data?.imageDataUrl) {
+              previewImage = pRes.data.annotatedImage || pRes.data.imageDataUrl;
+              if (Array.isArray(pRes.data.boxes)) resolvedBoxes = pRes.data.boxes;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (previewImage) {
+        setImageInspectionItem(targetItem || { medicineId: mId, medicineName: payload.medicineName || mId });
+        setUploadedImagePreview(previewImage);
+        if (payload.detectedCount !== undefined) {
+          setAiVisionResult({
+            detectedCount: Number(payload.detectedCount),
+            confidence: Number(payload.confidence ?? 95),
+            boxes: resolvedBoxes,
+            annotatedImage: previewImage,
+          });
+        }
+      }
+      onMsg({
+        type: "success",
+        text: payload.detectedCount !== undefined
+          ? `📸 Đã nhận ảnh từ Mobile — AI đếm được ${payload.detectedCount} hộp!`
+          : "📸 Đã nhận ảnh chụp từ Mobile! Vui lòng kiểm tra trên khung phân tích AI.",
+      });
+    };
+
+    socket.on("po_updated", handlePoUpdated);
+    socket.on("po_inspection_updated", handleMobileInspectionUpdated);
+    socket.on("po_inspection_photo", handleMobilePhotoUploaded);
+
+    return () => {
+      socket.off("po_updated", handlePoUpdated);
+      socket.off("po_inspection_updated", handleMobileInspectionUpdated);
+      socket.off("po_inspection_photo", handleMobilePhotoUploaded);
+    };
+  }, [socket, selectedPo, poList]);
 
   useEffect(() => {
     if (!selectedPo?.items) return;
@@ -321,7 +470,7 @@ export function IncomingOrdersTab({
     setLocationConflicts({});
     setModalError("");
 
-    // Tự động điền vị trí kho:
+    // Tự động điền vị trí kho cho các mặt hàng còn cần nhập đợt này:
     // - Nếu thuốc đã có ô MAIN quy hoạch riêng -> điền đúng ô MAIN đó.
     // - Nếu thuốc chưa có vị trí riêng -> tự chọn các ô đang còn trống trên Kệ Dự Trữ (RESERVE), tuyệt đối không gán mặc định A-A1-T1-B1.
     const autoFillLocations = async () => {
@@ -418,15 +567,60 @@ export function IncomingOrdersTab({
 
       setInspectionData({ ...updated });
       setIsFillLocLoading(false);
+      // Tự động kéo kết quả kiểm đếm Mobile đã gửi trước đó (nếu có)
+      syncFromMobile(true);
     };
 
     autoFillLocations();
   }, [selectedPo]);
 
+  // Cơ chế dự phòng tự động kéo dữ liệu kiểm đếm Mobile mỗi 3 giây khi đang mở modal PO (phòng SSE bị Nginx/Cloudflare ngắt)
+  useEffect(() => {
+    if (!selectedPo?._id) return;
+    const intervalId = window.setInterval(async () => {
+      const keys = [...new Set([selectedPo._id, selectedPo.poCode].filter(Boolean))];
+      for (const k of keys) {
+        try {
+          const res = await goodsReceiptService.getPoInspection(k);
+          const items = res?.data?.items;
+          if (!Array.isArray(items) || items.length === 0) continue;
+          setInspectionData(prev => {
+            let changed = false;
+            const next = { ...prev };
+            items.forEach((it: any) => {
+              const targetItem = (selectedPo.items || []).find((pi: any) =>
+                (it._id || it.medicineId) && String(pi.medicineId || pi.id) === String(it._id || it.medicineId) ||
+                (it.medicineName && String(pi.medicineName || "").trim().toLowerCase() === String(it.medicineName).trim().toLowerCase())
+              );
+              const mId = targetItem ? (targetItem.medicineId || targetItem.id) : (it._id || it.medicineId);
+              const qty = Number(it.actualQty ?? it.aiCountedQty);
+              if (mId && next[mId] && Number.isFinite(qty) && qty > 0 && String(next[mId].actualQty) !== String(qty)) {
+                next[mId] = {
+                  ...next[mId],
+                  actualQty: qty,
+                  batchNo: it.batchNo || next[mId].batchNo,
+                  expDate: it.expDate || next[mId].expDate,
+                };
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
+          });
+          break;
+        } catch (_) {}
+      }
+    }, 3000);
+    return () => window.clearInterval(intervalId);
+  }, [selectedPo]);
+
   // Sinh thông tin logistics chuyến hàng thông minh theo từng PO
   const getShipmentLogistics = (po: any): ShipmentLogisticsInfo => {
     const poShortId = po._id?.slice(-6).toUpperCase() || "992143";
-    const isArrived = !!arrivedPoIds[po._id] || po.status === "RECEIVING";
+    const arrivedTimeFromDb = po.arrivedAt
+      ? new Date(po.arrivedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+      : undefined;
+    const displayArrivedTime = arrivedPoIds[po._id] || arrivedTimeFromDb;
+    const isArrived = !!arrivedPoIds[po._id] || !!po.arrivedAt || po.status === "RECEIVING";
     const supplier = getSupplierName(po.supplierId);
 
     return {
@@ -437,10 +631,10 @@ export function IncomingOrdersTab({
       licensePlate: "29C-882.14 (Xe chuyên dụng bảo quản lạnh)",
       vehicleType: "Xe tải lạnh 2.5 Tấn (Nhiệt độ kiểm soát)",
       currentLocation: isArrived ? "Đã đỗ tại Cổng Tiếp Nhận Kho Tổng" : "Đang di chuyển trên Quốc lộ 1A (Cách kho 3.5 km)",
-      eta: isArrived ? "Đã đến kho lúc " + (arrivedPoIds[po._id] || "14:15") : "Dự kiến 20 phút nữa",
+      eta: isArrived ? "Đã đến kho lúc " + (displayArrivedTime || "14:15") : "Dự kiến 20 phút nữa",
       humidity: 58,
       isArrived,
-      arrivedAt: arrivedPoIds[po._id],
+      arrivedAt: displayArrivedTime,
       milestones: [
         {
           title: "1. Xuất xưởng & Đóng gói niêm phong",
@@ -476,14 +670,30 @@ export function IncomingOrdersTab({
     };
   };
 
-  // Xác nhận xe hàng đã đến kho (Gate-In)
-  const handleMarkAsArrived = (poId: string) => {
-    const timeNow = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    setArrivedPoIds(prev => ({ ...prev, [poId]: timeNow }));
-    onMsg({ 
-      type: "success", 
-      text: `✅ Đã xác nhận xe hàng của PO-${poId.slice(-6).toUpperCase()} đã đến cổng kho lúc ${timeNow}! Thủ kho có thể tiến hành mở thùng kiểm đếm.` 
-    });
+  // Xác nhận xe hàng đã đến kho (Gate-In) — lưu bền vững xuống MongoDB (status = RECEIVING)
+  const handleMarkAsArrived = async (poId: string) => {
+    try {
+      setActionLoading(true);
+      const updatedPo = await purchaseOrderService.markArrived(poId);
+      const arrivedTimestamp = updatedPo?.arrivedAt || new Date().toISOString();
+      const timeNow = new Date(arrivedTimestamp).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+
+      setArrivedPoIds(prev => ({ ...prev, [poId]: timeNow }));
+      setPoList(prev => prev.map(po =>
+        po._id === poId ? { ...po, status: updatedPo?.status || "RECEIVING", arrivedAt: arrivedTimestamp } : po
+      ));
+      onMsg({
+        type: "success",
+        text: `✅ Đã xác nhận xe hàng của PO-${poId.slice(-6).toUpperCase()} đã đến cổng kho lúc ${timeNow}! Trạng thái đã được lưu vào hệ thống.`
+      });
+    } catch (err: any) {
+      onMsg({
+        type: "error",
+        text: err?.response?.data?.message || err?.message || "Không thể lưu trạng thái Đã đến kho. Vui lòng thử lại."
+      });
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleReceiveAndInspect = async (poId: string) => {
@@ -1308,7 +1518,7 @@ export function IncomingOrdersTab({
                   </button>
                   <button
                     type="button"
-                    onClick={syncFromMobile}
+                    onClick={() => syncFromMobile(false)}
                     className="px-3 py-2 text-emerald-700 hover:bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
                     title="Lấy kết quả kiểm đếm vừa thực hiện trên điện thoại"
                   >
@@ -1513,6 +1723,139 @@ export function IncomingOrdersTab({
                   className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg transition-all flex items-center gap-1.5"
                 >
                   <Check size={14} /> Áp Dụng Kết Quả Vào Phiếu Kiểm Đếm
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── MODAL XEM CHI TIẾT BIÊN BẢN NHẬP KHO (GRN DETAIL MODAL) ─── */}
+      <AnimatePresence>
+        {selectedGrn && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setSelectedGrn(null)} />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="relative bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col border border-slate-200"
+            >
+              <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-sky-50/70 shrink-0">
+                <div>
+                  <h3 className="font-black text-slate-900 font-mono text-base flex items-center gap-2">
+                    <FileText size={18} className="text-sky-600" />
+                    Biên Bản Nhập Kho: GRN-{selectedGrn._id?.slice(-6).toUpperCase() || selectedGrn.grnCode}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Liên kết PO: <strong className="font-mono text-slate-700">{selectedGrn.poCode && selectedGrn.poCode !== "Unknown" ? selectedGrn.poCode : `PO-${selectedGrn.poId?.slice(-6).toUpperCase() || "N/A"}`}</strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge map={GRN_STATUS} status={selectedGrn.status} />
+                  <button
+                    onClick={() => setSelectedGrn(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5 overflow-y-auto flex-1 text-sm">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Nhà Cung Cấp</span>
+                    <span className="font-bold text-slate-800">{getGrnSupplierName(selectedGrn)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Ngày Nhập</span>
+                    <span className="font-semibold text-slate-700">
+                      {selectedGrn.createdAt ? new Date(selectedGrn.createdAt).toLocaleString("vi-VN") : "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Người Nhận / Tổng Tiền</span>
+                    <span className="font-semibold text-slate-700 block">{selectedGrn.receivedBy || "Thủ Kho"}</span>
+                    <span className="font-black text-sky-700">{Number(selectedGrn.totalAmount || 0).toLocaleString("vi-VN")}đ</span>
+                  </div>
+                </div>
+
+                {selectedGrn.discrepancyReason && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block">Ghi chú chênh lệch:</strong>
+                      <span>{selectedGrn.discrepancyReason}</span>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="text-xs font-black uppercase text-slate-500 mb-2 tracking-wider">
+                    Danh sách dược phẩm ({selectedGrn.items?.length || 0})
+                  </h4>
+                  <div className="border border-slate-200 rounded-2xl overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-slate-500 font-bold uppercase border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2.5">Dược phẩm</th>
+                          <th className="px-3 py-2.5">Số lô / HSD</th>
+                          <th className="px-3 py-2.5 text-center">SL chứng từ</th>
+                          <th className="px-3 py-2.5 text-center">Thực nhận</th>
+                          <th className="px-3 py-2.5 text-right">Đơn giá</th>
+                          <th className="px-3 py-2.5">Vị trí kệ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(selectedGrn.items || []).map((item: any, idx: number) => {
+                          const loc = item.shelvedLocation || item.location;
+                          const matchedQty = Number(item.actualQty ?? item.quantity) === Number(item.quantity);
+                          return (
+                            <tr key={`${item.medicineId}-${idx}`} className="hover:bg-slate-50/70">
+                              <td className="px-3 py-2.5 font-semibold text-slate-800">
+                                {item.medicineName || item.medicineId}
+                                {item.unit && <span className="text-slate-400 font-normal ml-1">({item.unit})</span>}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono">
+                                <div className="font-bold text-slate-700">{item.batchNo || "—"}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {item.expDate ? new Date(item.expDate).toLocaleDateString("vi-VN") : "—"}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-bold text-slate-700">{Number(item.quantity || 0)}</td>
+                              <td className={`px-3 py-2.5 text-center font-black ${matchedQty ? "text-emerald-700" : "text-amber-600"}`}>
+                                {item.actualQty !== undefined && item.actualQty !== null ? Number(item.actualQty) : Number(item.quantity || 0)}
+                              </td>
+                              <td className="px-3 py-2.5 text-right text-slate-700">
+                                {Number(item.unitPrice || 0).toLocaleString("vi-VN")}đ
+                              </td>
+                              <td className="px-3 py-2.5 text-sky-700 font-semibold">
+                                {loc?.zone ? `${loc.zone}/${loc.rack}/T${loc.shelf}/B${loc.bin || 1}` : "Mặc định"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2 shrink-0">
+                {selectedGrn.status === "INSPECTING" && (
+                  <button
+                    onClick={() => { window.location.href = `/warehouse/goods-receipt/mobile-inspection?grnId=${selectedGrn._id}`; }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Camera size={14} /> Kiểm đếm AI
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectedGrn(null)}
+                  className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold"
+                >
+                  Đóng
                 </button>
               </div>
             </motion.div>
