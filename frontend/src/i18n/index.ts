@@ -28,6 +28,8 @@ import viWishlist from './locales/vi/wishlist.json';
 import enWishlist from './locales/en/wishlist.json';
 import viFeedback from './locales/vi/feedback.json';
 import enFeedback from './locales/en/feedback.json';
+import viAuth from './locales/vi/auth.json';
+import enAuth from './locales/en/auth.json';
 import { SupportedLng } from './format';
 
 export const LANGUAGE_STORAGE_KEY = 'i18nextLng';
@@ -69,6 +71,7 @@ export const resources = {
     account: viAccount,
     wishlist: viWishlist,
     feedback: viFeedback,
+    auth: viAuth,
   },
   en: {
     common: enCommon,
@@ -81,6 +84,7 @@ export const resources = {
     account: enAccount,
     wishlist: enWishlist,
     feedback: enFeedback,
+    auth: enAuth,
   },
 } as const;
 
@@ -102,7 +106,7 @@ i18n
   .init({
     resources,
     defaultNS,
-    ns: ['common', 'landing', 'shop', 'product', 'cart', 'checkout', 'orders', 'account', 'wishlist', 'feedback'],
+    ns: ['common', 'landing', 'shop', 'product', 'cart', 'checkout', 'orders', 'account', 'wishlist', 'feedback', 'auth'],
     supportedLngs: ['vi', 'en'],
     fallbackLng: 'vi',
     load: 'languageOnly',

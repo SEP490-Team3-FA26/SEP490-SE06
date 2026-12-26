@@ -107,6 +107,8 @@ export const authService = {
       const wrappedError: any = new Error(msg);
       // Gắn mã HTTP (ví dụ 401, 429) để màn hình Login nhận diện chính xác trạng thái tạm khóa tài khoản
       wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
       throw wrappedError;
     }
   },
@@ -137,7 +139,11 @@ export const authService = {
       return data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Đăng ký thất bại. Vui lòng thử lại.';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
+      throw wrappedError;
     }
   },
 
@@ -171,7 +177,11 @@ export const authService = {
       return response.data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Xác thực tài khoản thất bại';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
+      throw wrappedError;
     }
   },
 
@@ -181,7 +191,11 @@ export const authService = {
       return response.data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Không thể gửi lại mã OTP';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
+      throw wrappedError;
     }
   },
 
@@ -191,7 +205,11 @@ export const authService = {
       return response.data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Không thể gửi yêu cầu đặt lại mật khẩu';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
+      throw wrappedError;
     }
   },
 
@@ -201,7 +219,11 @@ export const authService = {
       return response.data;
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Đặt lại mật khẩu thất bại';
-      throw new Error(msg);
+      const wrappedError: any = new Error(msg);
+      wrappedError.status = err.response?.status;
+      wrappedError.code = err.code;
+      wrappedError.response = err.response;
+      throw wrappedError;
     }
   },
 
