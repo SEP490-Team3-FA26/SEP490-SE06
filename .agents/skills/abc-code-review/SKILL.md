@@ -18,6 +18,7 @@ Tài liệu này là **Quy trình chuẩn tối cao (Standard Review Protocol)**
 > 4. **Tuyệt đối KHÔNG DÙNG MOCK DATA (Zero Mock Data Policy):** Mã nguồn production (Frontend UI components, Custom Hooks, Service layer, Backend Controllers, Microservices, DB Schemas) **tuyệt đối không được chứa bất kỳ mock data nào**. Cấm mọi hardcoded array/object giả lập (như `MOCK_DATA`, `dummyData`), fake fallback khi API rỗng hoặc lỗi (`catch { return MOCK_... }`), hoặc các hàm trả về dữ liệu mẫu cứng. Mọi dữ liệu phải liên thông thực tế 100% qua API Gateway, Kafka, Redis và Database MongoDB. Mock data chỉ được phép tồn tại duy nhất trong các file unit test biệt lập (`*.spec.ts`, `*.test.ts`). Bất kỳ sự xuất hiện nào của mock data trong production code là lỗi **BLOCKER** và lập tức bị gán nhãn `REQUEST CHANGES`.
 > 5. **Ngôn ngữ chú thích mã nguồn:** Toàn bộ code comment (`//`, `/* */`, JSDoc) **bắt buộc viết bằng Tiếng Việt 100%** theo quy chuẩn dự án (`.agents/rules/sep.md`).
 > 6. **Git & Dependency Hygiene:** Không commit file `.env`, credentials, secrets, hoặc các thư viện không liên quan đến phạm vi PR trong `package.json` / `package-lock.json`.
+> 7. **Bảo Mật Mặc Định Khóa & Fail-Closed (Zero-Trust Security Gate — BLOCKER):** Bất kỳ endpoint `POST`/`PUT`/`PATCH`/`DELETE` hoặc `GET` nội bộ/cá nhân nào thiếu `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(...)`, lạm dụng `OptionalJwtAuthGuard` cho luồng tiền/đơn hàng/điểm thưởng/upload, tin `userId`/`phone`/`role`/`branchId` từ `@Body()` (nguy cơ IDOR/Mass Assignment), tính tiền/điểm phía client, bỏ qua verify chữ ký Webhook/Device Key hoặc viết kiểu fail-open (`if (process.env.KEY) { verify(); }`), dính lỗi NoSQL Injection / XSS / Open Redirect / SSRF / Path Traversal, hoặc thiếu security test (`401`/`403`/`401-503 fail-closed`) đều là lỗi **BLOCKER** và lập tức bị gán nhãn `REQUEST CHANGES`.
 
 ---
 
@@ -65,9 +66,14 @@ Mọi PR được đánh giá dọc theo 2 trục tách biệt nhằm tránh tì
 - [ ] **Consumer Controller:**
   - Dùng `@EventPattern` cho các sự kiện Ghi, xử lý payload an toàn (`typeof data === 'string' ? JSON.parse(data) : data`).
   - Dùng `@MessagePattern` cho các truy vấn Đọc trả về dữ liệu.
-- [ ] **Bảo mật & Phân quyền (RBAC):**
-  - Mọi endpoint nhạy cảm phải có `@UseGuards(JwtAuthGuard, RolesGuard)` và `@Roles(...)`.
-  - Không để lộ thông tin nhạy cảm (passwords, JWT secrets, salt) trong response hoặc log.
+- [ ] **Bảo mật, Phân quyền & Fail-Closed (RBAC / OWASP / Zero-Trust):**
+  - **Default-Deny Auth/RBAC:** Mọi endpoint ghi (`POST`/`PUT`/`PATCH`/`DELETE`) và `GET` nội bộ/cá nhân đều gắn `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(...)` (hoặc `@UseGuards(JwtAuthGuard)` cho tài nguyên tự phục vụ của chính user). Method con không làm mất `RolesGuard` hoặc nới rộng `@Roles` của class.
+  - **Không lạm dụng `OptionalJwtAuthGuard`:** Tuyệt đối không dùng cho tạo đơn, thanh toán, cộng/trừ điểm Loyalty, voucher, upload file, nhân sự, kho, tài chính. Không dựa vào UI redirect để thay thế guard Backend.
+  - **Chống IDOR / BOLA & Mass Assignment:** Danh tính (`userId`, `phone`, `branchId`, `role`) luôn lấy từ `req.user`, không tin client payload; kiểm tra ownership tài nguyên cá nhân; dùng DTO `class-validator` (`whitelist: true`, `forbidNonWhitelisted: true`) — không spread `@Body() any` vào DB; giá tiền, chiết khấu, điểm thưởng tính lại 100% trên server.
+  - **Fail-Closed Webhook & IoT:** Webhook (PayOS, Resend/Svix...) verify chữ ký bằng `crypto.timingSafeEqual` + chống replay/idempotency; IoT/Bridge (`sensor`, `pos-scanner-bridge`) verify key/token; thiếu env secret phải trả `401`/`503` (cấm fail-open).
+  - **OWASP Injection / XSS / SSRF / File Upload:** Không dính NoSQL Injection (`$ne`, `$gt`, `$where`, ReDoS), XSS (escape HTML callback/email), Open Redirect (allowlist `returnUrl`/`cancelUrl`), SSRF (chặn IP nội bộ), Path Traversal (`path.basename` + check prefix); kiểm tra allowlist MIME/extension + `fileSize` khi upload.
+  - **Rate Limit, Realtime, CORS & Secrets:** Có rate-limit (ưu tiên Redis) & timeout cho API public/AI tốn quota; token magic link đủ mạnh + single-use + hạn dùng; Socket.IO/SSE verify JWT handshake và không `server.emit` dữ liệu nhạy cảm; cấm CORS wildcard kèm `credentials: true` ở production; cấm hardcode secrets hoặc lộ `password`/`salt`/`refreshToken`/PII/stack trace trong response & log.
+  - **Security Test & Audit Log:** Mọi thao tác nhạy cảm có `@AuditLogAction(...)` và file `*.spec.ts` kiểm thử đủ case `[Abnormal Values]` (`401` thiếu token, `403` sai role/IDOR, `401`/`503` fail-closed khi thiếu/sai secret, `400` payload giả mạo).
 
 ### 2.2. Tầng Frontend (Web React 19 & Mobile Expo)
 - [ ] **Kiến trúc 3 Tầng phân lập (3-Tier Architecture):**
