@@ -3,12 +3,6 @@ import { CheckCircle2, Plus, ShoppingBag, AlertCircle, Heart, ShieldAlert, Star 
 import { useTranslation } from "react-i18next";
 import { isPrescriptionMedicine } from "../utils/prescriptionUtils";
 import { formatVND } from "../i18n/format";
-import {
-  getEnglishSubtitle,
-  translateOrigin,
-  translatePackagingSpec,
-  translateUnit,
-} from "../i18n/medicineLocalization";
 
 // Biểu thức chính quy biên dịch sẵn 1 lần ở cấp module để tránh tạo mới liên tục trong hàng nghìn card
 const REGEX_FULL_PACK = /hộp\s+(\d+)\s+vỉ\s*x\s*(\d+)\s+viên/;
@@ -82,7 +76,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
 }) => {
   const { t, i18n } = useTranslation("shop", { lng: enableI18n ? undefined : "vi" });
   const activeLng = enableI18n ? (i18n.resolvedLanguage || i18n.language || "vi") : "vi";
-  const formatUnitLabel = (unit: string) => translateUnit(unit, activeLng) || unit;
+  const formatUnitLabel = (unit: string) => (UNIT_LABEL_KEYS[unit] ? t(UNIT_LABEL_KEYS[unit]) : unit);
   const isOutOfStock = med.stock <= 0;
   const isLowStock = med.stock > 0 && med.stock <= 50;
   const isRx = isPrescriptionMedicine(med);
@@ -96,9 +90,6 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
   const displayPrice = med.price * currentMultiplier;
 
   const countryName = med.thong_tin_chi_tiet?.["Nước sản xuất"] || med.thong_tin_chi_tiet?.["Xuất xứ"] || "";
-  const displayCountry = translateOrigin(countryName, activeLng);
-  const displayPackSpec = translatePackagingSpec(packSpec, activeLng);
-  const englishSubtitle = getEnglishSubtitle(med, activeLng);
 
   return (
     <div
@@ -169,7 +160,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
         {countryName && !isRx && (
           <div className="absolute top-2 left-2 px-2 py-1 bg-white/90 backdrop-blur-sm rounded-xl text-[9px] font-bold text-slate-600 border border-slate-100 shadow-sm flex items-center gap-1">
             <span>{getFlag(countryName)}</span>
-            <span className="max-w-[60px] truncate">{displayCountry}</span>
+            <span className="max-w-[60px] truncate">{countryName}</span>
           </div>
         )}
       </div>
@@ -177,20 +168,13 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
       {/* Content */}
       <div className="p-3.5 flex-1 flex flex-col gap-2.5">
 
-        {/* Tên thuốc gốc (giữ nguyên) kèm tên phụ tiếng Anh đã duyệt nếu có */}
-        <div className="min-h-[2.4rem]">
-          <h4 
-            title={med.name}
-            className="text-xs sm:text-sm font-bold text-slate-800 group-hover:text-blue-600 transition-colors line-clamp-2 leading-snug"
-          >
-            {med.name}
-          </h4>
-          {englishSubtitle && (
-            <p className="text-[11px] font-medium text-slate-500 italic line-clamp-1 mt-0.5" title={englishSubtitle}>
-              {englishSubtitle}
-            </p>
-          )}
-        </div>
+        {/* Tên thuốc kèm tooltip hiển thị tên đầy đủ */}
+        <h4 
+          title={med.name}
+          className="text-xs sm:text-sm font-bold text-slate-800 group-hover:text-blue-600 transition-colors line-clamp-2 leading-snug min-h-[2.4rem]"
+        >
+          {med.name}
+        </h4>
 
         {/* Rating sao & lượt đánh giá nếu có (UC-77) */}
         {med.averageRating > 0 && (
@@ -216,8 +200,8 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
               </span>
             )}
             {packSpec && (
-              <span className="text-[10px] text-slate-500 font-medium truncate max-w-[130px]" title={displayPackSpec}>
-                {displayPackSpec}
+              <span className="text-[10px] text-slate-500 font-medium truncate max-w-[130px]" title={packSpec}>
+                {packSpec}
               </span>
             )}
           </div>
@@ -298,8 +282,6 @@ export const MedicineCard = React.memo(MedicineCardInner, (prev, next) => {
     prev.isWishlisted === next.isWishlisted &&
     prev.allowOutOfStock === next.allowOutOfStock &&
     prev.allowPrescriptionPurchase === next.allowPrescriptionPurchase &&
-    prev.enableI18n === next.enableI18n &&
-    prev.med?.translation_en?.status === next.med?.translation_en?.status &&
-    prev.med?.translation_en?.name === next.med?.translation_en?.name
+    prev.enableI18n === next.enableI18n
   );
 });

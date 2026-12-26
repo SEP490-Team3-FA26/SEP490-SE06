@@ -3,7 +3,6 @@ import { Link, useNavigate, useLocation, useSearchParams } from "react-router-do
 import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
-import { getEnglishSubtitle, getLocalizedMedicineField, translateUnit } from "../../i18n/medicineLocalization";
 import {
   Search, ShoppingCart, Heart, Award, Truck, ShieldCheck,
   PhoneCall, FileText, MapPin, UploadCloud, ChevronDown,
@@ -1311,13 +1310,8 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                   <h4 className="font-bold text-xs text-slate-900 group-hover:text-[#0057cd] line-clamp-1 leading-snug transition-colors" title={med.name}>
                                     {med.name}
                                   </h4>
-                                  {getEnglishSubtitle(med, currentLng) && (
-                                    <p className="text-[10px] text-slate-500 italic truncate">
-                                      {getEnglishSubtitle(med, currentLng)}
-                                    </p>
-                                  )}
                                   <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                                    {med.active_ingredient ? t("header.search.activeIngredient", { name: getLocalizedMedicineField(med, "active_ingredient", currentLng).text }) : (med.specification || t("header.search.mohStandard"))}
+                                    {med.active_ingredient ? t("header.search.activeIngredient", { name: med.active_ingredient }) : (med.specification || t("header.search.mohStandard"))}
                                   </p>
 
                                   <div className="flex flex-col items-start mt-2 pt-2 border-t border-slate-100/80 gap-2">
@@ -1326,7 +1320,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                         {med.price ? formatVND(med.price, currentLng) : t("header.search.contactPrice")}
                                       </span>
                                       {med.price ? (
-                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit ? translateUnit(med.unit, currentLng) : t("header.search.defaultUnit")}</span>
+                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit || t("header.search.defaultUnit")}</span>
                                       ) : null}
                                     </div>
                                     <span className="self-end shrink-0 text-[11px] font-bold text-[#0057cd] whitespace-nowrap flex items-center group-hover:translate-x-0.5 transition-transform">

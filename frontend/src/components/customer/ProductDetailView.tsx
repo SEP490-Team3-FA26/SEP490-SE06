@@ -3,15 +3,6 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatVND } from '../../i18n/format';
 import {
-  EN_UNAVAILABLE_NOTE,
-  getEnglishSubtitle,
-  getLocalizedMedicineField,
-  translateDosageForm,
-  translateOrigin,
-  translatePackagingSpec,
-  translateUnit,
-} from '../../i18n/medicineLocalization';
-import {
   ShieldCheck,
   Truck,
   RefreshCw,
@@ -42,6 +33,12 @@ interface ProductDetailViewProps {
   onToggleWishlist?: (med: any) => void;
 }
 
+const DETAIL_UNIT_KEYS: Record<string, string> = {
+  'Hộp': 'detail.unitBox',
+  'Vỉ': 'detail.unitBlister',
+  'Viên': 'detail.unitTablet',
+};
+
 export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   medicine,
   onAddToCart,
@@ -52,7 +49,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 }) => {
   const { t, i18n } = useTranslation('product');
   const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
-  const formatUnitLabel = (u: string) => translateUnit(u, currentLng) || u;
+  const formatUnitLabel = (u: string) => (DETAIL_UNIT_KEYS[u] ? t(DETAIL_UNIT_KEYS[u]) : u);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'info' | 'dosage' | 'ingredients' | 'sideEffects'>('info');
 
@@ -113,27 +110,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const displayPrice = basePrice * currentMultiplier;
 
   const countryName =
-    med.country_of_origin ||
-    med.country ||
     med.thong_tin_chi_tiet?.['Nước sản xuất'] ||
     med.thong_tin_chi_tiet?.['Xuất xứ'] ||
-    '';
-  const displayCountry = countryName
-    ? translateOrigin(countryName, currentLng)
-    : t('detail.defaultOrigin');
-  const displayDosageForm = med.dosage_form
-    ? translateDosageForm(med.dosage_form, currentLng)
-    : t('detail.spec.defaultDosageForm');
-  const displayPackSpec = packSpec
-    ? translatePackagingSpec(packSpec, currentLng)
-    : formatUnitLabel(med.unit || t('detail.defaultBox'));
-  const englishSubtitle = getEnglishSubtitle(med, currentLng);
-  const localizedIngredient = getLocalizedMedicineField(med, 'active_ingredient', currentLng);
-  const localizedUses = getLocalizedMedicineField(med, 'cong_dung', currentLng);
-  const localizedDosage = getLocalizedMedicineField(med, 'cach_dung', currentLng);
-  const localizedSideEffects = getLocalizedMedicineField(med, 'tac_dung_phu', currentLng);
-  const localizedContra = getLocalizedMedicineField(med, 'chong_chi_dinh', currentLng);
-  const localizedWarnings = getLocalizedMedicineField(med, 'canh_bao', currentLng);
+    t('detail.defaultOrigin');
   const manufacturerName =
     med.manufacturer ||
     med.thong_tin_chi_tiet?.['Nhà sản xuất'] ||
@@ -266,21 +245,14 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             </span>
             <span className="text-slate-300">•</span>
             <span className="text-xs font-semibold text-slate-500">
-              {t('detail.originLabel', { country: displayCountry })}
+              {t('detail.originLabel', { country: countryName })}
             </span>
           </div>
 
-          {/* Tên sản phẩm gốc (giữ nguyên) & tên phụ tiếng Anh đã duyệt (nếu có) */}
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 leading-snug tracking-tight">
-              {med.name}
-            </h1>
-            {englishSubtitle && (
-              <p className="text-sm sm:text-base font-semibold text-slate-500 italic mt-1">
-                {englishSubtitle}
-              </p>
-            )}
-          </div>
+          {/* Tên sản phẩm chính */}
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 leading-snug tracking-tight">
+            {med.name}
+          </h1>
 
           {/* Đánh giá sao & Mã SKU */}
           <div className="flex items-center gap-4 flex-wrap text-xs border-b border-slate-100 pb-4">
@@ -466,7 +438,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 {t('detail.spec.activeIngredient')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {localizedIngredient.text || t('detail.spec.updating')}
+                {med.active_ingredient || t('detail.spec.updating')}
               </strong>
             </div>
 
@@ -475,7 +447,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 {t('detail.spec.dosageForm')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {displayDosageForm}
+                {med.dosage_form || t('detail.spec.defaultDosageForm')}
               </strong>
             </div>
 
@@ -484,7 +456,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 {t('detail.spec.packaging')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {displayPackSpec}
+                {packSpec || `${med.unit || t('detail.defaultBox')}`}
               </strong>
             </div>
 
@@ -560,13 +532,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'info' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.usesHeading')}</h3>
-              {localizedUses.isFallbackToVi && (
-                <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{EN_UNAVAILABLE_NOTE}</span>
-                </div>
-              )}
-              <p>{localizedUses.text || t('detail.content.usesEmpty')}</p>
+              <p>{med.cong_dung || t('detail.content.usesEmpty')}</p>
               <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-blue-900 text-xs">
                 💡 <strong>{t('detail.content.pharmacistTipLabel')}</strong> {t('detail.content.pharmacistTipText')}
               </div>
@@ -576,13 +542,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'dosage' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.dosageHeading')}</h3>
-              {localizedDosage.isFallbackToVi && (
-                <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{EN_UNAVAILABLE_NOTE}</span>
-                </div>
-              )}
-              <p>{localizedDosage.text || t('detail.content.dosageEmpty')}</p>
+              <p>{med.cach_dung || t('detail.content.dosageEmpty')}</p>
               <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-100 text-amber-900 text-xs">
                 ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {t('detail.content.dosageWarningText')}
               </div>
@@ -592,14 +552,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'ingredients' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.ingredientsHeading')}</h3>
-              {localizedIngredient.isFallbackToVi && (
-                <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{EN_UNAVAILABLE_NOTE}</span>
-                </div>
-              )}
               <p>
-                {t('detail.content.mainIngredientLabel')} <strong>{localizedIngredient.text || t('detail.spec.updating')}</strong>
+                {t('detail.content.mainIngredientLabel')} <strong>{med.active_ingredient || t('detail.spec.updating')}</strong>
               </p>
               {med.strength && <p>{t('detail.content.strengthLabel')} <strong>{med.strength}</strong></p>}
               <p className="text-slate-500 text-xs">
@@ -611,20 +565,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'sideEffects' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.sideEffectsHeading')}</h3>
-              {(localizedSideEffects.isFallbackToVi || localizedContra.isFallbackToVi || localizedWarnings.isFallbackToVi) && (
-                <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{EN_UNAVAILABLE_NOTE}</span>
-                </div>
-              )}
-              <p>{localizedSideEffects.text || t('detail.content.sideEffectsEmpty')}</p>
-              {localizedWarnings.text && (
-                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-amber-900 text-xs">
-                  ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {localizedWarnings.text}
-                </div>
-              )}
+              <p>{med.tac_dung_phu || t('detail.content.sideEffectsEmpty')}</p>
               <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-100 text-rose-900 text-xs">
-                🛑 <strong>{t('detail.content.contraLabel')}</strong> {localizedContra.text || t('detail.content.contraText')}
+                🛑 <strong>{t('detail.content.contraLabel')}</strong> {t('detail.content.contraText')}
               </div>
             </div>
           )}
