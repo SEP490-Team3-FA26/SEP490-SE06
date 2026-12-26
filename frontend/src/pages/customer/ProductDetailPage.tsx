@@ -1,6 +1,8 @@
 // ProductDetailPage.tsx - Trang Chi Tiết Sản Phẩm Dược Phẩm Đồng Bộ Chuẩn Long Châu (Issue #267)
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 import {
   Loader2,
   ChevronRight,
@@ -17,6 +19,7 @@ import { ProductDetailView } from '../../components/customer/ProductDetailView';
 import { MedicineCard } from '../../components/MedicineCard';
 
 export const ProductDetailPage: React.FC = () => {
+  const { t } = useTranslation('product');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
@@ -48,7 +51,7 @@ export const ProductDetailPage: React.FC = () => {
       .then((data) => {
         if (!isMounted) return;
         if (!data) {
-          setError('Không tìm thấy thông tin sản phẩm dược phẩm này.');
+          setError(t('detail.notFoundError'));
         } else {
           setMedicine(data);
           // Cập nhật title trình duyệt
@@ -80,7 +83,7 @@ export const ProductDetailPage: React.FC = () => {
       })
       .catch((err) => {
         if (!isMounted) return;
-        setError(err.response?.data?.message || err.message || 'Lỗi khi tải thông tin thuốc');
+        setError(getLocalizedErrorMessage(err, 'product:detail.loadError'));
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -97,12 +100,12 @@ export const ProductDetailPage: React.FC = () => {
     try {
       await cartService.addProduct(med, quantity);
       setAddedItems((prev) => ({ ...prev, [medId]: true }));
-      showToast(`Đã thêm ${quantity} ${unit || med.unit || 'sản phẩm'} vào giỏ hàng!`, 'success');
+      showToast(t('detail.addedToast', { qty: quantity, unit: unit || med.unit || t('detail.defaultUnit') }), 'success');
       setTimeout(() => {
         setAddedItems((prev) => ({ ...prev, [medId]: false }));
       }, 2000);
     } catch (err: any) {
-      showToast(err.response?.data?.message || err.message || 'Lỗi khi thêm vào giỏ hàng', 'warning');
+      showToast(getLocalizedErrorMessage(err, 'product:detail.addToCartError'), 'warning');
     }
   };
 
@@ -117,7 +120,7 @@ export const ProductDetailPage: React.FC = () => {
       <div className="flex flex-col items-center justify-center py-32 gap-3 flex-1 text-center">
         <Loader2 size={40} className="animate-spin text-emerald-600" />
         <span className="text-xs font-black uppercase text-slate-400 tracking-widest">
-          Đang tải thông tin dược phẩm chuẩn GPP...
+          {t('detail.loading')}
         </span>
       </div>
     );
@@ -129,22 +132,22 @@ export const ProductDetailPage: React.FC = () => {
         <div className="w-16 h-16 rounded-3xl bg-rose-50 text-rose-500 border border-rose-100 flex items-center justify-center">
           <AlertCircle size={32} />
         </div>
-        <h2 className="text-xl font-black text-slate-800">Không tìm thấy sản phẩm</h2>
+        <h2 className="text-xl font-black text-slate-800">{t('detail.notFoundTitle')}</h2>
         <p className="text-xs text-slate-500 leading-relaxed">
-          {error || 'Sản phẩm bạn đang tìm kiếm có thể đã ngừng kinh doanh hoặc đường dẫn không đúng.'}
+          {error || t('detail.notFoundDesc')}
         </p>
         <div className="flex gap-3 pt-2">
           <Link
             to="/customer/shop"
             className="px-5 py-2.5 rounded-xl bg-[#0057cd] text-white font-bold text-xs hover:bg-[#0047a5] transition-all"
           >
-            Quay lại cửa hàng
+            {t('detail.backToShop')}
           </Link>
           <Link
             to="/"
             className="px-5 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 transition-all"
           >
-            Về trang chủ
+            {t('detail.backToHome')}
           </Link>
         </div>
       </div>
@@ -179,12 +182,12 @@ export const ProductDetailPage: React.FC = () => {
       <nav className="flex items-center gap-2 text-xs font-semibold text-slate-500 overflow-x-auto whitespace-nowrap no-scrollbar py-1">
         <Link to="/" className="text-[#0057cd] hover:underline flex items-center gap-1">
           <Home size={13} />
-          <span>Trang chủ</span>
+          <span>{t('detail.home')}</span>
         </Link>
         <ChevronRight size={13} className="text-slate-300 shrink-0" />
 
         <Link to="/customer/shop" className="text-[#0057cd] hover:underline">
-          Thuốc & Dược phẩm
+          {t('detail.catalogBreadcrumb')}
         </Link>
         <ChevronRight size={13} className="text-slate-300 shrink-0" />
 
@@ -229,10 +232,10 @@ export const ProductDetailPage: React.FC = () => {
               </span>
               <div>
                 <h3 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-                  Sản Phẩm Tương Tự Cùng Nhóm
+                  {t('detail.relatedTitle')}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium">
-                  Các loại thuốc thuộc danh mục {medicine.category} được dược sĩ khuyên dùng
+                  {t('detail.relatedSubtitle', { category: medicine.category })}
                 </p>
               </div>
             </div>
@@ -241,7 +244,7 @@ export const ProductDetailPage: React.FC = () => {
               to={`/customer/shop?category=${encodeURIComponent(medicine.category || '')}`}
               className="text-xs font-black text-[#0057cd] hover:underline hidden sm:inline-flex items-center gap-1"
             >
-              <span>Xem tất cả</span>
+              <span>{t('detail.viewAll')}</span>
               <ChevronRight size={14} />
             </Link>
           </div>
@@ -258,6 +261,7 @@ export const ProductDetailPage: React.FC = () => {
                   onToggleWishlist={toggleWishlist}
                   onClick={() => navigate(`/customer/product/${relId}`)}
                   onAddToCart={(m, qty) => handleAddToCart(m, qty)}
+                  enableI18n={true}
                 />
               );
             })}
