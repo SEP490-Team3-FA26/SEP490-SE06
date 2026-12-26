@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ArrowUp, Mic, Square, AlertCircle, Loader2, ImagePlus, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 
 interface ChatInputProps {
@@ -15,8 +16,10 @@ interface ChatInputProps {
 export const ChatInput: React.FC<ChatInputProps> = ({
   onSend,
   disabled = false,
-  placeholder = "Nhập hoặc nói tên thuốc không kê đơn cần mua, hoặc nhắc đơn cũ...",
+  placeholder,
 }) => {
+  const { t } = useTranslation("ai");
+  const resolvedPlaceholder = placeholder || t("input.placeholder");
   const [text, setText] = useState("");
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -157,13 +160,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         <div className="relative inline-flex items-center self-start bg-slate-100 p-1 rounded-xl border border-slate-200">
           <img
             src={selectedImage}
-            alt="Ảnh xem trước"
+            alt={t("input.previewAlt")}
             className="w-14 h-14 object-cover rounded-lg"
           />
           <button
             type="button"
             onClick={() => setSelectedImage(null)}
-            aria-label="Xóa ảnh"
+            aria-label={t("input.removeImageAria")}
             className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-slate-700 hover:bg-slate-900 text-white rounded-full flex items-center justify-center shadow-xs cursor-pointer"
           >
             <X size={12} />
@@ -177,16 +180,16 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
             <span className="font-medium text-[11px]">
-              Đang nghe bạn nói tiếng Việt... Hãy nói triệu chứng hoặc thuốc
+              {t("input.listeningBanner")}
             </span>
           </div>
           <button
             type="button"
             onClick={stopListening}
-            aria-label="Dừng nghe giọng nói"
+            aria-label={t("input.stopListeningAria")}
             className="text-[10px] font-semibold text-rose-600 hover:text-rose-800 underline cursor-pointer"
           >
-            Hoàn tất
+            {t("input.done")}
           </button>
         </div>
       )}
@@ -195,7 +198,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       {isTranscribingBE && (
         <div className="flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-200 rounded-xl text-blue-700 text-xs animate-in fade-in duration-150">
           <Loader2 size={13} className="animate-spin text-emerald-600" />
-          <span className="font-medium text-[11px]">Dược sĩ AI đang phân tích âm thanh...</span>
+          <span className="font-medium text-[11px]">{t("input.transcribing")}</span>
         </div>
       )}
 
@@ -223,8 +226,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          placeholder={isListening ? "Đang nghe giọng nói của bạn..." : placeholder}
-          aria-label="Nội dung tin nhắn tư vấn y tế"
+          placeholder={isListening ? t("input.listeningPlaceholder") : resolvedPlaceholder}
+          aria-label={t("input.messageAria")}
           className="w-full resize-none bg-transparent py-1 text-xs sm:text-[13px] text-slate-800 placeholder-slate-400 focus:outline-none leading-relaxed max-h-28 overflow-y-auto"
         />
 
@@ -242,9 +245,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={disabled}
-          aria-label="Gửi ảnh đơn thuốc hoặc vỉ thuốc"
+          aria-label={t("input.attachImageAria")}
           className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-slate-200/70 transition-all cursor-pointer"
-          title="Gửi ảnh đơn thuốc, vỉ thuốc hoặc triệu chứng"
+          title={t("input.attachImageTitle")}
         >
           <ImagePlus size={16} />
         </button>
@@ -254,7 +257,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           type="button"
           onClick={toggleVoiceInput}
           disabled={disabled || isTranscribingBE}
-          aria-label={isListening ? "Dừng ghi âm giọng nói" : "Nhập bằng giọng nói tiếng Việt"}
+          aria-label={isListening ? t("input.stopMicAria") : t("input.startMicAria")}
           className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
             isListening
               ? "bg-rose-500 text-white animate-pulse shadow-xs"
@@ -262,7 +265,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               ? "bg-blue-100 text-blue-600 cursor-wait"
               : "text-slate-400 hover:text-blue-600 hover:bg-slate-200/70"
           }`}
-          title={isListening ? "Nhấn để dừng ghi âm" : "Nói để nhập văn bản (Voice to text)"}
+          title={isListening ? t("input.stopMicTitle") : t("input.startMicTitle")}
         >
           {isListening ? (
             <Square size={11} className="fill-white" />
@@ -278,13 +281,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           type="button"
           onClick={handleSubmit}
           disabled={!canSubmit}
-          aria-label="Gửi tin nhắn"
+          aria-label={t("input.sendAria")}
           className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
             canSubmit
               ? "bg-blue-600 hover:bg-blue-700 text-white shadow-xs active:scale-95"
               : "bg-slate-200 text-slate-400 cursor-not-allowed"
           }`}
-          title="Gửi tin nhắn"
+          title={t("input.sendTitle")}
         >
           <ArrowUp size={14} className="stroke-[2.5]" />
         </button>

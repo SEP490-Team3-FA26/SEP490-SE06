@@ -1,5 +1,6 @@
 import React from "react";
 import { Sparkles } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 interface QuickRepliesProps {
   options?: string[];
@@ -7,25 +8,25 @@ interface QuickRepliesProps {
   disabled?: boolean;
 }
 
-const DEFAULT_OPTIONS = [
-  "Tìm thuốc hỗ trợ loãng xương cho người già",
-  "Lấy lại hộp thuốc hôm trước tôi đã mua",
-  "Tìm thực phẩm chức năng bổ sung Vitamin",
-  "Kiểm tra đơn hàng cần mua lại",
-];
-
 export const QuickReplies: React.FC<QuickRepliesProps> = ({
-  options = DEFAULT_OPTIONS,
+  options,
   onSelect,
   disabled = false,
 }) => {
-  const safeOptions = options || DEFAULT_OPTIONS;
+  const { t } = useTranslation("ai");
+  const defaultList = [
+    t("quickReplies.option1"),
+    t("quickReplies.option2"),
+    t("quickReplies.option3"),
+    t("quickReplies.option4"),
+  ];
+  const safeOptions = options || defaultList;
 
   return (
     <div className="w-full">
       <div className="flex items-center gap-1.5 mb-2 px-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
         <Sparkles size={11} className="text-amber-500" />
-        <span>Gợi ý yêu cầu nhanh:</span>
+        <span>{t("quickReplies.heading")}</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {(safeOptions || []).map((opt, idx) => (
