@@ -145,6 +145,11 @@ export const API_ENDPOINTS = {
     HISTORY: '/api/sensor/history',
     STATIONS: '/api/sensor/stations',
     TELEMETRY: '/api/sensors/telemetry',
+    ADMIN_DEVICES: '/api/sensor/admin/devices',
+    ADMIN_DEVICE_DETAIL: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}`,
+    ADMIN_DEVICE_ROTATE: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/rotate-secret`,
+    ADMIN_DEVICE_REVOKE: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/revoke`,
+    ADMIN_DEVICE_ACTIVATE: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/activate`,
   },
 
   // 📦 Procurement & Suppliers

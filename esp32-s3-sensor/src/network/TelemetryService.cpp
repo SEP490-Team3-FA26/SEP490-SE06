@@ -1,8 +1,69 @@
 #include "TelemetryService.h"
+#include "RootCA.h"
 #include <WiFi.h>
 #include <time.h>
 #include <sys/time.h>
 #include <sys/stat.h>
+#include <esp_system.h>
+#include <mbedtls/md.h>
+#include <mbedtls/sha1.h>
+#include <mbedtls/base64.h>
+
+// Tinh Sec-WebSocket-Accept chuan RFC 6455: Base64(SHA1(wsKey + GUID))
+static String computeExpectedWsAccept(const String &wsKey) {
+    String combined = wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    uint8_t sha1Out[20];
+    mbedtls_sha1(reinterpret_cast<const unsigned char *>(combined.c_str()), combined.length(), sha1Out);
+    unsigned char b64Out[36];
+    size_t olen = 0;
+    mbedtls_base64_encode(b64Out, sizeof(b64Out), &olen, sha1Out, sizeof(sha1Out));
+    b64Out[olen] = '\0';
+    return String(reinterpret_cast<const char *>(b64Out));
+}
+
+// Sinh chuoi hex ngau nhien tu bo sinh so ngau nhien phan cung (TRNG) cua ESP32-S3
+static String generateRandomHex(size_t numBytes) {
+    uint8_t buf[32];
+    if (numBytes > sizeof(buf)) numBytes = sizeof(buf);
+    esp_fill_random(buf, numBytes);
+    char hex[65];
+    for (size_t i = 0; i < numBytes; i++) {
+        snprintf(hex + i * 2, 3, "%02x", buf[i]);
+    }
+    hex[numBytes * 2] = '\0';
+    return String(hex);
+}
+
+// Sinh Sec-WebSocket-Key 16 byte ngau nhien Base64 chuan RFC 6455
+static String generateRandomWsKey() {
+    uint8_t rnd[16];
+    esp_fill_random(rnd, sizeof(rnd));
+    unsigned char out[32];
+    size_t olen = 0;
+    mbedtls_base64_encode(out, sizeof(out), &olen, rnd, sizeof(rnd));
+    out[olen] = '\0';
+    return String(reinterpret_cast<const char *>(out));
+}
+
+// Tinh chu ky HMAC-SHA256 hex lowercase bang mbedTLS (khong can thu vien ngoai)
+static String computeHmacSha256Hex(const String &secret, const String &message) {
+    uint8_t hmac[32];
+    const mbedtls_md_info_t *mdInfo = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    mbedtls_md_hmac(
+        mdInfo,
+        reinterpret_cast<const unsigned char *>(secret.c_str()),
+        secret.length(),
+        reinterpret_cast<const unsigned char *>(message.c_str()),
+        message.length(),
+        hmac
+    );
+    char hex[65];
+    for (int i = 0; i < 32; i++) {
+        snprintf(hex + i * 2, 3, "%02x", hmac[i]);
+    }
+    hex[64] = '\0';
+    return String(hex);
+}
 
 // Ham phu tro tach URL dang http:// hoac https:// thanh host, port, path, isHttps
 static bool parseBackendUrl(const String &url, String &host, uint16_t &port, String &path, bool &isHttps) {
@@ -35,7 +96,8 @@ static bool parseBackendUrl(const String &url, String &host, uint16_t &port, Str
 
 TelemetryService::TelemetryService(WiFiService &wifiService, StorageManager &storage)
     : wifiService(wifiService), storage(storage), packetSeq(0), cachedDeviceId(""),
-      littleFsMounted(false), activeClient(nullptr), cachedBackendUrl(""), lastConfigCheckMs(0),
+      littleFsMounted(false), activeClient(nullptr), cachedBackendUrl(""), cachedDeviceSecret(""),
+      lastConfigCheckMs(0), lastAuthErrorLogMs(0),
       telemetryQueue(nullptr), telemetryTaskHandle(nullptr),
       psramBuffer(nullptr), psramCount(0), psramAvailable(false) {}
 
@@ -69,11 +131,18 @@ void TelemetryService::init() {
         Serial.println("[Telemetry-Flash] LOI: LittleFS chua duoc mount!");
     }
 
-    // 2. Doc truoc Backend URL luu vao RAM Cache
+    // 2. Doc truoc Backend URL va Device Secret (HMAC Key) luu vao RAM Cache
     String dummySSID, dummyPass, dummyUser;
     bool dummyIsEnt = false;
     this->storage.loadCredentials(dummySSID, dummyPass, dummyUser, dummyIsEnt, this->cachedBackendUrl);
+    this->cachedDeviceSecret = this->storage.loadDeviceSecret();
     this->lastConfigCheckMs = millis();
+
+    // Cau hinh Root CA that cho TLS (tuyet doi khong dung setInsecure())
+    this->secureClient.setCACert(ROOT_CA_BUNDLE);
+    Serial.printf("[Telemetry-SEC] Device ID: %s | Device Secret: %s | TLS CA Verify: ENABLED\n",
+                  this->getDeviceId().c_str(),
+                  this->cachedDeviceSecret.length() >= 16 ? "CONFIGURED" : "CHUA CAU HINH");
 
     // 3. Cap phat bo dem PSRAM/RAM de chong mon Flash LittleFS
 #if defined(BOARD_HAS_PSRAM)
@@ -99,20 +168,20 @@ void TelemetryService::init() {
     }
     this->psramCount = 0;
 
-    // 4. Khoi tao FreeRTOS Queue va Task doc lap tren Core 0
+    // 4. Khoi tao FreeRTOS Queue va Task doc lap tren Core 0 (Stack 12288B an toan cho mbedTLS + Batch JSON)
     this->telemetryQueue = xQueueCreate(16, sizeof(TelemetryPayload));
     if (this->telemetryQueue) {
         BaseType_t taskCreated = xTaskCreatePinnedToCore(
             TelemetryService::telemetryTaskStatic,
             "TelemetryTask",
-            8192,
+            12288,
             this,
             1,
             &this->telemetryTaskHandle,
             0 // Ghim doc lap tren Core 0 cung voi Wi-Fi stack
         );
         if (taskCreated == pdPASS) {
-            Serial.println("[Telemetry-RTOS] Task Telemetry da khoi tao va ghim vao Core 0 (Stack: 8192B, Priority: 1).");
+            Serial.println("[Telemetry-RTOS] Task Telemetry da khoi tao va ghim vao Core 0 (Stack: 12288B, Priority: 1).");
         } else {
             Serial.println("[Telemetry-RTOS] LOI: Khong the tao TelemetryTask!");
         }
@@ -192,8 +261,15 @@ size_t TelemetryService::getPsramBufferCount() const {
     return this->psramCount;
 }
 
+// RAII Guard bao ve moi thao tac LittleFS giua Core 0 va Core 1
+struct TelemetryFsGuard {
+    TelemetryFsGuard() { StorageManager::lockFs(); }
+    ~TelemetryFsGuard() { StorageManager::unlockFs(); }
+};
+
 void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
     if (!this->littleFsMounted) return;
+    TelemetryFsGuard fsGuard;
     struct stat st;
     if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) return;
 
@@ -231,6 +307,7 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
 
 bool TelemetryService::appendRecordToFlash(const TelemetryRecord &rec) {
     if (!this->littleFsMounted) return false;
+    TelemetryFsGuard fsGuard;
 
     size_t currentCount = this->getFlashBacklogCount();
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
@@ -253,6 +330,7 @@ bool TelemetryService::flushPsramToFlash() {
     if (!this->littleFsMounted || !this->psramBuffer || this->psramCount == 0) {
         return false;
     }
+    TelemetryFsGuard fsGuard;
 
     size_t currentCount = this->getFlashBacklogCount();
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
@@ -332,40 +410,79 @@ bool TelemetryService::ensureStreamConnected(const String &backendUrl) {
         return true; // Da mo san duong ong WebSocket -> Dung tiep, 0 tao request moi!
     }
 
+    if (this->cachedDeviceSecret.length() < 16) {
+        if (millis() - this->lastAuthErrorLogMs > 10000) {
+            this->lastAuthErrorLogMs = millis();
+            Serial.println("[Telemetry-SEC] Chua nhap Device Secret (HMAC Key) -> Hay cap phat tren Admin IT va dan vao Web Portal!");
+        }
+        return false;
+    }
+
+    // Can thoi gian thuc hop le (NTP) de ky X-Timestamp chong Replay Attack
+    time_t nowEpoch = time(nullptr);
+    if (nowEpoch < 1700000000) {
+        if (millis() - this->lastAuthErrorLogMs > 5000) {
+            this->lastAuthErrorLogMs = millis();
+            Serial.println("[Telemetry-SEC] Dang cho dong bo thoi gian NTP de ky HMAC X-Timestamp...");
+            configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com");
+        }
+        return false;
+    }
+
     String host, path;
-    uint16_t port = 80;
+    uint16_t port = 443;
     bool isHttps = false;
     if (!parseBackendUrl(backendUrl, host, port, path, isHttps)) {
         Serial.println("[Telemetry-WS] LOI: Dinh dang Backend URL khong hop le!");
         return false;
     }
 
+    if (!isHttps) {
+#ifndef ALLOW_INSECURE_HTTP
+        Serial.println("[Telemetry-SEC] TU CHOI ket noi HTTP cleartext! Bat buoc dung https:// tren Production.");
+        return false;
+#endif
+    }
+
     if (isHttps) {
-        this->secureClient.setInsecure();
+        // Bat buoc xac thuc chung chi TLS voi Root CA Bundle (Chong MITM)
+        this->secureClient.setCACert(ROOT_CA_BUNDLE);
         this->activeClient = &this->secureClient;
     } else {
         this->activeClient = &this->streamClient;
     }
 
-    if (!this->activeClient->connect(host.c_str(), port, 2000)) {
+    if (!this->activeClient->connect(host.c_str(), port, 4000)) {
         this->activeClient = nullptr;
         return false;
     }
 
     this->activeClient->setNoDelay(true);
 
-    // GUI DUNG 1 HTTP UPGRADE REQUEST DUY NHAT XUYEN QUA CLOUDFLARE & NGINX
+    // Sinh ngau nhien Sec-WebSocket-Key, Nonce (TRNG) va chu ky HMAC-SHA256 co Domain Separator 'WS.'
+    String deviceId = this->getDeviceId();
+    String wsKey = generateRandomWsKey();
+    String expectedAccept = computeExpectedWsAccept(wsKey);
+    String timestampStr = String((unsigned long)nowEpoch);
+    String nonce = generateRandomHex(16); // 32 ky tu hex ngau nhien
+    String canonical = "WS." + deviceId + "." + timestampStr + "." + nonce + ".";
+    String signature = computeHmacSha256Hex(this->cachedDeviceSecret, canonical);
+
     String hostHeader = (port == 80 || port == 443) ? host : (host + ":" + String(port));
     this->activeClient->printf(
         "GET %s HTTP/1.1\r\n"
         "Host: %s\r\n"
-        "User-Agent: ESP32-S3-Sensor/3.0-WS\r\n"
+        "User-Agent: ESP32-S3-Sensor/4.1-HMAC-WS\r\n"
         "Upgrade: websocket\r\n"
         "Connection: Upgrade\r\n"
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Key: %s\r\n"
         "Sec-WebSocket-Version: 13\r\n"
-        "X-Device-ID: %s\r\n\r\n",
-        path.c_str(), hostHeader.c_str(), this->getDeviceId().c_str()
+        "X-Device-ID: %s\r\n"
+        "X-Timestamp: %s\r\n"
+        "X-Nonce: %s\r\n"
+        "X-Signature: %s\r\n\r\n",
+        path.c_str(), hostHeader.c_str(), wsKey.c_str(),
+        deviceId.c_str(), timestampStr.c_str(), nonce.c_str(), signature.c_str()
     );
 
     uint32_t startWait = millis();
@@ -380,22 +497,35 @@ bool TelemetryService::ensureStreamConnected(const String &backendUrl) {
     String statusLine = this->activeClient->readStringUntil('\n');
     statusLine.trim();
 
-    // Doc bo qua HTTP Response Headers ban dau
+    // Doc HTTP Response Headers va xac minh Sec-WebSocket-Accept chuan RFC 6455
+    String serverAccept = "";
     while (this->activeClient->connected()) {
         String headerLine = this->activeClient->readStringUntil('\n');
-        if (headerLine == "\r" || headerLine.length() == 0) {
+        headerLine.trim();
+        if (headerLine.length() == 0) {
             break;
+        }
+        String lowerLine = headerLine;
+        lowerLine.toLowerCase();
+        if (lowerLine.startsWith("sec-websocket-accept:")) {
+            serverAccept = headerLine.substring(21);
+            serverAccept.trim();
         }
     }
 
-    // Kiem tra ma 101 Switching Protocols (hoac 200 neu test local cu)
-    if (statusLine.indexOf("101") == -1 && statusLine.indexOf("200") == -1) {
-        Serial.printf("[Telemetry-WS] Server tu choi nang cap WebSocket: %s\n", statusLine.c_str());
+    // Bat buoc ma HTTP/1.1 101 va dung chu ky Sec-WebSocket-Accept
+    if (!statusLine.startsWith("HTTP/1.1 101")) {
+        Serial.printf("[Telemetry-SEC] Server tu choi ket noi WebSocket: %s\n", statusLine.c_str());
+        this->closeStream();
+        return false;
+    }
+    if (serverAccept != expectedAccept) {
+        Serial.println("[Telemetry-SEC] Sec-WebSocket-Accept khong khop RFC 6455 -> Dong ket noi!");
         this->closeStream();
         return false;
     }
 
-    Serial.println("[Telemetry-WS] DA THIET LAP DUONG ONG WEBSOCKET 1-REQUEST DUY NHAT! Bat dau bom data 1Hz...");
+    Serial.println("[Telemetry-WS] DA THIET LAP DUONG ONG WSS (TLS VERIFIED + RFC6455 ACCEPT + HMAC-SHA256)! Bat dau bom data 1Hz...");
     return true;
 }
 
@@ -411,6 +541,9 @@ HttpSendResult TelemetryService::sendHttpPayload(const String &payload, const St
 
     // Dong goi WebSocket Text Frame (RFC 6455, FIN=1, Opcode=0x01, Masked=1)
     size_t len = payload.length();
+    if (len >= 65535) {
+        return HTTP_SEND_CLIENT_ERROR;
+    }
     size_t headerLen = (len < 126) ? 6 : 8;
     size_t totalFrameLen = headerLen + len;
 
@@ -419,7 +552,9 @@ HttpSendResult TelemetryService::sendHttpPayload(const String &payload, const St
         return HTTP_SEND_RETRYABLE_ERROR;
     }
 
-    const uint8_t mask[4] = { 0x37, 0xFA, 0x21, 0x3D };
+    // Sinh Masking Key 4-byte ngau nhien cho moi frame (RFC 6455 Security)
+    uint8_t mask[4];
+    esp_fill_random(mask, sizeof(mask));
     frame[0] = 0x81; // FIN + Text Frame
     size_t maskOffset = 2;
 
@@ -474,6 +609,25 @@ HttpSendResult TelemetryService::sendHttpPayload(const String &payload, const St
                 this->closeStream();
                 return HTTP_SEND_RETRYABLE_ERROR;
             }
+            if (opcode == 0x09) { // Server/Cloudflare gui Ping -> tra loi Pong co mask (RFC 6455)
+                uint8_t pongFrame[6];
+                pongFrame[0] = 0x8A;
+                pongFrame[1] = 0x80;
+                esp_fill_random(pongFrame + 2, 4);
+                this->activeClient->write(pongFrame, sizeof(pongFrame));
+                // Bo qua payload ping (neu co)
+                uint32_t tSkip = millis();
+                size_t skipped = 0;
+                while (skipped < rLen && (millis() - tSkip < 500)) {
+                    if (this->activeClient->available()) {
+                        this->activeClient->read();
+                        skipped++;
+                    } else {
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                }
+                continue;
+            }
 
             // Doc noi dung payload cua Frame Server tra ve
             String frameBody;
@@ -520,6 +674,7 @@ HttpSendResult TelemetryService::sendHttpPayload(const String &payload, const St
 
 bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     if (!this->littleFsMounted) return true;
+    TelemetryFsGuard fsGuard;
     struct stat st;
     if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) return true;
 
@@ -535,10 +690,16 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     }
 
     size_t recordsToRead = (totalRecords > BATCH_CHUNK_SIZE) ? BATCH_CHUNK_SIZE : totalRecords;
-    TelemetryRecord chunk[BATCH_CHUNK_SIZE];
+    // Cap phat chunk tren Heap/PSRAM thay vi Stack FreeRTOS de tranh tran Stack khi ket hop mbedTLS
+    TelemetryRecord *chunk = (TelemetryRecord *)malloc(recordsToRead * sizeof(TelemetryRecord));
+    if (!chunk) {
+        f.close();
+        return false;
+    }
     size_t actualRead = f.read((uint8_t *)chunk, recordsToRead * sizeof(TelemetryRecord)) / sizeof(TelemetryRecord);
 
     if (actualRead == 0) {
+        free(chunk);
         f.close();
         return false;
     }
@@ -578,6 +739,7 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
         json += "}";
     }
     json += "]}";
+    free(chunk);
 
     HttpSendResult res = this->sendHttpPayload(json, backendUrl, true, actualRead, 0);
     if (res == HTTP_SEND_RETRYABLE_ERROR) {
@@ -630,16 +792,18 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
         data.timestamp = 0;
     }
 
-    // Chi kiem tra cap nhat Backend URL tu NVS moi 15 giay (tranh doc NVS Flash moi giay)
+    // Chi kiem tra cap nhat Backend URL va Device Secret tu NVS moi 5 giay
     uint32_t nowMs = millis();
-    if (this->cachedBackendUrl.length() == 0 || (nowMs - this->lastConfigCheckMs >= 15000)) {
+    if (this->cachedBackendUrl.length() == 0 || (nowMs - this->lastConfigCheckMs >= 5000)) {
         this->lastConfigCheckMs = nowMs;
         String dummySSID, dummyPass, dummyUser, latestUrl;
         bool dummyIsEnt = false;
         this->storage.loadCredentials(dummySSID, dummyPass, dummyUser, dummyIsEnt, latestUrl);
-        if (latestUrl != this->cachedBackendUrl) {
+        String latestSecret = this->storage.loadDeviceSecret();
+        if (latestUrl != this->cachedBackendUrl || latestSecret != this->cachedDeviceSecret) {
             this->cachedBackendUrl = latestUrl;
-            this->closeStream(); // Neu nguoi dung doi URL tren Web UI thi ngat Stream cu
+            this->cachedDeviceSecret = latestSecret;
+            this->closeStream(); // Ngat Stream cu de ket noi lai voi URL/Key moi
         }
     }
 

@@ -93,8 +93,10 @@ export class AppWebsocketGateway
 
         if (role === "branch" && branchId) {
           client.join(`branch-${branchId}`);
+          // Phòng riêng CHỈ dành cho Quản lý chi nhánh để nhận cuộc gọi báo động hỏa hoạn khẩn cấp (không lẫn Dược sĩ)
+          client.join(`branch-manager-${branchId}`);
           this.logger.log(
-            `🏪 Branch connected: ${email} from ${branchId} (${client.id}) → joined room 'branch-${branchId}'`,
+            `🏪 Branch connected: ${email} from ${branchId} (${client.id}) → joined room 'branch-${branchId}', 'branch-manager-${branchId}'`,
           );
         }
 

@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
 import { PushNotificationService } from './push-notification.service';
+import { IotDeviceService } from './iot-device.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { Roles } from '../decorators/roles.decorator';
@@ -16,6 +17,7 @@ export class NotificationController {
   constructor(
     private readonly notificationService: NotificationService,
     private readonly pushService: PushNotificationService,
+    private readonly iotDeviceService?: IotDeviceService,
   ) {}
 
   @Get('me')
@@ -99,10 +101,19 @@ export class NotificationController {
   }
 
   @Patch(':id/read')
-  @ApiOperation({ summary: 'Đánh dấu notification đã đọc' })
+  @ApiOperation({ summary: 'Đánh dấu notification đã đọc (cô lập theo phòng người dùng chống IDOR)' })
   async markAsRead(@Param('id') id: string, @Req() req: any) {
     const user = req.user;
-    const notification = await this.notificationService.markAsRead(id, user.sub || user._id);
+    const notification = await this.notificationService.markAsRead(
+      id,
+      user.sub || user._id,
+      user.role,
+      user.branchId,
+      Boolean(user.isBranchPIC),
+    );
+    if (!notification) {
+      throw new ForbiddenException('Không tìm thấy hoặc bạn không có quyền truy cập thông báo này');
+    }
     return { success: true, data: notification };
   }
 
@@ -125,30 +136,40 @@ export class NotificationController {
   @Post('devices/register')
   @ApiOperation({ summary: 'Đăng ký push token của thiết bị di động' })
   async registerDevice(@Body() body: any, @Req() req: any) {
+    const pushToken = typeof body?.pushToken === 'string' ? body.pushToken.trim() : '';
+    if (!pushToken || pushToken.length < 10 || pushToken.length > 512) {
+      throw new BadRequestException('pushToken không hợp lệ');
+    }
+    const platform = ['android', 'ios', 'web'].includes(String(body?.platform))
+      ? String(body.platform)
+      : 'android';
+    const deviceModel = typeof body?.deviceModel === 'string' ? body.deviceModel.slice(0, 100) : 'Unknown';
+
     const user = req.user;
     const userId = user.sub || user._id;
     const device = await this.pushService.registerToken({
       userId,
       role: user.role,
       branchId: user.branchId,
-      pushToken: body.pushToken,
-      platform: body.platform,
-      deviceModel: body.deviceModel,
+      pushToken,
+      platform,
+      deviceModel,
     });
     return { success: true, data: device };
   }
 
   @Post('devices/unregister')
-  @ApiOperation({ summary: 'Hủy đăng ký push token khi đăng xuất' })
-  async unregisterDevice(@Body() body: any) {
-    await this.pushService.unregisterToken(body.pushToken);
+  @ApiOperation({ summary: 'Hủy đăng ký push token khi đăng xuất (chỉ hủy token thuộc tài khoản hiện tại)' })
+  async unregisterDevice(@Body() body: any, @Req() req: any) {
+    const userId = req.user?.sub || req.user?._id;
+    await this.pushService.unregisterToken(body.pushToken, userId);
     return { success: true, message: 'Device unregistered' };
   }
 
   @Post('test-push')
   @UseGuards(RolesGuard)
-  @Roles('admin', 'director', 'warehouse', 'warehouse_manager')
-  @ApiOperation({ summary: 'Gửi test thông báo còi hú đến điện thoại theo role' })
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Gửi test thông báo đẩy đến điện thoại theo role' })
   async testPush(@Body() body: any) {
     const role = body.role || 'warehouse';
     const title = body.title || 'TEST CÒI BÁO ĐỘNG KHO TỔNG';
@@ -174,15 +195,49 @@ export class NotificationController {
   }
 
   @Post('test-iot-alert')
-  @ApiOperation({ summary: 'Bắn test cảnh báo IoT (GSP hoặc Hỏa hoạn) đến thủ kho' })
+  @ApiOperation({ summary: 'Bắn test cảnh báo IoT (GSP hoặc Hỏa hoạn 50°C) tới đúng Quản lý cơ sở sở hữu trạm' })
   async testIotAlert(@Body() body: any, @Req() req: any) {
     const user = req.user;
-    if (user.role !== 'warehouse' && user.role !== 'admin') {
-      throw new ForbiddenException('Chỉ thủ kho hoặc admin mới có quyền thực hiện test cảnh báo');
+    const role = String(user?.role || '').toLowerCase();
+    if (!['warehouse', 'branch', 'admin'].includes(role)) {
+      throw new ForbiddenException('Chỉ thủ kho, quản lý cơ sở hoặc admin mới có quyền test cảnh báo IoT');
     }
 
     const type = body.type === 'FIRE_EMERGENCY' ? 'FIRE_EMERGENCY' : 'GSP_WARNING';
-    const deviceId = body.deviceId || 'ESP32S3_404CCA44C814';
+    const requestedDeviceId = String(body?.deviceId || '').trim();
+    const station =
+      requestedDeviceId && this.iotDeviceService
+        ? await this.iotDeviceService.getStationContext(requestedDeviceId)
+        : null;
+
+    if (requestedDeviceId && this.iotDeviceService && !station) {
+      throw new NotFoundException(`Không tìm thấy trạm cảm biến IoT ${requestedDeviceId} trên hệ thống`);
+    }
+
+    // Cô lập quyền test theo đúng cơ sở (chống IDOR bắn báo cháy sang chi nhánh khác)
+    const targetType: 'WAREHOUSE' | 'BRANCH' = station
+      ? station.targetType
+      : role === 'branch'
+        ? 'BRANCH'
+        : 'WAREHOUSE';
+    const targetId = station
+      ? station.targetId
+      : role === 'branch'
+        ? String(user.branchId || '')
+        : 'CENTRAL_WH';
+
+    if (role === 'branch' && (targetType !== 'BRANCH' || targetId !== String(user.branchId || ''))) {
+      throw new ForbiddenException('Bạn chỉ có thể thử nghiệm cảnh báo cho trạm thuộc chi nhánh mình');
+    }
+    if (role === 'warehouse' && targetType !== 'WAREHOUSE') {
+      throw new ForbiddenException('Quản lý Kho Tổng chỉ có thể thử nghiệm cảnh báo cho trạm Kho Tổng');
+    }
+
+    const deviceId = station?.deviceId || requestedDeviceId || 'ESP32S3_DEMO';
+    const stationName = station?.name || `Trạm Quan Trắc GSP (${deviceId})`;
+    const facilityName =
+      station?.facilityName || (targetType === 'BRANCH' ? `Chi nhánh ${targetId}` : 'Kho Tổng Trung Tâm');
+    const fireThreshold = station?.fireThreshold ?? 50.0;
 
     let title: string;
     let messageBody: string;
@@ -192,35 +247,44 @@ export class NotificationController {
     let dataPayload: Record<string, string>;
 
     if (type === 'FIRE_EMERGENCY') {
-      title = 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG (TEST)';
-      messageBody = `THỬ NGHIỆM: Kích hoạt chuông báo động hỏa hoạn khẩn cấp tại trạm ${deviceId}!`;
+      title = `BÁO ĐỘNG HỎA HOẠN • ${facilityName.toUpperCase()} (TEST)`;
+      messageBody = `THỬ NGHIỆM: Kích hoạt chuông báo động hỏa hoạn tại ${facilityName} (${stationName})!`;
       channelId = 'fire_emergency_ring_v8';
       sound = 'content://settings/system/ringtone';
       severity = 'EMERGENCY';
       dataPayload = {
         type: 'FIRE_EMERGENCY',
         deviceId,
-        temp: '65.0',
+        stationName,
+        facilityName,
+        targetType,
+        targetId,
+        temp: String((fireThreshold + 2).toFixed(1)),
+        threshold: String(fireThreshold),
         isTest: 'true',
         alertId: `test_${Date.now()}`,
         timestamp: String(Date.now()),
       };
     } else {
-      title = 'CẢNH BÁO QUÁ NHIỆT KHO TỔNG (TEST)';
-      messageBody = `THỬ NGHIỆM: Nhiệt độ kho tổng vượt ngưỡng an toàn GSP tại trạm ${deviceId}!`;
+      title = `CẢNH BÁO QUÁ NHIỆT GSP • ${facilityName} (TEST)`;
+      messageBody = `THỬ NGHIỆM: Nhiệt độ tại ${facilityName} (${stationName}) vượt ngưỡng an toàn GSP!`;
       channelId = 'iot_temperature_critical';
       sound = 'default';
       severity = 'WARNING';
       dataPayload = {
         type: 'IOT_TEMPERATURE_ALERT',
         deviceId,
-        temp: '42.0',
+        stationName,
+        facilityName,
+        targetType,
+        targetId,
+        temp: '36.5',
+        threshold: String(station?.tempMax ?? 30.0),
         isTest: 'true',
       };
     }
 
-    // Chỉ bắn Push Notification qua FCM tới toàn bộ thiết bị Thủ kho (đánh thức cả máy đang khóa / tắt app / mở app)
-    const result = await this.pushService.sendToRole('warehouse', {
+    const result = await this.pushService.sendToFacilityManager(targetType, targetId, {
       title,
       body: messageBody,
       channelId,
@@ -231,9 +295,10 @@ export class NotificationController {
 
     return {
       success: true,
-      message: `Đã gửi thử nghiệm ${type} tới thủ kho`,
+      message: `Đã gửi thử nghiệm ${type} tới quản lý ${facilityName}`,
       type,
       deviceId,
+      facilityName,
       result,
     };
   }

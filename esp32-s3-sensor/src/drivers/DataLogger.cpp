@@ -1,4 +1,10 @@
 #include "DataLogger.h"
+#include "../network/StorageManager.h"
+
+struct DataLoggerFsGuard {
+    DataLoggerFsGuard() { StorageManager::lockFs(); }
+    ~DataLoggerFsGuard() { StorageManager::unlockFs(); }
+};
 
 static const char* SNAPSHOT_FILE = "/history.bin";
 
@@ -178,6 +184,7 @@ String DataLogger::getCsvString() {
 
 bool DataLogger::saveSnapshot() {
     if (!this->buffer || this->count == 0) return false;
+    DataLoggerFsGuard fsGuard;
 
     File f = LittleFS.open(SNAPSHOT_FILE, "w");
     if (!f) {
@@ -196,6 +203,7 @@ bool DataLogger::saveSnapshot() {
 
 bool DataLogger::loadSnapshot() {
     if (!this->buffer) return false;
+    DataLoggerFsGuard fsGuard;
     if (!LittleFS.exists(SNAPSHOT_FILE)) {
         Serial.println("[DataLogger] Chua co file snapshot Flash cu.");
         return false;

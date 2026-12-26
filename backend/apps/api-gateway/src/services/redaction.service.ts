@@ -11,6 +11,8 @@ export class RedactionService {
     'newPassword',
     'oldPassword',
     'apiKey',
+    'deviceSecret',
+    'secretEncrypted',
     'otp',
     'cardNo',
     'cccd',

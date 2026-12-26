@@ -39,21 +39,40 @@ export interface TelemetryRecord {
 }
 
 export interface SensorStation {
+  _id?: string;
   deviceId: string;
   name: string;
-  targetType: string;
+  targetType: 'WAREHOUSE' | 'BRANCH';
   targetId: string;
+  facilityName?: string;
   tempMin: number;
   tempMax: number;
   humMax: number;
+  fireThreshold?: number;
+  status?: 'ACTIVE' | 'REVOKED';
   isActive: boolean;
+  secretKeyPrefix?: string;
+  hasSecret?: boolean;
+  provisionedBy?: string;
   lastSeenAt?: string;
   lastMetrics?: TelemetryMetrics;
 }
 
+export interface ProvisionIotDevicePayload {
+  deviceId: string;
+  name: string;
+  targetType: 'WAREHOUSE' | 'BRANCH';
+  targetId: string;
+  facilityName?: string;
+  tempMin?: number;
+  tempMax?: number;
+  humMax?: number;
+  fireThreshold?: number;
+}
+
 export const sensorTelemetryService = {
   // Lấy chỉ số mới nhất của trạm
-  async getLatest(deviceId?: string): Promise<{ success: boolean; station: SensorStation; data: TelemetryRecord | null }> {
+  async getLatest(deviceId?: string): Promise<{ success: boolean; station: SensorStation | null; data: TelemetryRecord | null }> {
     const res = await api.get(API_ENDPOINTS.SENSORS.LATEST, {
       params: deviceId ? { deviceId } : {},
     });
@@ -85,9 +104,54 @@ export const sensorTelemetryService = {
     return res.data;
   },
 
-  // Lấy danh sách các trạm đo
+  // Lấy danh sách các trạm đo trong phạm vi quyền của người dùng
   async getStations(): Promise<{ success: boolean; data: SensorStation[] }> {
     const res = await api.get(API_ENDPOINTS.SENSORS.STATIONS);
+    return res.data;
+  },
+
+  // =========================================================================
+  // ADMIN IT: CẤP PHÁT & QUẢN TRỊ BẢO MẬT THIẾT BỊ ESP32-S3 ĐA CƠ SỞ
+  // =========================================================================
+  async adminListDevices(): Promise<{ success: boolean; data: SensorStation[] }> {
+    const res = await api.get(API_ENDPOINTS.SENSORS.ADMIN_DEVICES);
+    return res.data;
+  },
+
+  async adminProvisionDevice(
+    payload: ProvisionIotDevicePayload,
+  ): Promise<{ success: boolean; message: string; data: SensorStation; deviceSecret: string }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICES, payload);
+    return res.data;
+  },
+
+  async adminUpdateDevice(
+    deviceId: string,
+    payload: Partial<ProvisionIotDevicePayload> & { status?: 'ACTIVE' | 'REVOKED' },
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.patch(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_DETAIL(deviceId), payload);
+    return res.data;
+  },
+
+  async adminRotateSecret(
+    deviceId: string,
+  ): Promise<{ success: boolean; message: string; data: SensorStation; deviceSecret: string }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_ROTATE(deviceId));
+    return res.data;
+  },
+
+  async adminRevokeDevice(deviceId: string): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_REVOKE(deviceId));
+    return res.data;
+  },
+
+  async adminActivateDevice(deviceId: string): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_ACTIVATE(deviceId));
+    return res.data;
+  },
+
+  async adminDeleteDevice(deviceId: string): Promise<{ success: boolean; message: string }> {
+    const res = await api.delete(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_DETAIL(deviceId));
     return res.data;
   },
 };

@@ -7,9 +7,12 @@ import { DeviceToken, DeviceTokenSchema } from './schemas/device-token.schema';
 import { IotAlert, IotAlertSchema } from './schemas/iot-alert.schema';
 import { SensorStation, SensorStationSchema } from './schemas/sensor-station.schema';
 import { PushNotificationService } from './push-notification.service';
+import { IotDeviceService } from './iot-device.service';
+import { RedisModule } from '../redis/redis.module';
 
 @Module({
   imports: [
+    RedisModule,
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
       { name: DeviceToken.name, schema: DeviceTokenSchema },
@@ -18,8 +21,7 @@ import { PushNotificationService } from './push-notification.service';
     ]),
   ],
   controllers: [NotificationController],
-  providers: [NotificationService, PushNotificationService],
-  exports: [NotificationService, PushNotificationService],
+  providers: [NotificationService, PushNotificationService, IotDeviceService],
+  exports: [NotificationService, PushNotificationService, IotDeviceService],
 })
 export class NotificationModule {}
-

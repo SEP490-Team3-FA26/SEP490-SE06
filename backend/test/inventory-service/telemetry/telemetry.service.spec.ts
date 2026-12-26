@@ -4,7 +4,7 @@ import { TelemetryService } from '../../../apps/inventory-service/src/telemetry/
 import { SensorTelemetry } from '../../../apps/inventory-service/src/telemetry/schemas/sensor-telemetry.schema';
 import { SensorStation } from '../../../apps/inventory-service/src/telemetry/schemas/sensor-station.schema';
 
-describe('TelemetryService', () => {
+describe('TelemetryService (Multi-Facility Isolation & Provisioning)', () => {
   let service: TelemetryService;
 
   const mockTelemetryModel: any = {
@@ -18,6 +18,7 @@ describe('TelemetryService', () => {
   const mockStationModel: any = {
     syncIndexes: jest.fn().mockResolvedValue(true),
     findOne: jest.fn(),
+    find: jest.fn(),
     create: jest.fn(),
     updateOne: jest.fn().mockReturnValue({ catch: jest.fn() }),
   };
@@ -48,7 +49,6 @@ describe('TelemetryService', () => {
 
   describe('getHistory', () => {
     it('should query MongoDB with limit and preserve alert records during downsampling', async () => {
-      // Giả lập 600 bản ghi, trong đó bản ghi thứ 15 có alert: true
       const fakeRecords = Array.from({ length: 600 }, (_, i) => ({
         timestamp: 1700000000 + i,
         seq: i,
@@ -66,17 +66,21 @@ describe('TelemetryService', () => {
 
       mockTelemetryModel.find.mockReturnValue(mockQueryChain);
       mockStationModel.findOne.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         sort: jest.fn().mockReturnThis(),
-        lean: jest.fn().mockResolvedValue({ deviceId: 'ESP32S3_TEST123456' }),
+        lean: jest.fn().mockResolvedValue({
+          deviceId: 'ESP32S3_TEST123456',
+          targetType: 'WAREHOUSE',
+          targetId: 'CENTRAL_WH',
+        }),
       });
 
-      const res = await service.getHistory('ESP32S3_TEST123456', '24h');
+      const res = await service.getHistory('ESP32S3_TEST123456', '24h', undefined, undefined, 'admin');
 
       expect(res.success).toBe(true);
       expect(mockTelemetryModel.find).toHaveBeenCalled();
       expect(mockQueryChain.limit).toHaveBeenCalledWith(3000);
 
-      // Downsampling phải luôn bảo tồn bản ghi có alert = true
       const alertFound = res.records.some((r) => r.status?.alert === true);
       expect(alertFound).toBe(true);
     });
@@ -89,28 +93,75 @@ describe('TelemetryService', () => {
         lean: jest.fn().mockResolvedValue([]),
       };
       mockTelemetryModel.find.mockReturnValue(mockQueryChain);
+      mockStationModel.findOne.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue({
+          deviceId: 'ESP32S3_TEST',
+          targetType: 'WAREHOUSE',
+          targetId: 'CENTRAL_WH',
+        }),
+      });
 
       const toSec = 1700000000;
-      const fromSec = toSec - 30 * 86400; // 30 ngày
+      const fromSec = toSec - 30 * 86400;
 
-      const res = await service.getHistory('ESP32S3_TEST', undefined, fromSec, toSec);
+      const res = await service.getHistory('ESP32S3_TEST', undefined, fromSec, toSec, 'admin');
 
       expect(res.success).toBe(true);
-      // from phải bị cắt ngắn về tối đa 7 ngày trước to
       expect(res.to - res.from).toBeLessThanOrEqual(7 * 86400);
+    });
+
+    it('should fail-closed (forbidden) when userRole is missing', async () => {
+      const res: any = await service.getHistory('ESP32S3_TEST', '1h');
+      expect(res.success).toBe(false);
+      expect(res.forbidden).toBe(true);
+    });
+
+    it('should block cross-branch IDOR access when branch user requests another facility deviceId', async () => {
+      mockStationModel.findOne.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue({
+          deviceId: 'ESP32_BRANCH_02',
+          targetType: 'BRANCH',
+          targetId: 'BR-002',
+        }),
+      });
+
+      const res: any = await service.getHistory('ESP32_BRANCH_02', '1h', undefined, undefined, 'branch', 'BR-001');
+
+      expect(res.success).toBe(false);
+      expect(res.forbidden).toBe(true);
+      expect(mockTelemetryModel.find).not.toHaveBeenCalled();
     });
   });
 
   describe('handleIngestEvent', () => {
     it('should ignore payload if deviceId is invalid or excessively long', async () => {
       await service.handleIngestEvent({
-        deviceId: 'A'.repeat(50), // Quá 40 ký tự
+        deviceId: 'A'.repeat(50),
         isBatch: false,
         record: { timestamp: 1700000000 },
         receivedAt: new Date().toISOString(),
       });
 
       expect(mockStationModel.findOne).not.toHaveBeenCalled();
+      expect(mockTelemetryModel.create).not.toHaveBeenCalled();
+    });
+
+    it('should drop telemetry from unprovisioned device (no auto-upsert)', async () => {
+      mockStationModel.findOne.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue(null),
+      });
+
+      await service.handleIngestEvent({
+        deviceId: 'ROGUE_ESP32_999',
+        isBatch: false,
+        record: { timestamp: 1700000000, metrics: { temperature: 65, humidity: 50 } },
+        receivedAt: new Date().toISOString(),
+      });
+
+      expect(mockStationModel.create).not.toHaveBeenCalled();
       expect(mockTelemetryModel.create).not.toHaveBeenCalled();
     });
   });

@@ -83,7 +83,7 @@ describe('FireEmergencyNotifeeService (Cảnh Báo Hỏa Hoạn Full-Screen APK 
       await FireEmergencyNotifeeService.triggerFireEmergencyAlarm(payload);
 
       expect(FireEmergencyNotifeeService.getIsAlarmActive()).toBe(true);
-      expect(FireEmergencyNotifeeService.getCurrentPayload()).toEqual(payload);
+      expect(FireEmergencyNotifeeService.getCurrentPayload()).toEqual(expect.objectContaining(payload));
       expect(Vibration.vibrate).toHaveBeenCalledWith([0, 1000, 500, 1000, 500, 1000], true);
       expect(mockCreateChannel).toHaveBeenCalledWith(
         expect.objectContaining({

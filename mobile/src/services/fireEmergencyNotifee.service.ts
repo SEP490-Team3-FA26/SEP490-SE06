@@ -45,6 +45,9 @@ export interface FireAlertPayload {
   title?: string;
   body?: string;
   deviceId?: string;
+  stationName?: string;
+  facilityName?: string;
+  threshold?: string;
   temp?: string;
   isTest?: boolean;
   alertId?: string;
@@ -113,10 +116,18 @@ class FireEmergencyNotifeeManager {
 
   // Kích hoạt cuộc gọi báo động hỏa hoạn (Pop-up CallStyle 2 nút Đỏ/Xanh + Full-Screen Call UI + Loop Ringtone)
   public async triggerFireEmergencyAlarm(payload: FireAlertPayload): Promise<void> {
+    const facilityLabel = payload.facilityName || 'Kho Tổng GSP';
     const normalizedPayload: FireAlertPayload = {
-      title: payload.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG',
+      title:
+        payload.title ||
+        (payload.facilityName
+          ? `BÁO ĐỘNG HỎA HOẠN • ${payload.facilityName.toUpperCase()}`
+          : 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG'),
       body: payload.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!',
       deviceId: payload.deviceId || 'KHO-TONG-GSP',
+      stationName: payload.stationName || payload.deviceId || 'Trạm Quan Trắc GSP',
+      facilityName: facilityLabel,
+      threshold: payload.threshold || '50.0',
       temp: payload.temp || 'N/A',
       isTest: Boolean(payload.isTest),
       alertId: payload.alertId,
@@ -149,12 +160,15 @@ class FireEmergencyNotifeeManager {
     this.registerEventHandlers();
 
     const title = normalizedPayload.title!;
-    const body = `Nhiệt độ ${normalizedPayload.temp}°C • Trạm ${normalizedPayload.deviceId}`;
+    const body = `Nhiệt độ ${normalizedPayload.temp}°C (≥ ${normalizedPayload.threshold}°C) • ${normalizedPayload.stationName}`;
     const notificationData = {
       type: 'FIRE_EMERGENCY',
       title,
       body: normalizedPayload.body!,
       deviceId: String(normalizedPayload.deviceId || ''),
+      stationName: String(normalizedPayload.stationName || ''),
+      facilityName: String(normalizedPayload.facilityName || 'Kho Tổng GSP'),
+      threshold: String(normalizedPayload.threshold || '50.0'),
       temp: String(normalizedPayload.temp || ''),
       isTest: String(Boolean(normalizedPayload.isTest)),
       alertId: String(normalizedPayload.alertId || ''),
@@ -217,7 +231,7 @@ class FireEmergencyNotifeeManager {
         await notifee.displayNotification({
           id: targetNotifId,
           title,
-          subtitle: 'Kho Tổng GSP • ABC Pharmacy',
+          subtitle: `${normalizedPayload.facilityName} • ABC Pharmacy`,
           body,
           data: notificationData,
           android: {
@@ -231,7 +245,7 @@ class FireEmergencyNotifeeManager {
         await notifee.displayNotification({
           id: targetNotifId,
           title,
-          subtitle: 'Kho Tổng GSP • ABC Pharmacy',
+          subtitle: `${normalizedPayload.facilityName} • ABC Pharmacy`,
           body,
           data: notificationData,
           android: {
@@ -324,10 +338,14 @@ class FireEmergencyNotifeeManager {
     notification?: any,
     callState: EmergencyCallState = 'RINGING'
   ): void {
+    const facilityName = String(data?.facilityName || 'Kho Tổng GSP');
     const payload: FireAlertPayload = {
-      title: String(data?.title || notification?.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG'),
+      title: String(data?.title || notification?.title || `BÁO ĐỘNG HỎA HOẠN • ${facilityName.toUpperCase()}`),
       body: String(data?.body || notification?.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!'),
       deviceId: String(data?.deviceId || 'KHO-TONG-GSP'),
+      stationName: String(data?.stationName || data?.deviceId || 'Trạm Quan Trắc GSP'),
+      facilityName,
+      threshold: String(data?.threshold || '50.0'),
       temp: String(data?.temp || 'N/A'),
       isTest: data?.isTest === 'true' || data?.isTest === true,
       alertId: data?.alertId ? String(data.alertId) : undefined,

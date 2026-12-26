@@ -105,7 +105,17 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      expressApp.use(express.json({ limit: '10mb' }));
+      // Lưu rawBody gốc phục vụ xác thực chữ ký HMAC-SHA256 cho IoT HTTP POST
+      expressApp.use(
+        express.json({
+          limit: '10mb',
+          verify: (req: any, _res: any, buf: Buffer) => {
+            if (buf && buf.length > 0) {
+              req.rawBody = buf;
+            }
+          },
+        }),
+      );
       expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
       // Chặn toàn cục MongoDB Operator Injection ($ne, $gt, $where, dấu chấm) trên body/query/params
       expressApp.use(nosqlSanitizeMiddleware);

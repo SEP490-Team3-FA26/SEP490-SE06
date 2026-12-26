@@ -4,11 +4,39 @@
 #include "WebStyles.h"
 #include "WebScript.h"
 
+// Escape ky tu dac biet HTML chong XSS / Attribute Injection
+inline String htmlEscapeAttr(const String &raw) {
+    String out;
+    out.reserve(raw.length() + 16);
+    for (size_t i = 0; i < raw.length(); i++) {
+        char c = raw[i];
+        if (c == '&') out += F("&amp;");
+        else if (c == '<') out += F("&lt;");
+        else if (c == '>') out += F("&gt;");
+        else if (c == '"') out += F("&quot;");
+        else if (c == '\'') out += F("&#39;");
+        else out += c;
+    }
+    return out;
+}
+
 // Ham stream truc tiep tung phan ma HTML trang Web Captive Portal qua WebServer (Chunked Transfer)
-// Tranh tran bo nho RAM (Heap Out-Of-Memory) va dam bao toan bo trang duoc truyen nguyen ven 100%
-inline void streamCaptivePortalHTML(WebServer &server, const String &savedSSID, const String &savedPass, const String &savedUser, bool savedIsEnt, const String &savedBackend) {
-    // 1. Head & CSS
-    server.sendContent_P(PSTR("<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'><title>Cài Đặt ESP32 Sensor</title><style>"));
+// Khong bao gio render plaintext mat khau WiFi hay Device Secret vao DOM HTML
+inline void streamCaptivePortalHTML(
+    WebServer &server,
+    const String &deviceId,
+    const String &savedSSID,
+    bool hasWifiPass,
+    const String &savedUser,
+    bool savedIsEnt,
+    const String &savedBackend,
+    bool hasDeviceSecret,
+    const String &csrfToken
+) {
+    // 1. Head, CSRF Token & CSS
+    server.sendContent_P(PSTR("<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'><title>Cài Đặt ESP32 Sensor</title><script>window.__CSRF_TOKEN__='"));
+    server.sendContent(htmlEscapeAttr(csrfToken));
+    server.sendContent_P(PSTR("';</script><style>"));
     server.sendContent_P(WEB_STYLES_CSS);
     server.sendContent_P(PSTR("</style></head><body>"));
 
@@ -20,20 +48,26 @@ inline void streamCaptivePortalHTML(WebServer &server, const String &savedSSID, 
     chunk = F("<div id='tabContentWifi'>");
     server.sendContent(chunk);
 
-    // 4. Form Wi-Fi
-    chunk = F("<div id='alertBox' class='alert-box'></div><form id='wifiForm' onsubmit='submitForm(event)'><label>Tên Wi-Fi (SSID)</label><div class='input-group'><input type='text' id='ssid' name='ssid' placeholder='Chọn hoặc tự nhập SSID' required value='");
-    chunk += savedSSID;
+    // 4. Form Wi-Fi & Device Secret (An toan: khong xuat plaintext password/secret ra HTML)
+    chunk = F("<div style='background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:12px;padding:10px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;'><div><div style='font-size:10px;color:#94a3b8;font-weight:700;'>MÃ THIẾT BỊ (CẤP PHÁT TRÊN ADMIN IT)</div><div style='font-family:monospace;font-size:14px;font-weight:800;color:#34d399;user-select:all;'>");
+    chunk += htmlEscapeAttr(deviceId);
+    chunk += F("</div></div><span style='font-size:10px;padding:3px 8px;border-radius:999px;font-weight:700;background:");
+    chunk += (hasDeviceSecret ? F("rgba(16,185,129,0.2);color:#34d399;'>HMAC OK") : F("rgba(245,158,11,0.2);color:#fbbf24;'>CHƯA CÓ KEY"));
+    chunk += F("</span></div><div id='alertBox' class='alert-box'></div><form id='wifiForm' onsubmit='submitForm(event)'><label>Tên Wi-Fi (SSID)</label><div class='input-group'><input type='text' id='ssid' name='ssid' placeholder='Chọn hoặc tự nhập SSID' required value='");
+    chunk += htmlEscapeAttr(savedSSID);
     chunk += F("'><button type='button' class='btn-open-modal' onclick='openWifiModal()'><svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M5 12.55a11 11 0 0 1 14.08 0'></path><path d='M1.42 9a16 16 0 0 1 21.16 0'></path><path d='M8.53 16.11a6 6 0 0 1 6.95 0'></path><line x1='12' y1='20' x2='12.01' y2='20'></line></svg><span>Chọn Mạng</span></button></div><div class='toggle-box'><div style='display:flex; flex-direction:column; gap:2px;'><span>Wi-Fi Trường Học / Cty</span><span style='font-size:11px; color:#64748b;'>Chuẩn WPA2-Enterprise</span></div><label class='switch'><input type='checkbox' id='is_ent' name='is_ent' value='1' onchange='toggleEnterprise()' ");
     if (savedIsEnt) chunk += F("checked");
     chunk += F("><span class='slider'></span></label></div><div id='userBlock' style='display: ");
     chunk += (savedIsEnt ? F("block") : F("none"));
     chunk += F(";'><label>Tài Khoản / MSSV (Username)</label><input type='text' id='username' name='username' placeholder='Nhập mã số sinh viên hoặc email' value='");
-    chunk += savedUser;
-    chunk += F("'></div><label>Mật Khẩu (Password)</label><input type='password' id='password' name='password' placeholder='Nhập mật khẩu Wi-Fi' value='");
-    chunk += savedPass;
-    chunk += F("'><label>Địa Chỉ Backend API (HTTP POST)</label><input type='text' id='backend' name='backend' placeholder='http://103.75.187.86:4000/api/sensor' value='");
-    chunk += savedBackend;
-    chunk += F("'><button type='submit' id='btnSubmit' class='btn-submit'>Lưu &amp; Kết Nối Ngay</button></form><button type='button' class='btn-reset-wifi' id='btnResetWifi' onclick='resetWifiCredentials()'>Ngắt mạng Wi-Fi</button></div>");
+    chunk += htmlEscapeAttr(savedUser);
+    chunk += F("'></div><label>Mật Khẩu Wi-Fi (Password)</label><input type='password' id='password' name='password' autocomplete='new-password' placeholder='");
+    chunk += (hasWifiPass ? F("Đã lưu trong NVS (để trống nếu giữ nguyên)") : F("Nhập mật khẩu Wi-Fi"));
+    chunk += F("' value=''><label>Địa Chỉ Backend API (HTTPS/WSS)</label><input type='text' id='backend' name='backend' placeholder='https://abcpharmacy.store/api/sensor' value='");
+    chunk += htmlEscapeAttr(savedBackend);
+    chunk += F("'><label>Device Secret (Khóa HMAC-SHA256 từ Admin IT)</label><input type='password' id='device_secret' name='device_secret' autocomplete='new-password' placeholder='");
+    chunk += (hasDeviceSecret ? F("Đã lưu khóa HMAC (dán khóa mới nếu xoay vòng)") : F("Dán 64 ký tự Device Secret từ trang Admin IT"));
+    chunk += F("' value=''><label>Đổi Mật Khẩu Web Portal (tùy chọn, ≥ 8 ký tự)</label><input type='password' id='portal_pass' name='portal_pass' autocomplete='new-password' placeholder='Để trống nếu giữ mật khẩu hiện tại' value=''><button type='submit' id='btnSubmit' class='btn-submit'>Lưu &amp; Kết Nối An Toàn</button></form><button type='button' class='btn-reset-wifi' id='btnResetWifi' onclick='resetWifiCredentials()'>Ngắt mạng Wi-Fi</button></div>");
     server.sendContent(chunk);
 
     // 5. Tab 2: Cảm Biến Toàn Diện & Stress Test CPU

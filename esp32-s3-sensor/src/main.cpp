@@ -224,10 +224,10 @@ void loop() {
     if (!bootWasPressed) {
       bootWasPressed = true;
       bootPressStartTime = currentMillis;
-      Serial.println("[SYSTEM] Dang nhan nut BOOT... Giu 1 giay de xoa WiFi.");
+      Serial.println("[SYSTEM] Dang nhan nut BOOT... Giu 5 giay de xoa cau hinh.");
     } else if (currentMillis - bootPressStartTime >= BOOT_HOLD_RESET_MS) {
-      Serial.println("[SYSTEM] XAC NHAN: Da giu nut BOOT du 1 giay!");
-      Serial.println("[SYSTEM] Dang xoa cau hinh WiFi trong Flash (NVS)...");
+      Serial.println("[SYSTEM] XAC NHAN: Da giu nut BOOT du 5 giay!");
+      Serial.println("[SYSTEM] Dang xoa cau hinh WiFi & Device Secret trong Flash (NVS)...");
 
       // Coi bip va LED bat sang bao hieu
       digitalWrite(PIN_BUZZER, HIGH);
@@ -250,7 +250,7 @@ void loop() {
     if (bootWasPressed) {
       bootWasPressed = false;
       if (currentMillis - bootPressStartTime < BOOT_HOLD_RESET_MS) {
-        Serial.println("[SYSTEM] Da tha nut BOOT truoc 1 giay -> Huy bo xoa WiFi.");
+        Serial.println("[SYSTEM] Da tha nut BOOT truoc 5 giay -> Huy bo xoa cau hinh.");
       }
     }
   }

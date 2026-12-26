@@ -14,7 +14,7 @@ export class TelemetryService implements OnModuleInit {
   // Ghi nhận trạng thái cảnh báo gần nhất để phát hiện mốc chuyển đổi trạng thái (State Transition)
   private readonly lastAlertMap = new Map<string, boolean>();
 
-  // Bộ nhớ đệm cấu hình trạm trong RAM để tránh query findOne vào MongoDB mỗi giây
+  // Bộ nhớ đệm cấu hình trạm trong RAM (TTL 30s) để phản ánh nhanh khi Admin IT đổi cơ sở hoặc thu hồi
   private readonly stationCache = new Map<string, { station: any; cachedAt: number }>();
 
   // Mốc thời gian cập nhật sensor_stations gần nhất (giãn cách tối thiểu 15s để giảm tải DB)
@@ -29,7 +29,6 @@ export class TelemetryService implements OnModuleInit {
 
   async onModuleInit() {
     try {
-      // Tự động đồng bộ các index khai báo trong schema (bao gồm TTL 7 ngày tự dọn dẹp)
       await Promise.all([
         this.telemetryModel.syncIndexes(),
         this.stationModel.syncIndexes(),
@@ -40,8 +39,88 @@ export class TelemetryService implements OnModuleInit {
     }
   }
 
+  // Đồng bộ trạm ESP32 từ Admin IT (API Gateway) sang Inventory DB để hoạt động nhất quán cả khi tách DB riêng
+  async handleStationSynced(payload: any) {
+    const deviceId = String(payload?.deviceId || '').trim();
+    if (!deviceId) return;
+    await this.stationModel.updateOne(
+      { deviceId },
+      {
+        $set: {
+          name: payload.name || `Trạm Quan Trắc GSP (${deviceId})`,
+          targetType: payload.targetType === 'BRANCH' ? 'BRANCH' : 'WAREHOUSE',
+          targetId: payload.targetId || 'CENTRAL_WH',
+          facilityName: payload.facilityName || 'Kho Tổng Trung Tâm',
+          tempMin: Number(payload.tempMin ?? 15.0),
+          tempMax: Number(payload.tempMax ?? 30.0),
+          humMax: Number(payload.humMax ?? 70.0),
+          fireThreshold: Number(payload.fireThreshold ?? 50.0),
+          status: payload.status === 'REVOKED' ? 'REVOKED' : 'ACTIVE',
+          isActive: payload.status ? payload.status === 'ACTIVE' : payload.isActive !== false,
+          secretKeyPrefix: payload.secretKeyPrefix,
+          provisionedBy: payload.provisionedBy,
+        },
+      },
+      { upsert: true },
+    );
+    this.stationCache.delete(deviceId);
+    this.logger.log(`[Station-Sync] Da dong bo cau hinh tram ${deviceId} (${payload.targetType}:${payload.targetId})`);
+  }
+
+  async handleStationDeleted(deviceId?: string) {
+    if (!deviceId) return;
+    await this.stationModel.deleteOne({ deviceId });
+    this.stationCache.delete(deviceId);
+    this.logger.log(`[Station-Sync] Da xoa tram ${deviceId} khoi Inventory DB`);
+  }
+
+  // Xây dựng bộ lọc cô lập cơ sở theo Role & BranchId (Fail-Closed 100%, Chống IDOR/BOLA)
+  private buildScopeFilter(userRole?: string, userBranchId?: string): Record<string, any> | null {
+    const role = String(userRole || '').toLowerCase().trim();
+    if (!role) {
+      return null; // Fail-closed: từ chối nếu thiếu role
+    }
+    if (role === 'admin' || role === 'director' || role === 'head_branch') {
+      return {};
+    }
+    if (role === 'warehouse' || role === 'warehouse_manager' || role === 'warehouse_staff') {
+      return { targetType: 'WAREHOUSE' };
+    }
+    if (role === 'branch' || role === 'pharmacist') {
+      if (!userBranchId) {
+        return null;
+      }
+      return { targetType: 'BRANCH', targetId: String(userBranchId).trim() };
+    }
+    return null;
+  }
+
+  // Kiểm tra 1 trạm cụ thể có nằm trong phạm vi quyền của user hiện tại hay không (Fail-Closed)
+  private isStationAllowedForUser(
+    station: any,
+    userRole?: string,
+    userBranchId?: string,
+  ): boolean {
+    const role = String(userRole || '').toLowerCase().trim();
+    if (!role) return false;
+    if (role === 'admin' || role === 'director' || role === 'head_branch') {
+      return true;
+    }
+    if (role === 'warehouse' || role === 'warehouse_manager' || role === 'warehouse_staff') {
+      return (station?.targetType || 'WAREHOUSE') === 'WAREHOUSE';
+    }
+    if (role === 'branch' || role === 'pharmacist') {
+      if (!userBranchId) return false;
+      return (
+        station?.targetType === 'BRANCH' &&
+        String(station?.targetId || '').trim() === String(userBranchId).trim()
+      );
+    }
+    return false;
+  }
+
   // =========================================================================
-  // XỬ LÝ INGESTION TỪ KAFKA (HỖ TRỢ CẢ REALTIME VÀ BATCH INGESTION)
+  // XỬ LÝ INGESTION TỪ KAFKA (CHỈ NHẬN TRẠM ĐÃ ĐƯỢC ADMIN IT CẤP PHÁT & ACTIVE)
   // =========================================================================
   async handleIngestEvent(payload: {
     deviceId: string;
@@ -53,34 +132,38 @@ export class TelemetryService implements OnModuleInit {
     const { deviceId, isBatch, record, records } = payload;
     if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 40) return;
 
-    // Chống rò rỉ bộ nhớ RAM: khống chế kích thước tối đa 50 trạm
-    if (this.stationCache.size > 50) this.stationCache.clear();
-    if (this.lastSavedMap.size > 50) this.lastSavedMap.clear();
-    if (this.lastAlertMap.size > 50) this.lastAlertMap.clear();
-    if (this.lastStationUpdateMap.size > 50) this.lastStationUpdateMap.clear();
+    // Chống rò rỉ bộ nhớ RAM
+    if (this.stationCache.size > 100) this.stationCache.clear();
+    if (this.lastSavedMap.size > 100) this.lastSavedMap.clear();
+    if (this.lastAlertMap.size > 100) this.lastAlertMap.clear();
+    if (this.lastStationUpdateMap.size > 100) this.lastStationUpdateMap.clear();
 
     const nowMs = Date.now();
 
-    // 1. Tự động tìm hoặc upsert trạm cảm biến (ưu tiên đọc từ cache RAM)
-    let stationEntry = this.stationCache.get(deviceId);
+    // 1. Tra cứu trạm đã được Admin IT cấp phát (TUYỆT ĐỐI KHÔNG tự động tạo trạm lạ)
+    const stationEntry = this.stationCache.get(deviceId);
     let station = stationEntry?.station;
 
-    if (!station || nowMs - stationEntry.cachedAt > 300000) {
-      station = await this.stationModel.findOne({ deviceId });
-      if (!station) {
-        station = await this.stationModel.create({
-          deviceId,
-          name: `Trạm Quan Trắc Kho Tổng GSP (${deviceId})`,
-          targetType: 'WAREHOUSE',
-          targetId: 'CENTRAL_WH',
-          tempMin: 15.0,
-          tempMax: 40.0,
-          humMax: 70.0,
-          isActive: true,
-        });
-        this.logger.log(`[SensorStation] Đã tự động tạo trạm mới cho thiết bị: ${deviceId}`);
-      }
-      this.stationCache.set(deviceId, { station, cachedAt: nowMs });
+    if (!stationEntry || nowMs - stationEntry.cachedAt > 30000) {
+      station = await this.stationModel
+        .findOne({ deviceId })
+        .select('-secretEncrypted')
+        .lean();
+      this.stationCache.set(deviceId, { station: station || null, cachedAt: nowMs });
+    }
+
+    if (!station) {
+      this.logger.warn(
+        `[Telemetry-SEC] Tu choi luu du lieu tu thiet bi chua cap phat: ${deviceId}`,
+      );
+      return;
+    }
+
+    if (station.status === 'REVOKED' || station.isActive === false) {
+      this.logger.warn(
+        `[Telemetry-SEC] Tu choi luu du lieu tu thiet bi da bi thu hoi: ${deviceId}`,
+      );
+      return;
     }
 
     const items = isBatch ? (records || []) : (record ? [record] : []);
@@ -92,8 +175,10 @@ export class TelemetryService implements OnModuleInit {
       const temp = Number(item.metrics?.temperature ?? 0);
       const hum = Number(item.metrics?.humidity ?? 0);
 
-      // Tự động kiểm tra cờ vi phạm GSP (Nhiệt độ > 40°C hoặc Độ ẩm > 70%)
-      const isGspViolated = temp > (station.tempMax || 40.0) || hum > (station.humMax || 70.0);
+      const tempMax = Number(station.tempMax ?? 30.0);
+      const humMax = Number(station.humMax ?? 70.0);
+      const fireThreshold = Number(station.fireThreshold ?? 50.0);
+      const isGspViolated = temp > tempMax || hum > humMax || temp >= fireThreshold;
 
       return {
         deviceId,
@@ -130,46 +215,43 @@ export class TelemetryService implements OnModuleInit {
     const lastStationUpdate = this.lastStationUpdateMap.get(deviceId) || 0;
     if (nowMs - lastStationUpdate >= 15000) {
       this.lastStationUpdateMap.set(deviceId, nowMs);
-      this.stationModel.updateOne(
-        { deviceId },
-        {
-          $set: {
-            lastSeenAt: new Date(),
-            lastMetrics: latestDoc.metrics,
+      this.stationModel
+        .updateOne(
+          { deviceId },
+          {
+            $set: {
+              lastSeenAt: new Date(),
+              lastMetrics: latestDoc.metrics,
+            },
           },
-        },
-      ).catch((err) => this.logger.warn(`Lỗi cập nhật trạm ${deviceId}: ${err?.message}`));
+        )
+        .catch((err) => this.logger.warn(`Lỗi cập nhật trạm ${deviceId}: ${err?.message}`));
     }
 
     if (latestDoc.status.alert) {
       this.logger.warn(
-        `[GSP VIOLATION] Trạm ${deviceId} vượt ngưỡng bảo quản thuốc! Nhiệt độ: ${latestDoc.metrics.temperature}°C, Độ ẩm: ${latestDoc.metrics.humidity}%`,
+        `[GSP VIOLATION] Trạm ${deviceId} (${station.targetType}:${station.targetId}) vượt ngưỡng! Nhiệt độ: ${latestDoc.metrics.temperature}°C, Độ ẩm: ${latestDoc.metrics.humidity}%`,
       );
     }
 
-    // 4. Cơ chế lưu trữ MongoDB thông minh (Khắc phục việc spam DB mỗi giây)
+    // 4. Cơ chế lưu trữ MongoDB thông minh
     try {
       if (isBatch) {
-        // Gói gửi bù dữ liệu offline: Lưu toàn bộ bản ghi
         await this.telemetryModel.insertMany(docs, { ordered: false });
         this.logger.log(`[Storage-Batch] Đã lưu ${docs.length} bản ghi offline từ ${deviceId} vào MongoDB`);
       } else {
-        // Gói Realtime 1s:
-        // - Lưu NGAY LẬP TỨC khi phát hiện chuyển đổi trạng thái (vừa vào alert hoặc vừa hết alert)
-        // - Khi duy trì cảnh báo kéo dài: Lưu giãn cách tối thiểu 30 giây / lần (thay vì mỗi giây)
-        // - Khi trạng thái bình thường: Lưu giãn cách 60 giây / lần
         const lastSaved = this.lastSavedMap.get(deviceId) || 0;
         const lastAlert = this.lastAlertMap.get(deviceId);
         const isAlertTransition = lastAlert !== undefined && lastAlert !== latestDoc.status.alert;
         const interval = latestDoc.status.alert ? 30 : 60;
-        const shouldPersist = isAlertTransition || (latestDoc.timestamp - lastSaved >= interval);
+        const shouldPersist = isAlertTransition || latestDoc.timestamp - lastSaved >= interval;
 
         if (shouldPersist) {
           await this.telemetryModel.create(latestDoc);
           this.lastSavedMap.set(deviceId, latestDoc.timestamp);
           this.lastAlertMap.set(deviceId, latestDoc.status.alert);
           this.logger.log(
-            `[Storage-${interval}s] Đã lưu mốc quan trắc (${latestDoc.metrics.temperature}°C - ${latestDoc.metrics.humidity}%) từ ${deviceId} vào MongoDB ${latestDoc.status.alert ? '[ALERT]' : ''} ${isAlertTransition ? '[TRANSITION]' : ''}`,
+            `[Storage-${interval}s] Đã lưu mốc quan trắc (${latestDoc.metrics.temperature}°C - ${latestDoc.metrics.humidity}%) từ ${deviceId} vào MongoDB`,
           );
         }
       }
@@ -179,71 +261,122 @@ export class TelemetryService implements OnModuleInit {
   }
 
   // =========================================================================
-  // XÁC ĐỊNH DEVICE ID MỤC TIÊU (TỰ ĐỘNG TÌM TRẠM ACTIVE NẾU CLIENT KHÔNG TRUYỀN)
+  // XÁC ĐỊNH DEVICE ID MỤC TIÊU TRONG PHẠM VI QUYỀN CỦA NGƯỜI DÙNG
   // =========================================================================
-  private async resolveTargetDeviceId(deviceId?: string): Promise<string> {
-    if (deviceId && deviceId.trim().length > 0) {
-      return deviceId.trim();
+  private async resolveAuthorizedStation(
+    deviceId?: string,
+    userRole?: string,
+    userBranchId?: string,
+  ): Promise<{ forbidden?: boolean; station?: any; targetDeviceId?: string }> {
+    const scopeFilter = this.buildScopeFilter(userRole, userBranchId);
+    if (scopeFilter === null) {
+      return { forbidden: true };
     }
-    // 1. Tìm trạm có hoạt động gần nhất
+
+    if (deviceId && deviceId.trim().length > 0) {
+      const requestedId = deviceId.trim();
+      const station = await this.stationModel
+        .findOne({ deviceId: requestedId })
+        .select('-secretEncrypted')
+        .lean();
+
+      if (station && !this.isStationAllowedForUser(station, userRole, userBranchId)) {
+        return { forbidden: true };
+      }
+
+      // Nếu user thuộc chi nhánh / kho mà trạm chưa tồn tại trong scope -> chặn luôn để tránh dò deviceId
+      if (!station && userRole && !['admin', 'director', 'head_branch'].includes(String(userRole).toLowerCase())) {
+        return { forbidden: true };
+      }
+
+      return { station: station || null, targetDeviceId: requestedId };
+    }
+
+    // Không truyền deviceId -> chọn trạm active gần nhất trong ĐÚNG phạm vi cơ sở của user
     const latestStation = await this.stationModel
-      .findOne({ isActive: true })
+      .findOne({ ...scopeFilter, isActive: { $ne: false } })
+      .select('-secretEncrypted')
       .sort({ lastSeenAt: -1, updatedAt: -1 })
       .lean();
+
     if (latestStation?.deviceId) {
-      return latestStation.deviceId;
+      return { station: latestStation, targetDeviceId: latestStation.deviceId };
     }
-    // 2. Fallback tìm từ bản ghi telemetry gần nhất trong MongoDB
-    const latestRecord = await this.telemetryModel
-      .findOne()
-      .sort({ timestamp: -1 })
-      .lean();
-    if (latestRecord?.deviceId) {
-      return latestRecord.deviceId;
-    }
-    return 'ESP32S3_2884855FFFFC';
+
+    return { station: null, targetDeviceId: undefined };
   }
 
   // =========================================================================
-  // API TRUY VẤN: LẤY CHỈ SỐ MỚI NHẤT
+  // API TRUY VẤN: LẤY CHỈ SỐ MỚI NHẤT (CÔ LẬP THEO CƠ SỞ)
   // =========================================================================
-  async getLatest(deviceId?: string) {
-    const targetDeviceId = await this.resolveTargetDeviceId(deviceId);
-    const filter = { deviceId: targetDeviceId };
-    const [latestTelemetry, station] = await Promise.all([
-      this.telemetryModel.findOne(filter).sort({ timestamp: -1 }).lean(),
-      this.stationModel.findOne(filter).lean(),
-    ]);
+  async getLatest(deviceId?: string, userRole?: string, userBranchId?: string) {
+    const resolved = await this.resolveAuthorizedStation(deviceId, userRole, userBranchId);
+    if (resolved.forbidden) {
+      return {
+        success: false,
+        forbidden: true,
+        message: 'Bạn không có quyền xem dữ liệu trạm cảm biến của cơ sở khác',
+      };
+    }
+
+    if (!resolved.targetDeviceId) {
+      return {
+        success: true,
+        station: null,
+        data: null,
+      };
+    }
+
+    const latestTelemetry = await this.telemetryModel
+      .findOne({ deviceId: resolved.targetDeviceId })
+      .sort({ timestamp: -1 })
+      .lean();
 
     return {
       success: true,
-      station: station || {
-        deviceId: targetDeviceId,
-        name: `Trạm Quan Trắc Kho Tổng GSP (${targetDeviceId})`,
-        targetId: 'CENTRAL_WH',
-        tempMin: 15.0,
-        tempMax: 40.0,
-        humMax: 70.0,
-      },
+      station: resolved.station,
       data: latestTelemetry || null,
     };
   }
 
   // =========================================================================
-  // API TRUY VẤN: LẤY LỊCH SỬ CHUỖI THỜI GIAN (HỖ TRỢ CẢ QUÁ KHỨ VÀ TƯƠNG ĐỐI)
+  // API TRUY VẤN: LẤY LỊCH SỬ CHUỖI THỜI GIAN (CÔ LẬP THEO CƠ SỞ)
   // =========================================================================
   async getHistory(
     deviceId?: string,
     range: string = '1h',
     from?: string | number,
     to?: string | number,
+    userRole?: string,
+    userBranchId?: string,
   ) {
-    const targetDeviceId = await this.resolveTargetDeviceId(deviceId);
+    const resolved = await this.resolveAuthorizedStation(deviceId, userRole, userBranchId);
+    if (resolved.forbidden) {
+      return {
+        success: false,
+        forbidden: true,
+        message: 'Bạn không có quyền xem lịch sử cảm biến của cơ sở khác',
+      };
+    }
+
+    const targetDeviceId = resolved.targetDeviceId;
+    if (!targetDeviceId) {
+      return {
+        success: true,
+        deviceId: '',
+        range,
+        from: 0,
+        to: 0,
+        count: 0,
+        totalRaw: 0,
+        records: [],
+      };
+    }
+
     const nowSec = Math.floor(Date.now() / 1000);
     let fromSec: number;
     let toSec: number = nowSec;
 
-    // 1. Xử lý trường hợp xem theo khoảng thời gian quá khứ (fromDate / toDate)
     if (from !== undefined && from !== null && String(from).trim().length > 0) {
       if (typeof from === 'number') {
         fromSec = from;
@@ -265,7 +398,6 @@ export class TelemetryService implements OnModuleInit {
         }
       }
     } else {
-      // 2. Xử lý trường hợp xem theo dải thời gian tương đối
       if (range === '5m') {
         fromSec = nowSec - 300;
       } else if (range === '1h') {
@@ -287,7 +419,7 @@ export class TelemetryService implements OnModuleInit {
       toSec = temp;
     }
 
-    // Khống chế dải truy vấn tối đa không vượt quá 7 ngày để chống nghẽn MongoDB
+    // Khống chế dải truy vấn tối đa 7 ngày chống nghẽn DB
     const maxWindowSec = 7 * 86400;
     if (toSec - fromSec > maxWindowSec) {
       fromSec = toSec - maxWindowSec;
@@ -298,7 +430,6 @@ export class TelemetryService implements OnModuleInit {
       timestamp: { $gte: fromSec, $lte: toSec },
     };
 
-    // Giới hạn tối đa 3000 bản ghi để bảo vệ bộ nhớ RAM của Node.js
     const records = await this.telemetryModel
       .find(query)
       .sort({ timestamp: 1 })
@@ -306,7 +437,6 @@ export class TelemetryService implements OnModuleInit {
       .select('timestamp metrics diagnostics status seq -_id')
       .lean();
 
-    // Nếu dữ liệu quá lớn -> Downsampling nhưng LUÔN BẢO TOÀN các mốc vi phạm cảnh báo GSP
     let result = records;
     if (records.length > 500) {
       const step = Math.ceil(records.length / 300);
@@ -326,10 +456,19 @@ export class TelemetryService implements OnModuleInit {
   }
 
   // =========================================================================
-  // API TRUY VẤN: DANH SÁCH CÁC TRẠM CẢM BIẾN
+  // API TRUY VẤN: DANH SÁCH TRẠM CẢM BIẾN TRONG PHẠM VI QUYỀN (KHÔNG LỘ SECRET)
   // =========================================================================
-  async getStations() {
-    const stations = await this.stationModel.find().lean();
+  async getStations(userRole?: string, userBranchId?: string) {
+    const scopeFilter = this.buildScopeFilter(userRole, userBranchId);
+    if (scopeFilter === null) {
+      return { success: true, data: [] };
+    }
+
+    const stations = await this.stationModel
+      .find(scopeFilter)
+      .select('-secretEncrypted')
+      .sort({ createdAt: -1 })
+      .lean();
     return {
       success: true,
       data: stations,

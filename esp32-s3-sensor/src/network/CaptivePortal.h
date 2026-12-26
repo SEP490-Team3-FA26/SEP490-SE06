@@ -31,7 +31,15 @@ private:
     bool sensorValid = false;
     bool countdownTriggered = false;
 
+    // Chong Brute-Force Basic Auth & CSRF tren Local Web Portal
+    String csrfToken;
+    uint8_t failedAuthCount = 0;
+    uint32_t authLockoutUntilMs = 0;
+
     void setupRoutes();
+    bool requireAuth();
+    bool requireCsrf();
+    String getDeviceIdString();
     void handleRoot();
     void handleSave();
     void handleScan();

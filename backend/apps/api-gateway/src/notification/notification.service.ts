@@ -121,12 +121,27 @@ export class NotificationService {
   }
 
   /**
-   * Đánh dấu đã đọc (thêm userId vào readBy array)
+   * Đánh dấu đã đọc (chỉ cho phép đánh dấu và trả về thông báo thuộc phòng của người dùng hiện tại, chống IDOR)
    */
-  async markAsRead(notificationId: string, userId: string) {
+  async markAsRead(
+    notificationId: string,
+    userId: string,
+    role?: string,
+    branchId?: string,
+    isBranchPIC?: boolean,
+  ) {
+    const filter: Record<string, any> = { _id: notificationId };
+    if (role) {
+      const normalizedRole = String(role).toLowerCase();
+      if (normalizedRole !== 'admin' && normalizedRole !== 'director' && normalizedRole !== 'head_branch') {
+        const rooms = this.getUserRooms(role, branchId, isBranchPIC);
+        if (rooms.length === 0) return null;
+        filter.targetRoom = { $in: rooms };
+      }
+    }
     return this.notificationModel
-      .findByIdAndUpdate(
-        notificationId,
+      .findOneAndUpdate(
+        filter,
         { $addToSet: { readBy: userId } },
         { new: true },
       )

@@ -3,6 +3,21 @@
 
 // Toan bo Client-side JavaScript cua Web Captive Portal luu trong bo nho Flash (PROGMEM)
 static const char WEB_SCRIPT_JS[] PROGMEM = R"rawliteral(
+// Tu dong dinh kem X-CSRF-Token vao moi request POST de chong tan cong CSRF
+(function() {
+    var origFetch = window.fetch;
+    window.fetch = function(input, init) {
+        init = init || {};
+        var method = (init.method || 'GET').toUpperCase();
+        if (method === 'POST' && window.__CSRF_TOKEN__) {
+            var headers = new Headers(init.headers || {});
+            headers.set('X-CSRF-Token', window.__CSRF_TOKEN__);
+            init.headers = headers;
+        }
+        return origFetch.call(this, input, init);
+    };
+})();
+
 var hasScanned = false;
 
 function openWifiModal() {
@@ -90,18 +105,30 @@ function scanWiFi() {
 
             status.innerText = 'Tìm thấy ' + uniqueList.length + ' mạng khả dụng';
 
-            var html = '';
+            // Render bang DOM API (textContent) chong XSS tu ten SSID gia mao
+            list.innerHTML = '';
             uniqueList.forEach(item => {
-                var safeName = item.ssid.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                html += '<div class="wifi-card" onclick="selectSSID(\'' + safeName + '\')">';
-                html += '  <div class="wifi-card-left">';
-                html += renderSignalBars(item.rssi);
-                html += '    <span class="wifi-name">' + item.ssid + '</span>';
-                html += '  </div>';
-                html += '  <span class="signal-badge">' + item.rssi + ' dBm</span>';
-                html += '</div>';
+                var card = document.createElement('div');
+                card.className = 'wifi-card';
+                card.addEventListener('click', function() { selectSSID(item.ssid); });
+
+                var left = document.createElement('div');
+                left.className = 'wifi-card-left';
+                left.innerHTML = renderSignalBars(item.rssi);
+
+                var nameSpan = document.createElement('span');
+                nameSpan.className = 'wifi-name';
+                nameSpan.textContent = item.ssid;
+                left.appendChild(nameSpan);
+
+                var badge = document.createElement('span');
+                badge.className = 'signal-badge';
+                badge.textContent = item.rssi + ' dBm';
+
+                card.appendChild(left);
+                card.appendChild(badge);
+                list.appendChild(card);
             });
-            list.innerHTML = html;
         })
         .catch(err => {
             refreshSvg.classList.remove('rotate-anim');
@@ -290,7 +317,11 @@ function submitForm(e) {
     }
 
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-sm"></span> Đang thử kết nối vào ' + ssid + '...';
+    btn.textContent = '';
+    var sp = document.createElement('span');
+    sp.className = 'spinner-sm';
+    btn.appendChild(sp);
+    btn.appendChild(document.createTextNode(' Đang thử kết nối vào ' + ssid + '...'));
 
     var form = document.getElementById('wifiForm');
     var formData = new FormData(form);
@@ -327,7 +358,7 @@ function pollStatus() {
                 showSuccessView(data.ip);
             } else if (data.state === 'failed') {
                 clearInterval(pollTimer);
-                showAlert('error', '<b>KẾT NỐI THẤT BẠI:</b> ' + (data.error || 'Sai mật khẩu hoặc mạng không phản hồi!') + '<br>Vui lòng kiểm tra lại mật khẩu và thử lại.');
+                showAlert('error', 'KẾT NỐI THẤT BẠI: ' + (data.error || 'Sai mật khẩu hoặc mạng không phản hồi!') + ' — Vui lòng kiểm tra lại mật khẩu và thử lại.');
                 var btn = document.getElementById('btnSubmit');
                 btn.disabled = false;
                 btn.innerHTML = 'Thử Lại';
@@ -386,7 +417,7 @@ function showSuccessView(ip) {
 function showAlert(type, msg) {
     var b = document.getElementById('alertBox');
     b.className = 'alert-box alert-' + type;
-    b.innerHTML = msg;
+    b.textContent = msg;
     b.style.display = 'block';
 }
 

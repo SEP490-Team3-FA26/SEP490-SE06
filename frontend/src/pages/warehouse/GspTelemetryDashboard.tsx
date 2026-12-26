@@ -131,7 +131,7 @@ const METRIC_DEFINITIONS: Record<
   MetricKey,
   { label: string; unit: string; color: string; desc: string; minRange: number }
 > = {
-  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 15 - 40°C", minRange: 2.0 },
+  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 15 - 30°C", minRange: 2.0 },
   humidity: { label: "Độ Ẩm Không Khí", unit: "%RH", color: "#06b6d4", desc: "Chuẩn GSP ≤ 70%RH", minRange: 5.0 },
   dewPoint: { label: "Điểm Sương (Td)", unit: "°C", color: "#6366f1", desc: "Công thức Magnus Eq", minRange: 2.0 },
   vpd: { label: "Áp Suất Hơi (VPD)", unit: "kPa", color: "#a855f7", desc: "Tốc độ bay hơi ẩm dược phẩm", minRange: 0.5 },
@@ -145,6 +145,11 @@ export function GspTelemetryDashboard() {
   const [station, setStation] = useState<SensorStation | null>(null);
   const [stations, setStations] = useState<SensorStation[]>([]);
   const [selectedStationId, setSelectedStationId] = useState<string>("");
+  const selectedStationIdRef = useRef<string>("");
+
+  useEffect(() => {
+    selectedStationIdRef.current = selectedStationId || station?.deviceId || "";
+  }, [selectedStationId, station?.deviceId]);
 
   const [latestData, setLatestData] = useState<TelemetryRecord | null>(null);
   const [historyRecords, setHistoryRecords] = useState<TelemetryRecord[]>([]);
@@ -189,6 +194,22 @@ export function GspTelemetryDashboard() {
 
   const { onEvent, offEvent } = useSocket();
 
+  // Xác định quyền hiển thị nút Test cảnh báo (chỉ warehouse, branch, admin; ẩn với director/pharmacist)
+  const canTriggerTestAlert = useMemo(() => {
+    try {
+      const rawUser = localStorage.getItem("user");
+      const parsed = rawUser ? JSON.parse(rawUser) : null;
+      const role = String(parsed?.role || "").toLowerCase();
+      return ["warehouse", "branch", "admin"].includes(role);
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const currentFacilityLabel =
+    station?.facilityName ||
+    (station?.targetType === "BRANCH" ? `Chi nhánh ${station?.targetId}` : "Kho Tổng Trung Tâm");
+
   // Mở modal xác nhận test cảnh báo
   const handleOpenTestModal = (type: "GSP_WARNING" | "FIRE_EMERGENCY") => {
     setTestAlertType(type);
@@ -199,14 +220,19 @@ export function GspTelemetryDashboard() {
   const handleExecuteTestAlert = async () => {
     try {
       setTestSending(true);
-      const targetDeviceId = selectedStationId || station?.deviceId || (latestData as any)?.deviceId || "ESP32S3_2884855FFFFC";
+      const targetDeviceId = selectedStationId || station?.deviceId || "";
+      if (!targetDeviceId) {
+        setToastMessage({ text: "Chưa có trạm cảm biến ESP32 nào được gán cho cơ sở này!", type: "error" });
+        setTestModalOpen(false);
+        return;
+      }
       await api.post("/api/notifications/test-iot-alert", {
         type: testAlertType,
         deviceId: targetDeviceId,
       });
 
       setToastMessage({
-        text: `Đã gửi tín hiệu ${testAlertType === "FIRE_EMERGENCY" ? "Báo Động Hỏa Hoạn" : "Cảnh Báo Quá Nhiệt GSP"} thành công tới điện thoại Thủ kho!`,
+        text: `Đã gửi tín hiệu ${testAlertType === "FIRE_EMERGENCY" ? "Báo Động Hỏa Hoạn" : "Cảnh Báo Quá Nhiệt GSP"} tới điện thoại Quản lý ${currentFacilityLabel}!`,
         type: "success",
       });
       setTestModalOpen(false);
@@ -394,9 +420,13 @@ export function GspTelemetryDashboard() {
     document.body.removeChild(link);
   };
 
-  // 2. Lắng nghe gói tin Realtime (1s/lần) qua WebSocket / SSE
+  // 2. Lắng nghe gói tin Realtime (1s/lần) qua WebSocket / SSE (lọc chính xác theo trạm đang chọn)
   useEffect(() => {
     const handleRealtimePacket = (data: any) => {
+      const activeId = selectedStationIdRef.current;
+      if (activeId && data?.deviceId && data.deviceId !== activeId) {
+        return; // Bỏ qua gói tin của trạm ESP32 khác để tránh trộn biểu đồ
+      }
       setHasReceivedAny(true);
       setIsLiveConnected(true);
       setOfflineElapsedSec(null);
@@ -568,8 +598,8 @@ export function GspTelemetryDashboard() {
   const seqVal = latestData?.seq;
 
   // Đánh giá vi phạm chuẩn GSP thực tế
-  const isTempViolated = tempVal !== undefined && (tempVal < 15.0 || tempVal > (station?.tempMax || 40.0));
-  const isHumViolated = humVal !== undefined && humVal > (station?.humMax || 70.0);
+  const isTempViolated = tempVal !== undefined && (tempVal < (station?.tempMin ?? 15.0) || tempVal > (station?.tempMax ?? 30.0));
+  const isHumViolated = humVal !== undefined && humVal > (station?.humMax ?? 70.0);
   const isGspAlert = isTempViolated || isHumViolated || Boolean(latestData?.status?.alert);
 
   // Đánh giá khoa học về nguy cơ đọng sương:
@@ -597,17 +627,30 @@ export function GspTelemetryDashboard() {
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-                Giám Sát Môi Trường GSP — Kho Tổng
+                Giám Sát Môi Trường GSP — {station?.facilityName || (station?.targetType === "BRANCH" ? `Chi nhánh ${station?.targetId}` : "Kho Tổng")}
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 border border-teal-200 text-teal-700">
                 {station?.targetId || "CENTRAL_WH"}
               </span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 border border-slate-200 text-slate-600">
-                ESP32-S3 Dual-Core
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-700">
+                Báo cháy ≥ {station?.fireThreshold ?? 50}°C
               </span>
+              {stations.length > 1 && (
+                <select
+                  value={selectedStationId || station?.deviceId || ""}
+                  onChange={(e) => setSelectedStationId(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700"
+                >
+                  {stations.map((s) => (
+                    <option key={s.deviceId} value={s.deviceId}>
+                      {s.name} ({s.facilityName || s.targetId})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
-              <span>Mã trạm: <code className="font-mono text-slate-700 font-semibold">{station?.deviceId || (latestData as any)?.deviceId || "ESP32S3_404CCA44C814"}</code></span>
+              <span>Mã trạm: <code className="font-mono text-slate-700 font-semibold">{station?.deviceId || (latestData as any)?.deviceId || "Chưa gán trạm ESP32"}</code></span>
               <span>•</span>
               <span>Gói tin: <strong className="font-mono text-slate-700">{seqVal !== undefined ? `#${seqVal}` : "--"}</strong></span>
               <span>•</span>
@@ -630,7 +673,7 @@ export function GspTelemetryDashboard() {
               }`}
             >
               {isGspAlert ? <AlertTriangle className="w-4 h-4 text-rose-600" /> : <ShieldCheck className="w-4 h-4 text-sky-600" />}
-              <span>{isGspAlert ? "CẢNH BÁO VI PHẠM GSP" : `ĐẠT CHUẨN GSP (15-${station?.tempMax || 40}°C, ≤70%RH)`}</span>
+              <span>{isGspAlert ? "CẢNH BÁO VI PHẠM GSP" : `ĐẠT CHUẨN GSP (${station?.tempMin ?? 15}-${station?.tempMax ?? 30}°C, ≤${station?.humMax ?? 70}%RH)`}</span>
             </div>
           ) : (
             <div className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 flex items-center gap-2 text-xs font-semibold">
@@ -667,25 +710,28 @@ export function GspTelemetryDashboard() {
             </span>
           </div>
 
-          {/* Nút 1: Test Cảnh Báo GSP */}
-          <button
-            onClick={() => handleOpenTestModal("GSP_WARNING")}
-            className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 flex items-center gap-1.5 text-xs font-semibold transition-all shadow-xs hover:shadow cursor-pointer"
-            title="Thử nghiệm gửi cảnh báo nhiệt độ GSP tới điện thoại Thủ kho"
-          >
-            <Bell className="w-3.5 h-3.5 text-amber-600" />
-            <span>Test Cảnh Báo GSP</span>
-          </button>
+          {/* Chỉ hiện nút Test Cảnh Báo cho Quản lý cơ sở / Thủ kho / Admin IT */}
+          {canTriggerTestAlert && station?.deviceId && (
+            <>
+              <button
+                onClick={() => handleOpenTestModal("GSP_WARNING")}
+                className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 flex items-center gap-1.5 text-xs font-semibold transition-all shadow-xs hover:shadow cursor-pointer"
+                title={`Thử nghiệm gửi cảnh báo nhiệt độ GSP tới điện thoại Quản lý ${currentFacilityLabel}`}
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-600" />
+                <span>Test Cảnh Báo GSP</span>
+              </button>
 
-          {/* Nút 2: Test Báo Động Cháy */}
-          <button
-            onClick={() => handleOpenTestModal("FIRE_EMERGENCY")}
-            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 flex items-center gap-1.5 text-xs font-semibold transition-all shadow-xs hover:shadow cursor-pointer"
-            title="Thử nghiệm chuông báo động hỏa hoạn tới điện thoại Thủ kho"
-          >
-            <Flame className="w-3.5 h-3.5 text-emerald-600 animate-bounce" />
-            <span>Test Báo Động Cháy</span>
-          </button>
+              <button
+                onClick={() => handleOpenTestModal("FIRE_EMERGENCY")}
+                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 flex items-center gap-1.5 text-xs font-semibold transition-all shadow-xs hover:shadow cursor-pointer"
+                title={`Thử nghiệm chuông báo động hỏa hoạn tới điện thoại Quản lý ${currentFacilityLabel}`}
+              >
+                <Flame className="w-3.5 h-3.5 text-rose-600 animate-bounce" />
+                <span>Test Báo Động Cháy</span>
+              </button>
+            </>
+          )}
 
           {/* Nút Làm mới thủ công */}
           <button
@@ -704,7 +750,7 @@ export function GspTelemetryDashboard() {
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center gap-3 text-xs text-amber-800 shadow-xs">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
           <div>
-            <span className="font-bold">THÔNG BÁO MẤT TÍN HIỆU:</span> Trạm cảm biến ESP32-S3 tại kho tổng hiện đang ngắt kết nối. Dưới đây là dữ liệu thực tế ghi nhận lần cuối lúc{" "}
+            <span className="font-bold">THÔNG BÁO MẤT TÍN HIỆU:</span> Trạm cảm biến ESP32-S3 tại <strong>{currentFacilityLabel}</strong> hiện đang ngắt kết nối. Dưới đây là dữ liệu thực tế ghi nhận lần cuối lúc{" "}
             <strong>{lastPacketTime?.toLocaleTimeString("vi-VN")} {lastPacketTime?.toLocaleDateString("vi-VN")}</strong>. Hệ thống sẽ tự động cập nhật ngay khi trạm kết nối lại.
           </div>
         </div>
@@ -739,18 +785,18 @@ export function GspTelemetryDashboard() {
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
                   tempVal === undefined
                     ? "bg-slate-100 text-slate-500 border-slate-200"
-                    : tempVal >= 15 && tempVal <= (station?.tempMax || 40.0)
+                    : tempVal >= (station?.tempMin ?? 15) && tempVal <= (station?.tempMax ?? 30.0)
                     ? "bg-sky-50 text-sky-700 border-sky-200"
-                    : tempVal > (station?.tempMax || 40.0)
+                    : tempVal > (station?.tempMax ?? 30.0)
                     ? "bg-rose-50 text-rose-700 border-rose-200"
                     : "bg-cyan-50 text-cyan-700 border-cyan-200"
                 }`}
               >
                 {tempVal === undefined
                   ? "Chờ dữ liệu"
-                  : tempVal >= 15 && tempVal <= (station?.tempMax || 40.0)
+                  : tempVal >= (station?.tempMin ?? 15) && tempVal <= (station?.tempMax ?? 30.0)
                   ? "Chuẩn GSP"
-                  : tempVal > (station?.tempMax || 40.0)
+                  : tempVal > (station?.tempMax ?? 30.0)
                   ? "Vượt chuẩn"
                   : "Thấp"}
               </span>
@@ -768,23 +814,23 @@ export function GspTelemetryDashboard() {
             </div>
 
             <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Chuẩn: <strong>15 - {station?.tempMax || 40}°C</strong></span>
+              <span>Chuẩn: <strong>{station?.tempMin ?? 15} - {station?.tempMax ?? 30}°C</strong></span>
               <span
                 className={`font-semibold ${
                   tempVal === undefined
                     ? "text-slate-400"
-                    : tempVal > (station?.tempMax || 40.0)
-                    ? "text-emerald-600"
-                    : tempVal < 15
+                    : tempVal > (station?.tempMax ?? 30.0)
+                    ? "text-rose-600"
+                    : tempVal < (station?.tempMin ?? 15)
                     ? "text-cyan-600"
                     : "text-sky-600"
                 }`}
               >
                 {tempVal === undefined
                   ? "--"
-                  : tempVal > (station?.tempMax || 40.0)
+                  : tempVal > (station?.tempMax ?? 30.0)
                   ? "Vượt chuẩn (Quá nóng)"
-                  : tempVal < 15
+                  : tempVal < (station?.tempMin ?? 15)
                   ? "Thấp hơn chuẩn"
                   : "Bảo quản mát chuẩn GSP"}
               </span>
@@ -1365,8 +1411,8 @@ export function GspTelemetryDashboard() {
                     }}
                   />
                   {/* Ngưỡng GSP */}
-                  <ReferenceLine yAxisId="left" y={station?.tempMax || 40} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax || 40}°C`, fill: "#ef4444", fontSize: 10 }} />
-                  <ReferenceLine yAxisId="left" y={15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: "Min 15°C", fill: "#3b82f6", fontSize: 10 }} />
+                  <ReferenceLine yAxisId="left" y={station?.tempMax ?? 30} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax ?? 30}°C`, fill: "#ef4444", fontSize: 10 }} />
+                  <ReferenceLine yAxisId="left" y={station?.tempMin ?? 15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 15}°C`, fill: "#3b82f6", fontSize: 10 }} />
                   <ReferenceLine yAxisId="right" y={70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Max 70%RH", fill: "#f59e0b", fontSize: 10 }} />
 
                   <Line
@@ -1471,8 +1517,8 @@ export function GspTelemetryDashboard() {
                   />
                   {selectedMetric === "temperature" && (
                     <>
-                      <ReferenceLine y={station?.tempMax || 40} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax || 40}°C`, fill: "#ef4444", fontSize: 10 }} />
-                      <ReferenceLine y={15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: "Min 15°C", fill: "#3b82f6", fontSize: 10 }} />
+                      <ReferenceLine y={station?.tempMax ?? 30} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax ?? 30}°C`, fill: "#ef4444", fontSize: 10 }} />
+                      <ReferenceLine y={station?.tempMin ?? 15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 15}°C`, fill: "#3b82f6", fontSize: 10 }} />
                     </>
                   )}
                   {selectedMetric === "humidity" && (
@@ -1544,7 +1590,7 @@ export function GspTelemetryDashboard() {
                       : "Gửi Test Cảnh Báo Quá Nhiệt GSP?"}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5 font-mono">
-                    Trạm: {station?.deviceId || "ESP32S3_404CCA44C814"} (Kho Tổng)
+                    Trạm: {station?.deviceId || "Chưa gán"} ({currentFacilityLabel})
                   </p>
                 </div>
               </div>
@@ -1561,13 +1607,13 @@ export function GspTelemetryDashboard() {
               <p>
                 {testAlertType === "FIRE_EMERGENCY" ? (
                   <>
-                    Hệ thống sẽ phát tín hiệu <strong className="text-rose-700">Báo Động Hỏa Hoạn (Cấp độ 2)</strong>{" "}
-                    với chuông báo thức giai điệu và popup khẩn cấp tới tất cả điện thoại của Thủ kho.
+                    Hệ thống sẽ phát tín hiệu <strong className="text-rose-700">Báo Động Hỏa Hoạn (≥ {station?.fireThreshold ?? 50}°C)</strong>{" "}
+                    với chuông cuộc gọi khẩn cấp CHỈ tới điện thoại Quản lý <strong>{currentFacilityLabel}</strong>.
                   </>
                 ) : (
                   <>
-                    Hệ thống sẽ gửi <strong className="text-amber-700">Cảnh Báo Quá Nhiệt GSP (Cấp độ 1)</strong> thử
-                    nghiệm với âm thanh thông báo tiêu chuẩn tới điện thoại của Thủ kho.
+                    Hệ thống sẽ gửi <strong className="text-amber-700">Cảnh Báo Quá Nhiệt GSP</strong> thử
+                    nghiệm tới điện thoại Quản lý <strong>{currentFacilityLabel}</strong>.
                   </>
                 )}
               </p>

@@ -59,7 +59,7 @@ class TelemetryService {
 public:
     static constexpr const char* OFFLINE_FILE = "/telemetry_offline.bin";
     static constexpr size_t MAX_OFFLINE_RECORDS = 3600; // Luu toi da 3600 mau (1 gio mat mang @ 1s) tren Flash
-    static constexpr size_t BATCH_CHUNK_SIZE = 50;      // Moi dot Batch Ingestion gui 50 ban ghi de tiet kiem RAM
+    static constexpr size_t BATCH_CHUNK_SIZE = 20;      // Moi dot Batch Ingestion gui 20 ban ghi (an toan RAM & TLS stack)
     static constexpr size_t PSRAM_BUFFER_CAPACITY = 60; // Gom 60 mau tren PSRAM truoc khi flush LittleFS de chong mon Flash
 
     TelemetryService(WiFiService &wifiService, StorageManager &storage);
@@ -93,12 +93,14 @@ private:
     String cachedDeviceId;
     bool littleFsMounted;
 
-    // Persistent HTTP Stream (1 Request duy nhat giu ket noi suot ca ngay)
+    // Persistent WebSocket Stream (TLS Verify CA + HMAC-SHA256 + Anti-Replay)
     WiFiClient streamClient;
     WiFiClientSecure secureClient;
     WiFiClient* activeClient;
     String cachedBackendUrl;
+    String cachedDeviceSecret;
     uint32_t lastConfigCheckMs;
+    uint32_t lastAuthErrorLogMs;
 
     // FreeRTOS Task & Queue (Chay doc lap tren Core 0)
     QueueHandle_t telemetryQueue;

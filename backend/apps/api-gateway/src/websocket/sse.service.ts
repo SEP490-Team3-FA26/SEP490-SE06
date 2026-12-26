@@ -47,8 +47,11 @@ export class SseService {
     if (user.role === "pharmacist" && user.isBranchPIC) {
       userRooms.add("pic");
     }
-    if (user.branchId) {
+    if ((user.role === "branch" || user.role === "pharmacist") && user.branchId) {
       userRooms.add(`branch-${user.branchId}`);
+    }
+    if (user.role === "branch" && user.branchId) {
+      userRooms.add(`branch-manager-${user.branchId}`);
     }
     if (user.userId) {
       userRooms.add(`user-${user.userId}`);

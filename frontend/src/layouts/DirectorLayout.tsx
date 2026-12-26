@@ -21,6 +21,7 @@ export function DirectorLayout() {
     { name: "Trợ lý phân tích kinh doanh", href: "/director/ai-insights", icon: <Sparkles size={20} /> },
     { name: "Bảng giá chuỗi", href: "/director/price-management", icon: <Tag size={20} /> },
     { name: "Giám sát Kho & Lô thuốc", href: "/director/lot-tracking", icon: <PackageSearch size={20} /> },
+    { name: "Giám sát IoT Toàn chuỗi", href: "/director/telemetry", icon: <Activity size={20} /> },
 
     // Nhóm nghiệp vụ Quản lý Chi nhánh (Giám đốc kế thừa toàn bộ quyền xem & vận hành)
     { name: "Nhân sự Chi nhánh", href: "/director/employees", icon: <Users size={20} /> },

@@ -24,9 +24,6 @@ export class PushNotificationService implements OnModuleInit {
   private firebaseApp: App | null = null;
   private messaging: Messaging | null = null;
 
-  // In-memory cache ngưỡng nhiệt độ từng trạm (TTL 30 giây) tránh query DB mỗi giây
-  private readonly thresholdCache = new Map<string, { tempMax: number; expireAt: number }>();
-
   constructor(
     @InjectModel(DeviceToken.name)
     private readonly deviceTokenModel: Model<DeviceTokenDocument>,
@@ -133,12 +130,16 @@ export class PushNotificationService implements OnModuleInit {
     return updated;
   }
 
-  // Huy kich hoat token khi logout
-  async unregisterToken(pushToken: string): Promise<boolean> {
+  // Huy kich hoat token khi logout (bat buoc dung chu so huu userId chong IDOR)
+  async unregisterToken(pushToken: string, userId?: string): Promise<boolean> {
     if (!pushToken) return false;
-    await this.deviceTokenModel.updateOne({ pushToken }, { $set: { isActive: false } });
-    this.logger.log(`Da huy kich hoat token: ${pushToken.substring(0, 20)}...`);
-    return true;
+    const filter: Record<string, any> = { pushToken };
+    if (userId) {
+      filter.userId = userId;
+    }
+    const res = await this.deviceTokenModel.updateOne(filter, { $set: { isActive: false } });
+    this.logger.log(`Da huy kich hoat token: ${pushToken.substring(0, 20)}... (matched=${res.matchedCount})`);
+    return res.matchedCount > 0;
   }
 
   // Gui push den tat ca cac thiet bi cua mot Role cu the (vi du: 'warehouse')
@@ -149,6 +150,33 @@ export class PushNotificationService implements OnModuleInit {
       return { sent: 0, failed: 0 };
     }
 
+    return this.dispatchPush(devices, payload);
+  }
+
+  // Gui push khan cap (cuoc goi bao chay) DUNG toi Quan ly cua co so so huu tram ESP32
+  // - WAREHOUSE -> role 'warehouse' (Quan ly Kho Tong)
+  // - BRANCH    -> role 'branch' va branchId === targetId (CHI Quan ly dung chi nhanh do)
+  async sendToFacilityManager(
+    targetType: 'WAREHOUSE' | 'BRANCH' | string,
+    targetId: string,
+    payload: PushPayload,
+  ): Promise<{ sent: number; failed: number }> {
+    const query =
+      targetType === 'BRANCH'
+        ? { role: 'branch', branchId: targetId, isActive: true }
+        : { role: 'warehouse', isActive: true };
+
+    const devices = await this.deviceTokenModel.find(query).lean();
+    if (!devices || devices.length === 0) {
+      this.logger.warn(
+        `Khong tim thay thiet bi mobile nao cho quan ly co so ${targetType}:${targetId}`,
+      );
+      return { sent: 0, failed: 0 };
+    }
+
+    this.logger.log(
+      `[IOT-PUSH] Phat canh bao toi ${devices.length} thiet bi quan ly co so ${targetType}:${targetId}`,
+    );
     return this.dispatchPush(devices, payload);
   }
 
@@ -321,6 +349,7 @@ export class PushNotificationService implements OnModuleInit {
   async recordIotAlert(data: {
     deviceId: string;
     stationName: string;
+    targetType?: string;
     targetId: string;
     currentValue: number;
     thresholdValue: number;
@@ -332,6 +361,7 @@ export class PushNotificationService implements OnModuleInit {
         alertCode: code,
         deviceId: data.deviceId,
         stationName: data.stationName,
+        targetType: data.targetType || 'WAREHOUSE',
         targetId: data.targetId,
         currentValue: data.currentValue,
         thresholdValue: data.thresholdValue,
@@ -342,43 +372,6 @@ export class PushNotificationService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`Loi luu iot_alert: ${e?.message}`);
       return null;
-    }
-  }
-
-  /**
-   * Lấy ngưỡng nhiệt độ cảnh báo của trạm cảm biến từ MongoDB.
-   * Sử dụng In-memory cache TTL 30s để không làm chậm luồng telemetry 1s.
-   */
-  async getStationTempThreshold(deviceId: string): Promise<number> {
-    const DEFAULT_THRESHOLD = 40.0;
-    const now = Date.now();
-    const cached = this.thresholdCache.get(deviceId);
-    if (cached && now < cached.expireAt) {
-      return cached.tempMax;
-    }
-
-    try {
-      const station = await this.stationModel
-        .findOne({ deviceId }, { tempMax: 1 })
-        .lean()
-        .exec();
-
-      const threshold =
-        station?.tempMax !== undefined && !isNaN(Number(station.tempMax))
-          ? Number(station.tempMax)
-          : DEFAULT_THRESHOLD;
-
-      this.thresholdCache.set(deviceId, {
-        tempMax: threshold,
-        expireAt: now + 30000, // Cache 30 giây
-      });
-
-      return threshold;
-    } catch (err: any) {
-      this.logger.warn(
-        `Lỗi đọc ngưỡng tempMax từ DB cho trạm ${deviceId}: ${err?.message}`,
-      );
-      return DEFAULT_THRESHOLD;
     }
   }
 }
