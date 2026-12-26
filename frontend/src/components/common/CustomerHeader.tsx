@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation, useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { formatNumber, formatVND } from "../../i18n/format";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import {
   Search, ShoppingCart, Heart, Award, Truck, ShieldCheck,
   PhoneCall, FileText, MapPin, UploadCloud, ChevronDown,
@@ -578,7 +581,129 @@ export interface CustomerHeaderProps {
   cartIconRef?: any;
 }
 
+// Ánh xạ nhãn menu tĩnh sang key i18n có ngữ nghĩa (giữ nguyên categoryParam/subCategoryParam/search gửi API)
+const HEADER_MENU_LABEL_KEYS: Record<string, string> = {
+  "Thực phẩm chức năng": "header.menu.supplements",
+  "Vitamin & Khoáng chất": "header.menu.vitaminsMinerals",
+  "Dầu cá - Omega 3": "header.menu.fishOilOmega",
+  "Kẽm - Magie": "header.menu.zincMagnesium",
+  "Vitamin tổng hợp": "header.menu.multivitamin",
+  "Xem thêm": "header.mega.viewMore",
+  "Miễn dịch - Đề kháng": "header.menu.immunity",
+  "Tăng đề kháng hô hấp": "header.menu.respiratoryImmunity",
+  "Đông trùng hạ thảo": "header.menu.cordyceps",
+  "Hồng sâm linh chi": "header.menu.redGinseng",
+  "Siro tăng đề kháng": "header.menu.immunitySyrup",
+  "Sinh lý - Nội tiết tố": "header.menu.vitalityHormones",
+  "Tăng sinh lý nam": "header.menu.maleVitality",
+  "Cân bằng nội tiết nữ": "header.menu.femaleHormones",
+  "Hỗ trợ tuyến tiền liệt": "header.menu.prostateSupport",
+  "Tinh chất hàu biển": "header.menu.oysterExtract",
+  "Hoa anh thảo": "header.menu.eveningPrimrose",
+  "Mắt - Thị lực": "header.menu.eyeVision",
+  "Bổ mắt việt quất": "header.menu.bilberryEye",
+  "Dầu cá bổ mắt DHA": "header.menu.dhaEyeOil",
+  "Nước mắt nhân tạo": "header.menu.artificialTears",
+  "Chống mỏi mắt vi tính": "header.menu.eyeStrain",
+  "Tiêu hóa": "header.menu.digestive",
+  "Dạ dày & Men tiêu hóa": "header.menu.stomachEnzymes",
+  "Nhuận tràng ngừa táo": "header.menu.laxatives",
+  "Bổ gan giải độc": "header.menu.liverDetox",
+  "Đại tràng co thắt": "header.menu.colonCare",
+  "Thần kinh não": "header.menu.brainNerve",
+  "Ginkgo Biloba bổ não": "header.menu.ginkgoBrain",
+  "Hoạt huyết dưỡng não": "header.menu.brainCirculation",
+  "Giúp ngủ ngon Melatonin": "header.menu.melatoninSleep",
+  "Phòng ngừa đột quỵ": "header.menu.strokePrevention",
+  "Vitamin 3B thần kinh": "header.menu.vitamin3b",
+  "Hỗ trợ làm đẹp": "header.menu.beautySupport",
+  "Collagen nước & viên": "header.menu.collagen",
+  "Vitamin E đỏ tự nhiên": "header.menu.naturalVitaminE",
+  "Trắng da Glutathione": "header.menu.glutathioneBrightening",
+  "Ngăn rụng & mọc tóc": "header.menu.hairLoss",
+  "Chống lão hóa CoQ10": "header.menu.coq10AntiAging",
+  "Đường huyết - Tiểu đường": "header.menu.bloodSugarDiabetes",
+  "Dây thìa canh hạ đường": "header.menu.gymnema",
+  "Đường ăn kiêng": "header.menu.dietSugar",
+  "Sữa y học tiểu đường": "header.menu.diabeticMilk",
+  "Que thử đường huyết": "header.menu.glucoseStrips",
+  "Khổ qua rừng thảo dược": "header.menu.bitterMelon",
+  "Tim mạch - Huyết áp": "header.menu.heartBloodPressure",
+  "Coenzyme Q10 tim mạch": "header.menu.coq10Heart",
+  "Giảm mỡ máu": "header.menu.cholesterol",
+  "Ổn định huyết áp": "header.menu.bloodPressure",
+  "Omega 3 tinh khiết": "header.menu.pureOmega3",
+  "Tỏi đen lên men": "header.menu.blackGarlic",
+  "Hô hấp - Tai mũi họng": "header.menu.respiratoryEnt",
+  "Bổ phổi giảm ho": "header.menu.lungCough",
+  "Xịt họng keo ong": "header.menu.propolisSpray",
+  "Viên ngậm thông họng": "header.menu.throatLozenges",
+  "Xịt mũi nước biển sâu": "header.menu.seaWaterSpray",
+  "Xông mũi họng tinh dầu": "header.menu.essentialOilVapor",
+  "Cơ xương khớp": "header.menu.bonesJoints",
+  "Collagen Type 2 sụn khớp": "header.menu.collagenType2",
+  "Sụn vi cá mập": "header.menu.sharkCartilage",
+  "Cao dán giảm đau": "header.menu.painPatch",
+  "Dược mỹ phẩm": "header.menu.dermocosmetics",
+  "Chăm sóc da mặt": "header.menu.facialCare",
+  "Sữa rửa mặt": "header.menu.facialCleanser",
+  "Kem chống nắng": "header.menu.sunscreen",
+  "Serum phục hồi B5": "header.menu.b5Serum",
+  "Nước tẩy trang": "header.menu.micellarWater",
+  "Xịt khoáng làm dịu": "header.menu.thermalMist",
+  "Chăm sóc cơ thể & Tóc": "header.menu.bodyHairCare",
+  "Sữa tắm dưỡng ẩm": "header.menu.moisturizingWash",
+  "Dầu gội trị gàu": "header.menu.antiDandruffShampoo",
+  "Dưỡng thể": "header.menu.bodyLotion",
+  "Lăn khử mùi": "header.menu.deodorant",
+  "Dưỡng móng & tay": "header.menu.handNailCare",
+  "Thuốc": "header.menu.medicines",
+  "Thuốc kê đơn (Rx)": "header.menu.prescriptionRx",
+  "Kháng sinh đường uống": "header.menu.oralAntibiotics",
+  "Thuốc tim mạch huyết áp": "header.menu.cardioMeds",
+  "Kháng đông & mạch máu": "header.menu.anticoagulants",
+  "Thuốc hướng thần kinh": "header.menu.psychotropic",
+  "Thuốc tiểu đường insulin": "header.menu.diabetesInsulin",
+  "Thuốc không kê đơn (OTC)": "header.menu.otcMeds",
+  "Giảm đau & Hạ sốt": "header.menu.painReliefFever",
+  "Thuốc ho cảm cúm": "header.menu.coughColdFlu",
+  "Dạ dày & Tiêu chảy": "header.menu.stomachDiarrhea",
+  "Chống dị ứng mề đay": "header.menu.allergyHives",
+  "Miếng dán Salonpas": "header.menu.salonpasPatch",
+  "Chăm sóc cá nhân": "header.menu.personalCare",
+  "Vệ sinh hàng ngày": "header.menu.dailyHygiene",
+  "Dung dịch vệ sinh phụ nữ": "header.menu.feminineWash",
+  "Nước súc miệng diệt khuẩn": "header.menu.mouthwash",
+  "Băng vệ sinh thảo dược": "header.menu.herbalPads",
+  "Bao cao su & Gel bôi trơn": "header.menu.condomsLube",
+  "Khăn ướt kháng khuẩn": "header.menu.antibacterialWipes",
+  "Thiết bị y tế": "header.menu.medicalDevices",
+  "Dụng cụ theo dõi sức khỏe": "header.menu.healthMonitors",
+  "Máy đo huyết áp Omron": "header.menu.omronBp",
+  "Máy & Que thử đường huyết": "header.menu.glucoseMeterStrips",
+  "Nhiệt kế hồng ngoại": "header.menu.infraredThermometer",
+  "Máy đo nồng độ SpO2": "header.menu.spo2Meter",
+  "Khẩu trang y tế 4 lớp": "header.menu.medicalMask4Layer",
+  "Tiêm chủng": "header.menu.vaccination",
+  "Tư vấn AI & Bệnh": "header.menu.aiConsultNav",
+  "Hệ thống nhà thuốc": "header.menu.pharmacyLocations",
+  "Canxi": "header.trending.calcium",
+  "Omega 3": "header.trending.omega3",
+  "Kẽm": "header.trending.zinc",
+  "Sắt": "header.trending.iron",
+  "Thuốc nhỏ mắt": "header.trending.eyeDrops",
+  "Men vi sinh": "header.trending.probiotics",
+  "Dung dịch vệ sinh": "header.trending.feminineWash",
+  "Vitamin C": "header.trending.vitaminC",
+};
+
 export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
+  const { t, i18n } = useTranslation("common");
+  const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
+  const trMenu = (label: string) => {
+    const key = HEADER_MENU_LABEL_KEYS[label];
+    return key ? t(key) : label;
+  };
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -822,7 +947,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
       setPrescriptionSubmitted(false);
       setIsPrescriptionModalOpen(false);
       setPrescriptionForm({ fullName: "", phoneNumber: "", address: "", note: "", file: null });
-      showHeaderToast("Đã gửi toa thuốc thành công! Dược sĩ chuyên môn ABC Pharmacy sẽ gọi điện tư vấn và báo giá trong 15 phút.", "success");
+      showHeaderToast(t("prescriptionModal.successToast"), "success");
     }, 1200);
   };
 
@@ -835,7 +960,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
       setAddedItems((prev) => ({ ...prev, [medId]: true }));
       setTimeout(() => setAddedItems((prev) => ({ ...prev, [medId]: false })), 1500);
     } catch (err: any) {
-      showHeaderToast(err.response?.data?.message || err.message || "Lỗi kết nối khi thêm vào giỏ", "warning");
+      showHeaderToast(getLocalizedErrorMessage(err, "header.account.addToCartError"), "warning");
     }
   };
 
@@ -848,8 +973,8 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
 
   const getUserDisplayName = () => {
     if (loyalty?.fullName) return loyalty.fullName;
-    if (userRole && userRole !== "user") return `Quản trị (${userRole.toUpperCase()})`;
-    return "Khách Hàng";
+    if (userRole && userRole !== "user") return t("header.account.adminLabel", { role: userRole.toUpperCase() });
+    return t("header.account.customerFallback");
   };
 
   const getUserInitials = () => {
@@ -876,22 +1001,22 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
           <div className="flex items-center gap-5">
             <span className="hidden sm:flex items-center gap-1.5 text-sky-100">
               <Smartphone size={12} className="text-sky-300" />
-              <span>Tải ứng dụng ABC Pharmacy</span>
+              <span>{t("header.utility.downloadApp")}</span>
             </span>
             <span className="hidden sm:inline-block text-blue-300/30">|</span>
             <a href="tel:18006928" className="flex items-center gap-1.5 hover:text-sky-200 transition-colors font-bold">
               <PhoneCall size={12} className="text-amber-400" />
-              <span>Tư vấn ngay: <strong className="text-amber-300 font-black">1800 6928</strong> (Miễn phí)</span>
+              <span>{t("header.utility.consultPrefix")} <strong className="text-amber-300 font-black">1800 6928</strong> {t("header.utility.free")}</span>
             </a>
             <span className="hidden md:inline-block text-blue-300/30">|</span>
             <div className="hidden md:flex items-center gap-1.5 text-sky-100">
               <Truck size={12} className="text-sky-400" />
-              <span>Giao siêu tốc <strong className="text-white">2 Giờ</strong> • Freeship từ 150k</span>
+              <span>{t("header.utility.fastDeliveryPrefix")} <strong className="text-white">{t("header.utility.twoHours")}</strong> • {t("header.utility.freeShipping")}</span>
             </div>
             <span className="hidden lg:inline-block text-blue-300/30">|</span>
             <div className="hidden lg:flex items-center gap-1.5 text-sky-100">
               <ShieldCheck size={12} className="text-cyan-300" />
-              <span>Chuỗi 1.800+ Nhà thuốc chuẩn <strong className="text-white">GPP Bộ Y Tế</strong></span>
+              <span>{t("header.utility.chainPrefix")} <strong className="text-white">{t("header.utility.gppMoh")}</strong></span>
             </div>
           </div>
 
@@ -901,11 +1026,11 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               onClick={() => setIsPrescriptionModalOpen(true)}
               className="hover:text-white transition-colors flex items-center gap-1 font-bold cursor-pointer"
             >
-              <FileText size={12} className="text-amber-300" /> Gửi đơn thuốc
+              <FileText size={12} className="text-amber-300" /> {t("header.utility.sendPrescription")}
             </button>
             <span className="text-blue-300/30">|</span>
             <Link to="/customer/shop" className="hover:text-white transition-colors flex items-center gap-1">
-              <MapPin size={12} className="text-sky-300" /> Hệ thống nhà thuốc
+              <MapPin size={12} className="text-sky-300" /> {t("header.utility.storeLocations")}
             </Link>
           </div>
         </div>
@@ -941,7 +1066,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             </div>
             <div className="flex flex-col">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold tracking-widest text-sky-200 uppercase leading-none">NHÀ THUỐC</span>
+                <span className="text-[10px] font-bold tracking-widest text-sky-200 uppercase leading-none">{t("header.brandEyebrow")}</span>
               </div>
               <span className="font-black text-xl text-white tracking-tight leading-none mt-0.5">
                 ABC PHARMACY
@@ -954,7 +1079,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             <form onSubmit={handleSearchSubmit} className="relative h-10 shrink-0 flex items-center z-50">
               <input
                 type="text"
-                placeholder="Tìm tên thuốc, bệnh lý, TPCN..."
+                placeholder={t("header.search.placeholder")}
                 value={searchQuery}
                 onFocus={() => setShowSearchDropdown(true)}
                 onChange={(e) => {
@@ -970,7 +1095,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               <div className="absolute right-2 flex items-center gap-1.5 text-slate-400">
                   <button
                     type="button"
-                    aria-label="Xóa từ khóa tìm kiếm"
+                    aria-label={t("header.search.clearAria")}
                     disabled={!searchQuery}
                     onClick={() => {
                       setSearchQuery("");
@@ -984,10 +1109,10 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   type="button"
                   title={
                     isSearchListening
-                      ? "Nhấn để dừng ghi âm"
+                      ? t("header.search.voiceStop")
                       : isSearchTranscribing
-                      ? "Dược sĩ AI đang phân tích âm thanh..."
-                      : "Tìm bằng giọng nói (Voice to text)"
+                      ? t("header.search.voiceProcessing")
+                      : t("header.search.voiceStart")
                   }
                   onClick={toggleSearchVoiceInput}
                   disabled={isSearchTranscribing}
@@ -1009,7 +1134,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                 </button>
                 <button
                   type="button"
-                  title="Quét mã toa thuốc"
+                  title={t("header.search.scanPrescription")}
                   onClick={() => setIsPrescriptionModalOpen(true)}
                   className="p-1.5 hover:text-[#0057cd] hover:bg-slate-100 rounded-full cursor-pointer transition-colors"
                 >
@@ -1017,6 +1142,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                 </button>
                 <button
                   type="submit"
+                  aria-label={t("header.search.submitAria")}
                   className="bg-[#0047a5] hover:bg-[#003882] text-white p-1.5 rounded-full transition-all cursor-pointer"
                 >
                   {isSearchingLive ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
@@ -1055,7 +1181,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       <div>
                         <div className="flex items-center gap-1.5 text-[11px] font-black text-rose-600 uppercase tracking-wider mb-2">
                           <Flame size={14} className="text-rose-500 fill-rose-500" />
-                          <span>Từ khóa tìm kiếm Hot</span>
+                          <span>{t("header.search.trendingTitle")}</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {headerTrendingTags.map((tag, idx) => (
@@ -1069,7 +1195,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                               }}
                               className="px-2.5 py-1 bg-white hover:bg-blue-50 hover:text-[#0057cd] hover:border-blue-200 border border-slate-200/80 rounded-lg text-[11px] font-semibold text-slate-700 transition-all text-left truncate max-w-full cursor-pointer shadow-2xs"
                             >
-                              {tag}
+                              {trMenu(tag)}
                             </button>
                           ))}
                         </div>
@@ -1079,16 +1205,16 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       <div className="pt-2 border-t border-slate-200/70">
                         <div className="flex items-center gap-1.5 text-[11px] font-black text-slate-700 uppercase tracking-wider mb-1.5">
                           <Pill size={13} className="text-[#0057cd]" />
-                          <span>Danh mục nổi bật</span>
+                          <span>{t("header.search.popularCategories")}</span>
                         </div>
                         <div className="space-y-0.5">
                           {[
-                            { name: "Thuốc Kháng Sinh (Rx)", val: "Thuốc kháng sinh" },
-                            { name: "Giảm Đau & Hạ Sốt", val: "Thuốc giảm đau hạ sốt" },
-                            { name: "Đường Hô Hấp & Cảm Cúm", val: "Thuốc trị ho cảm" },
-                            { name: "Dạ Dày & Tiêu Hóa", val: "Thuốc dạ dày" },
-                            { name: "Vitamin & Khoáng Chất", val: "Thuốc bổ" },
-                            { name: "Dược Mỹ Phẩm Chính Hãng", val: "Dược mỹ phẩm" },
+                            { name: t("header.popularCat.antibiotics"), val: "Thuốc kháng sinh" },
+                            { name: t("header.popularCat.painFever"), val: "Thuốc giảm đau hạ sốt" },
+                            { name: t("header.popularCat.respiratory"), val: "Thuốc trị ho cảm" },
+                            { name: t("header.popularCat.digestive"), val: "Thuốc dạ dày" },
+                            { name: t("header.popularCat.vitamins"), val: "Thuốc bổ" },
+                            { name: t("header.popularCat.dermocosmetics"), val: "Dược mỹ phẩm" },
                           ].map((cat, idx) => (
                             <button
                               key={idx}
@@ -1111,16 +1237,16 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                     <div className="mt-3 p-2.5 bg-gradient-to-tr from-[#0057cd] to-sky-600 rounded-2xl text-white text-xs shadow-sm shrink-0">
                       <div className="flex items-center gap-1.5 font-bold mb-0.5">
                         <span className="text-amber-300">✨</span>
-                        <span>Dược sĩ tư vấn 1:1</span>
+                        <span>{t("header.search.pharmacistTitle")}</span>
                       </div>
                       <p className="text-[10px] text-blue-100 mb-2 leading-relaxed">
-                        Cần tìm thuốc kê đơn đặc trị hoặc hỗ trợ liều dùng?
+                        {t("header.search.pharmacistDesc")}
                       </p>
                       <a
                         href="tel:18006928"
                         className="inline-flex items-center justify-center w-full py-1 bg-white text-[#0057cd] font-black rounded-xl text-[10px] uppercase tracking-wider shadow-sm hover:bg-blue-50 transition-colors"
                       >
-                        <PhoneCall size={11} className="mr-1 text-sky-600" /> Gọi 1800 6928
+                        <PhoneCall size={11} className="mr-1 text-sky-600" /> {t("header.search.callHotline")}
                       </a>
                     </div>
                   </div>
@@ -1133,13 +1259,13 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                         <span className="min-w-0 text-[11px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5 break-words [overflow-wrap:anywhere]">
                           <PackageSearch size={14} className="shrink-0 text-[#0057cd]" />
                           {searchQuery.trim() ? (
-                            <span>Kết quả tìm kiếm cho "<strong className="text-slate-900">{searchQuery}</strong>" ({searchResults.length} thuốc)</span>
+                            <span>{t("header.search.resultsFor", { query: searchQuery, count: searchResults.length })}</span>
                           ) : (
-                            <span>Gợi ý Dược phẩm được tin dùng</span>
+                            <span>{t("header.search.suggestedTitle")}</span>
                           )}
                         </span>
                         <span className="text-[11px] text-sky-600 font-bold flex items-center gap-1 shrink-0">
-                          <CheckCircle2 size={12} /> 100% Chính hãng GPP
+                          <CheckCircle2 size={12} /> {t("header.search.authenticBadge")}
                         </span>
                       </div>
 
@@ -1147,7 +1273,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       {isSearchingLive ? (
                         <div className="py-16 text-center text-xs text-slate-400 font-bold flex flex-col items-center justify-center gap-2.5">
                           <Loader2 size={24} className="animate-spin text-emerald-600" />
-                          <span>Đang tra cứu kho dược phẩm và giá bán...</span>
+                          <span>{t("header.search.loading")}</span>
                         </div>
                       ) : (searchQuery.trim() ? searchResults : suggestedMedicines).length > 0 ? (
                         /* 2-Column Product Grid with internal scroll */
@@ -1178,27 +1304,27 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-1 mb-0.5">
                                     <span className={`text-[8px] font-black px-1.5 py-0.2 rounded uppercase border shrink-0 ${isRx ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-sky-50 text-sky-700 border-sky-200"}`}>
-                                      {isRx ? "Rx Kê Đơn" : "OTC"}
+                                      {isRx ? t("header.search.rxBadge") : t("header.search.otcBadge")}
                                     </span>
                                   </div>
                                   <h4 className="font-bold text-xs text-slate-900 group-hover:text-[#0057cd] line-clamp-1 leading-snug transition-colors" title={med.name}>
                                     {med.name}
                                   </h4>
                                   <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                                    {med.active_ingredient ? `Hoạt chất: ${med.active_ingredient}` : (med.specification || "Thuốc chuẩn Bộ Y Tế")}
+                                    {med.active_ingredient ? t("header.search.activeIngredient", { name: med.active_ingredient }) : (med.specification || t("header.search.mohStandard"))}
                                   </p>
 
                                   <div className="flex flex-col items-start mt-2 pt-2 border-t border-slate-100/80 gap-2">
                                     <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 min-w-0 max-w-full">
                                       <span className="text-xs font-mono tabular-nums font-semibold text-rose-600">
-                                        {med.price ? med.price.toLocaleString("vi-VN") + "₫" : "Liên hệ"}
+                                        {med.price ? formatVND(med.price, currentLng) : t("header.search.contactPrice")}
                                       </span>
                                       {med.price ? (
-                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit || "Hộp"}</span>
+                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit || t("header.search.defaultUnit")}</span>
                                       ) : null}
                                     </div>
                                     <span className="self-end shrink-0 text-[11px] font-bold text-[#0057cd] whitespace-nowrap flex items-center group-hover:translate-x-0.5 transition-transform">
-                                      Chi tiết <ChevronRight size={11} className="ml-0.5" />
+                                      {t("header.search.viewDetail")} <ChevronRight size={11} className="ml-0.5" />
                                     </span>
                                   </div>
                                 </div>
@@ -1209,9 +1335,9 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       ) : searchQuery.trim() ? (
                         <div className="py-12 text-center text-xs text-slate-500 font-medium flex flex-col items-center justify-center gap-2">
                           <AlertCircle size={28} className="text-amber-500" />
-                          <p className="text-sm font-bold text-slate-800">Không tìm thấy sản phẩm phù hợp</p>
+                          <p className="text-sm font-bold text-slate-800">{t("header.search.emptyTitle")}</p>
                           <p className="text-[11px] text-slate-400 max-w-xs">
-                            Không tìm thấy thuốc nào khớp với từ khóa "<strong className="text-slate-700">{searchQuery}</strong>".
+                            {t("header.search.emptyDesc", { query: searchQuery })}
                           </p>
                         </div>
                       ) : null}
@@ -1227,7 +1353,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                         }}
                         className="text-[11px] font-bold text-sky-700 hover:text-sky-800 flex items-center gap-1.5 py-1.5 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 transition-colors cursor-pointer shrink-0"
                       >
-                        <UploadCloud size={13} /> Gửi toa thuốc
+                        <UploadCloud size={13} /> {t("header.search.sendPrescriptionBtn")}
                       </button>
 
                       <button
@@ -1235,7 +1361,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                         onClick={() => handleSearchSubmit()}
                         className="min-w-0 max-w-full py-2 px-3.5 bg-[#0057cd] hover:bg-[#0b5ed7] text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all shadow-sm hover:shadow-md active:scale-95 cursor-pointer flex items-center justify-center gap-1"
                       >
-                        <span className="break-words [overflow-wrap:anywhere]">Xem tất cả kết quả {searchQuery ? `"${searchQuery}"` : "trong Cửa hàng"}</span>
+                        <span className="break-words [overflow-wrap:anywhere]">{searchQuery ? t("header.search.viewAllResultsQuery", { query: searchQuery }) : t("header.search.viewAllResultsShop")}</span>
                         <ChevronRight size={13} className="shrink-0" />
                       </button>
                     </div>
@@ -1262,7 +1388,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       {getUserDisplayName()}
                     </span>
                     <span className="text-[10px] text-sky-200">
-                      {userRole && userRole !== 'user' ? `Tài khoản ${userRole}` : `Hạng ${loyalty?.tier || "Bronze"}`}
+                      {userRole && userRole !== 'user' ? t("header.account.roleAccount", { role: userRole }) : t("header.account.tierLabel", { tier: loyalty?.tier || "Bronze" })}
                     </span>
                   </div>
                   <ChevronDown size={14} className="text-sky-200" />
@@ -1274,10 +1400,12 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                     <div className="fixed inset-0 z-40" onClick={() => setShowProfileDropdown(false)} />
                     <div className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-100 py-2 z-50 animate-in fade-in zoom-in-95 duration-200 text-left">
                       <div className="px-4 py-3 border-b border-slate-100">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Tài khoản</p>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t("header.account.accountHeading")}</p>
                         <p className="text-sm font-black text-slate-900 truncate">{getUserDisplayName()}</p>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full inline-block mt-1 bg-sky-50 text-[#0057cd] border border-sky-200">
-                          {userRole && userRole !== 'user' ? `Quản trị (${userRole.toUpperCase()})` : `Hạng ${loyalty?.tier || "Bronze"} • ${loyalty?.points?.toLocaleString() || 0}đ`}
+                          {userRole && userRole !== 'user'
+                            ? t("header.account.adminLabel", { role: userRole.toUpperCase() })
+                            : t("header.account.tierWithPoints", { tier: loyalty?.tier || "Bronze", points: formatNumber(loyalty?.points || 0, currentLng) })}
                         </span>
                       </div>
 
@@ -1289,7 +1417,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                             className="flex items-center gap-2.5 px-4 py-2.5 text-xs font-black text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition-all mb-1"
                           >
                             <User size={15} className="text-indigo-600" />
-                            <span>Vào Bảng Quản Trị ({userRole.toUpperCase()})</span>
+                            <span>{t("header.account.adminDashboard", { role: userRole.toUpperCase() })}</span>
                           </Link>
                         )}
                         <Link
@@ -1298,7 +1426,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-[#0057cd] hover:bg-blue-50 transition-colors"
                         >
                           <User size={16} className="text-[#0057cd]" />
-                          <span>Hồ sơ & Điểm tích lũy</span>
+                          <span>{t("header.account.profilePoints")}</span>
                         </Link>
                         <Link
                           to="/customer/medical-record"
@@ -1306,7 +1434,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-teal-700 hover:bg-teal-50 transition-colors"
                         >
                           <HeartPulse size={16} className="text-teal-600" />
-                          <span>Sổ Sức Khỏe & Bệnh Án</span>
+                          <span>{t("header.account.medicalRecord")}</span>
                         </Link>
                         <Link
                           to="/customer/orders"
@@ -1314,7 +1442,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                         >
                           <ClipboardList size={15} className="text-slate-400" />
-                          <span>Lịch sử đơn thuốc & Mua sắm</span>
+                          <span>{t("header.account.orderHistory")}</span>
                         </Link>
                         <Link
                           to="/feedback"
@@ -1322,7 +1450,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-all"
                         >
                           <Star size={15} className="fill-amber-500 text-amber-500" />
-                          <span>Đánh giá & Nhận thưởng (+2kđ)</span>
+                          <span>{t("header.account.feedbackRewards")}</span>
                         </Link>
                       </div>
 
@@ -1332,7 +1460,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           className="w-full text-left flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                         >
                           <LogOut size={15} />
-                          <span>Đăng xuất tài khoản</span>
+                          <span>{t("header.account.logout")}</span>
                         </button>
                       </div>
                     </div>
@@ -1345,7 +1473,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                 className="flex items-center gap-2 py-2 px-3.5 hover:bg-white/10 rounded-full font-bold text-xs uppercase tracking-wider text-white transition-all"
               >
                 <User size={16} />
-                <span className="hidden sm:inline">Đăng nhập</span>
+                <span className="hidden sm:inline">{t("header.account.login")}</span>
               </Link>
             )}
 
@@ -1353,7 +1481,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             <Link
               to="/customer/wishlist"
               className="flex items-center gap-2 bg-[#0047a5] hover:bg-[#003c8c] text-white px-3.5 py-2 rounded-full font-bold text-xs transition-all shadow-sm relative group cursor-pointer border-none outline-none"
-              title="Danh sách sản phẩm yêu thích"
+              title={t("header.account.wishlistTitle")}
             >
               <div className="relative">
                 <Heart size={18} className={wishlistCount > 0 ? "fill-rose-400 text-rose-400" : "text-white"} />
@@ -1363,7 +1491,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   </span>
                 )}
               </div>
-              <span className="hidden xl:inline">Yêu thích</span>
+              <span className="hidden xl:inline">{t("header.account.wishlist")}</span>
             </Link>
 
             {/* Nút Giỏ hàng: Nếu chưa đăng nhập thì redirect sang trang đăng nhập */}
@@ -1389,7 +1517,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   </span>
                 )}
               </div>
-              <span className="hidden sm:inline">Giỏ hàng</span>
+              <span className="hidden sm:inline">{t("header.account.cart")}</span>
             </button>
 
             {/* Nút chuyển đổi ngôn ngữ VI / EN */}
@@ -1398,6 +1526,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             {/* Mobile Hamburger Button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={t("header.mobile.menuAria")}
               className="p-2 text-white hover:bg-white/10 md:hidden rounded-xl focus:outline-none"
             >
               {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
@@ -1410,7 +1539,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
           <form onSubmit={handleSearchSubmit} className="relative flex items-center">
             <input
               type="text"
-              placeholder="Tìm tên thuốc, bệnh lý, TPCN..."
+              placeholder={t("header.search.placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-4 pr-20 py-2 bg-white text-slate-800 rounded-full text-xs font-semibold placeholder:text-slate-400 outline-none"
@@ -1427,7 +1556,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                     ? "bg-blue-100 text-[#0057cd] cursor-wait"
                     : "text-slate-400 hover:text-[#0057cd]"
                 }`}
-                title="Tìm bằng giọng nói (Voice to text)"
+                title={t("header.search.voiceStart")}
               >
                 {isSearchTranscribing ? (
                   <Loader2 size={13} className="animate-spin text-[#0057cd]" />
@@ -1439,6 +1568,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               </button>
               <button
                 type="submit"
+                aria-label={t("header.search.submitAria")}
                 className="bg-[#0047a5] text-white p-1 rounded-full text-xs"
               >
                 <Search size={14} />
@@ -1492,7 +1622,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           : "text-slate-700 hover:text-[#0057cd] border-transparent"
                       }`}
                     >
-                      <span>{group.name}</span>
+                      <span>{trMenu(group.name)}</span>
                       {group.hasDropdown && (
                         <ChevronDown
                           size={13}
@@ -1510,8 +1640,8 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
 
             {/* Right badges */}
             <div className="hidden xl:flex items-center gap-4 pl-4 border-l border-slate-200 shrink-0 text-[11px] text-slate-500 font-medium">
-              <span className="flex items-center gap-1 text-sky-700 font-bold"><Award size={13} className="text-amber-500" /> 100% Thuốc chính hãng</span>
-              <span className="flex items-center gap-1 text-blue-700 font-bold"><Truck size={13} className="text-sky-500" /> Giao hàng 2H</span>
+              <span className="flex items-center gap-1 text-sky-700 font-bold"><Award size={13} className="text-amber-500" /> {t("header.badges.authentic")}</span>
+              <span className="flex items-center gap-1 text-blue-700 font-bold"><Truck size={13} className="text-sky-500" /> {t("header.badges.fastDelivery")}</span>
             </div>
           </div>
 
@@ -1558,7 +1688,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                       <span className="w-5 h-5 flex items-center justify-center shrink-0 text-[#0057cd]">
                         <IconComp size={16} />
                       </span>
-                      <span className="truncate flex-1">{sub.title}</span>
+                      <span className="truncate flex-1">{trMenu(sub.title)}</span>
                     </button>
                   );
                 })}
@@ -1611,7 +1741,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                           </div>
                         )}
                         <span className="text-xs font-bold text-slate-800 line-clamp-1 group-hover:text-[#0057cd] transition-colors">
-                          {card.title}
+                          {trMenu(card.title)}
                         </span>
                       </div>
                     ))}
@@ -1621,7 +1751,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   <div className="pt-3 border-t border-slate-200/80">
                     {/* Header */}
                     <div className="flex items-center gap-2 mb-3">
-                      <span className="text-sm font-black text-slate-900">Bán chạy nhất</span>
+                      <span className="text-sm font-black text-slate-900">{t("header.mega.bestSellers")}</span>
                       <span className="text-slate-300">|</span>
                       <button
                         type="button"
@@ -1643,7 +1773,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                         }}
                         className="text-xs font-bold text-[#0057cd] hover:underline flex items-center gap-0.5 cursor-pointer"
                       >
-                        Xem tất cả <ChevronRight size={13} />
+                        {t("header.mega.viewAll")} <ChevronRight size={13} />
                       </button>
                     </div>
 
@@ -1685,13 +1815,13 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                             <div>
                               <div className="flex items-baseline gap-1">
                                 <span className="text-xs font-black text-[#0057cd]">
-                                  {prod.price.toLocaleString("vi-VN")}đ
+                                  {formatVND(prod.price, currentLng)}
                                 </span>
-                                <span className="text-[10px] text-slate-400 font-medium">/ {prod.unit || "Hộp"}</span>
+                                <span className="text-[10px] text-slate-400 font-medium">/ {prod.unit || t("header.search.defaultUnit")}</span>
                               </div>
                               {prod.originalPrice && (
                                 <div className="text-[10px] text-slate-400 line-through">
-                                  {prod.originalPrice.toLocaleString("vi-VN")}đ
+                                  {formatVND(prod.originalPrice, currentLng)}
                                 </div>
                               )}
                             </div>
@@ -1718,7 +1848,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden border-t border-slate-100 bg-white text-slate-800 px-4 py-4 space-y-2.5 shadow-xl animate-in slide-in-from-top-2 duration-150 max-h-[80vh] overflow-y-auto">
-            <div className="font-black text-xs uppercase tracking-wider text-slate-400 mb-1">Danh mục sản phẩm</div>
+            <div className="font-black text-xs uppercase tracking-wider text-slate-400 mb-1">{t("header.mobile.categoriesTitle")}</div>
             {navigationCategoryGroups.map((group) => (
               <div key={group.id} className="border-b border-slate-100 pb-2">
                 <button
@@ -1729,7 +1859,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   }}
                   className="w-full text-left font-bold text-xs text-slate-800 py-1.5 flex items-center justify-between"
                 >
-                  <span>{group.name}</span>
+                  <span>{trMenu(group.name)}</span>
                   <ChevronRight size={14} className="text-slate-400" />
                 </button>
               </div>
@@ -1740,20 +1870,20 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                 onClick={() => { setMobileMenuOpen(false); navigate("/customer/ai-consult"); }}
                 className="w-full px-4 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 text-left flex items-center gap-2"
               >
-                <BrainCircuit size={15} /> Tư Vấn AI (Giọng Nói 24/7)
+                <BrainCircuit size={15} /> {t("header.mobile.aiConsult")}
               </button>
               <button
                 onClick={() => { setMobileMenuOpen(false); setIsPrescriptionModalOpen(true); }}
                 className="w-full px-4 py-2.5 rounded-xl text-xs font-bold text-sky-700 bg-sky-50 text-left flex items-center gap-2"
               >
-                <UploadCloud size={15} /> Gửi Toa Thuốc Nhanh
+                <UploadCloud size={15} /> {t("header.mobile.quickPrescription")}
               </button>
               <button
                 onClick={() => { setMobileMenuOpen(false); navigate("/customer/wishlist"); }}
                 className="w-full px-4 py-2.5 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 text-left flex items-center justify-between"
               >
                 <div className="flex items-center gap-2">
-                  <Heart size={15} className="fill-rose-500 text-rose-500" /> Sản phẩm yêu thích
+                  <Heart size={15} className="fill-rose-500 text-rose-500" /> {t("header.mobile.wishlist")}
                 </div>
                 {wishlistCount > 0 && (
                   <span className="px-2 py-0.5 bg-rose-500 text-white text-[10px] font-black rounded-full">
@@ -1774,14 +1904,14 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   </div>
                   <div className="flex flex-col">
                     <span className="text-xs font-bold text-slate-800">{getUserDisplayName()}</span>
-                    <span className="text-[10px] text-blue-500 font-medium">Hồ sơ & Điểm tích lũy</span>
+                    <span className="text-[10px] text-blue-500 font-medium">{t("header.account.profilePoints")}</span>
                   </div>
                 </Link>
                 <button
                   onClick={handleLogout}
                   className="px-4 py-2 bg-rose-50 text-rose-600 text-xs font-bold rounded-xl hover:bg-rose-100 transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <LogOut size={14} /> Đăng xuất
+                  <LogOut size={14} /> {t("header.account.logoutShort")}
                 </button>
               </div>
             ) : (
@@ -1791,7 +1921,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   onClick={() => setMobileMenuOpen(false)}
                   className="w-full bg-[#0057cd] hover:bg-[#0b5ed7] text-white text-center py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all"
                 >
-                  Đăng Nhập
+                  {t("header.account.login")}
                 </Link>
               </div>
             )}
@@ -1814,13 +1944,14 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             <div className="flex items-start justify-between mb-5">
               <div>
                 <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black uppercase">
-                  TƯ VẤN TOA THUỐC 1:1
+                  {t("prescriptionModal.badge")}
                 </span>
-                <h3 className="text-xl font-black text-slate-900 mt-1">Gửi Đơn Thuốc Nhanh</h3>
-                <p className="text-xs text-slate-500 font-medium">Dược sĩ ABC Pharmacy sẽ liên hệ tư vấn và báo giá trong 15 phút.</p>
+                <h3 className="text-xl font-black text-slate-900 mt-1">{t("prescriptionModal.title")}</h3>
+                <p className="text-xs text-slate-500 font-medium">{t("prescriptionModal.subtitle")}</p>
               </div>
               <button
                 onClick={() => setIsPrescriptionModalOpen(false)}
+                aria-label={t("prescriptionModal.closeAria")}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-full cursor-pointer"
               >
                 <XCircle size={22} />
@@ -1830,12 +1961,12 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
             <form onSubmit={handlePrescriptionSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Họ và tên quý khách <span className="text-red-500">*</span>
+                  {t("prescriptionModal.fullNameLabel")} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ví dụ: Nguyễn Văn A"
+                  placeholder={t("prescriptionModal.fullNamePlaceholder")}
                   value={prescriptionForm.fullName}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, fullName: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1844,12 +1975,12 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Số điện thoại liên hệ <span className="text-red-500">*</span>
+                  {t("prescriptionModal.phoneLabel")} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="tel"
                   required
-                  placeholder="Ví dụ: 0912 345 678"
+                  placeholder={t("prescriptionModal.phonePlaceholder")}
                   value={prescriptionForm.phoneNumber}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, phoneNumber: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1858,11 +1989,11 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Địa chỉ giao hàng (nếu cần giao tận nhà)
+                  {t("prescriptionModal.addressLabel")}
                 </label>
                 <input
                   type="text"
-                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
+                  placeholder={t("prescriptionModal.addressPlaceholder")}
                   value={prescriptionForm.address}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, address: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1871,12 +2002,12 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Ảnh chụp toa thuốc / bệnh án
+                  {t("prescriptionModal.fileLabel")}
                 </label>
                 <div className="border-2 border-dashed border-slate-200 hover:border-emerald-600 rounded-xl p-4 text-center cursor-pointer bg-slate-50 transition-colors">
                   <UploadCloud size={28} className="mx-auto text-slate-400 mb-1" />
-                  <p className="text-xs font-bold text-slate-700">Kéo thả ảnh hoặc bấm để chọn tệp</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Hỗ trợ JPG, PNG, PDF (Tối đa 10MB)</p>
+                  <p className="text-xs font-bold text-slate-700">{t("prescriptionModal.dropzoneTitle")}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">{t("prescriptionModal.dropzoneHint")}</p>
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -1889,18 +2020,18 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                     }}
                   />
                   <label htmlFor="customer-prescription-upload" className="inline-block mt-2 px-3 py-1 bg-white border border-slate-200 text-[#0057cd] text-xs font-bold rounded-lg cursor-pointer">
-                    {prescriptionForm.file ? `Đã chọn: ${prescriptionForm.file.name}` : "Chọn ảnh toa thuốc"}
+                    {prescriptionForm.file ? t("prescriptionModal.selectedFile", { fileName: prescriptionForm.file.name }) : t("prescriptionModal.chooseFile")}
                   </label>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Ghi chú cho Dược sĩ (triệu chứng, tiền sử dị ứng...)
+                  {t("prescriptionModal.noteLabel")}
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Ví dụ: Người bệnh dị ứng Penicillin, cần giao trước 17h..."
+                  placeholder={t("prescriptionModal.notePlaceholder")}
                   value={prescriptionForm.note}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, note: e.target.value })}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:border-emerald-600 outline-none resize-none"
@@ -1915,10 +2046,10 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                 {prescriptionSubmitted ? (
                   <>
                     <Loader2 size={16} className="animate-spin" />
-                    <span>Đang gửi thông tin...</span>
+                    <span>{t("prescriptionModal.submitting")}</span>
                   </>
                 ) : (
-                  <span>Gửi Toa Thuốc Ngay</span>
+                  <span>{t("prescriptionModal.submit")}</span>
                 )}
               </button>
             </form>

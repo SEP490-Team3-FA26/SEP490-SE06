@@ -1,4 +1,5 @@
 import { LockKeyhole, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 interface LoginRequiredModalProps {
   isOpen: boolean;
@@ -7,6 +8,7 @@ interface LoginRequiredModalProps {
 }
 
 export function LoginRequiredModal({ isOpen, onClose, onLogin }: LoginRequiredModalProps) {
+  const { t } = useTranslation("common");
   if (!isOpen) return null;
 
   return (
@@ -29,16 +31,16 @@ export function LoginRequiredModal({ isOpen, onClose, onLogin }: LoginRequiredMo
             </div>
             <div>
               <h2 id="login-required-title" className="text-base font-black text-slate-900">
-                Yêu cầu đăng nhập
+                {t("loginRequired.title")}
               </h2>
               <p className="mt-1 text-sm font-medium leading-relaxed text-slate-500">
-                Vui lòng đăng nhập để thêm sản phẩm vào giỏ hàng.
+                {t("loginRequired.message")}
               </p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Đóng thông báo đăng nhập"
+            aria-label={t("loginRequired.closeAria")}
             onClick={onClose}
             className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
           >
@@ -52,14 +54,14 @@ export function LoginRequiredModal({ isOpen, onClose, onLogin }: LoginRequiredMo
             onClick={onClose}
             className="rounded-xl px-4 py-2.5 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100"
           >
-            Để sau
+            {t("loginRequired.later")}
           </button>
           <button
             type="button"
             onClick={onLogin}
             className="rounded-xl bg-[#0057cd] px-4 py-2.5 text-xs font-black text-white shadow-sm transition-colors hover:bg-[#00419e]"
           >
-            Đăng nhập
+            {t("loginRequired.login")}
           </button>
         </div>
       </div>
