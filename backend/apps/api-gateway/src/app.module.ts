@@ -323,6 +323,7 @@ export class AppGatewayModule implements OnModuleInit {
       "inventory.transactions.list",
       "inventory.prescription.get",
       "inventory.prescription.get_by_code",
+      "inventory.medicine.allergy_check",
       "inventory.prescription.list",
       "inventory.sales.create",
       "inventory.sales.list",

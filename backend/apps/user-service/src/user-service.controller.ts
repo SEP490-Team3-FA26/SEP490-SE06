@@ -694,6 +694,12 @@ export class UserServiceController {
     return this.shiftHandoverService.getHandoverDetail(data.id, data.requesterBranchId, data.requesterRole);
   }
 
+  // Tổng hợp báo cáo KPI dược sĩ kèm chỉ số trung thực tiền mặt tại user-service (giữ API Gateway mỏng)
+  @MessagePattern('hr.pharmacist.kpi_report')
+  handleGetPharmacistKpiReport(@Payload() data: any) {
+    return this.shiftHandoverService.getPharmacistKpiReport(data);
+  }
+
   // --- HR: PAYROLL MANAGEMENT ---
   @MessagePattern('hr.payroll.calculate')
   handleCalculateMonthlyPayroll(@Payload() data: { branchId: string; month: number; year: number; mealAllowanceRate?: number; managerId?: string; managerName?: string; requesterBranchId?: string; requesterRole?: string }) {

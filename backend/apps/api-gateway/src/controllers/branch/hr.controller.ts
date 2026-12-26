@@ -79,6 +79,7 @@ export class HrController implements OnModuleInit {
       'hr.shift_handover.accept',
       'hr.shift_handover.history',
       'hr.shift_handover.detail',
+      'hr.pharmacist.kpi_report',
       'hr.payroll.calculate',
       'hr.payroll.list',
       'hr.payroll.detail',
@@ -822,18 +823,12 @@ export class HrController implements OnModuleInit {
   ) {
     // Bảo vệ IDOR & Thông tin nhạy cảm:
     // Dược sĩ chỉ xem duy nhất báo cáo KPI của chính mình
-    let pharmacistId = queryPharmacistId;
-    if (req.user.role === 'pharmacist') {
-      pharmacistId = req.user.sub;
-    }
+    // Khóa phạm vi truy cập theo JWT rồi forward thẳng qua Kafka xuống user-service xử lý nghiệp vụ
+    const pharmacistId = req.user.role === 'pharmacist' ? req.user.sub : queryPharmacistId;
+    const branchId =
+      req.user.role === 'branch' || req.user.role === 'pharmacist' ? req.user.branchId : queryBranchId;
 
-    // Quản lý chi nhánh bị gán chặt vào chi nhánh mình
-    let branchId = queryBranchId;
-    if (req.user.role === 'branch' || req.user.role === 'pharmacist') {
-      branchId = req.user.branchId;
-    }
-
-    const report: any = await sendKafkaMessage(this.ordersClient, 'orders.pharmacist.kpi_report', {
+    return await sendKafkaMessage(this.kafkaClient, 'hr.pharmacist.kpi_report', {
       branchId,
       month: month ? Number(month) : undefined,
       year: year ? Number(year) : undefined,
@@ -843,44 +838,6 @@ export class HrController implements OnModuleInit {
       pharmacistName: req.user.role === 'pharmacist' ? req.user.fullName : undefined,
       quota: quota ? Number(quota) : undefined,
     });
-
-    // Lấy thông tin chênh lệch két từ lịch sử ShiftHandover để bổ sung chỉ số trung thực tiền mặt
-    try {
-      const handoversRes: any = await sendKafkaMessage(this.kafkaClient, 'hr.shift_handover.history', {
-        branchId: branchId || 'all',
-        limit: 100,
-      });
-
-      const handovers = handoversRes?.handovers || [];
-      if (Array.isArray(report?.kpiList)) {
-        report.kpiList = report.kpiList.map((item: any) => {
-          const userHandovers = handovers.filter((h: any) => {
-            const matchId = h.outgoingPharmacistId?.toString() === item.pharmacistId;
-            const matchName =
-              h.outgoingPharmacistName &&
-              item.pharmacistName &&
-              h.outgoingPharmacistName.trim().toLowerCase() === item.pharmacistName.trim().toLowerCase();
-            return matchId || matchName;
-          });
-          const totalShifts = userHandovers.length;
-          const balancedShifts = userHandovers.filter((h: any) => h.cashDiscrepancy === 0).length;
-          const cashDiscrepancyTotal = userHandovers.reduce((sum: number, h: any) => sum + Math.abs(h.cashDiscrepancy || 0), 0);
-          const cashIntegrityRate = totalShifts > 0 ? Number(((balancedShifts / totalShifts) * 100).toFixed(1)) : 100;
-
-          return {
-            ...item,
-            totalShifts,
-            balancedShifts,
-            cashDiscrepancyTotal,
-            cashIntegrityRate,
-          };
-        });
-      }
-    } catch (e) {
-      // Bỏ qua lỗi nối kết nếu có
-    }
-
-    return report;
   }
 
   // --- HR: PAYROLL MANAGEMENT ---

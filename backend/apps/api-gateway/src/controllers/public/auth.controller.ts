@@ -156,48 +156,6 @@ export class AuthController implements OnModuleInit {
   }
 
   // ============================================================
-  // POST /api/auth/demo-token — Tạo token demo cho môi trường Dev/Test
-  // ============================================================
-  @Post('demo-token')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Tạo token JWT giả lập cho demo/test (chỉ cho phép ở môi trường dev khi bật cờ ENABLE_DEMO_TOKEN=true)' })
-  async demoToken(@Body('role') roleStr: string) {
-    // Khóa chặt cửa hậu phát token giả lập: tuyệt đối không cho phép ở production hoặc khi chưa bật cờ rõ ràng
-    if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEMO_TOKEN !== 'true') {
-      throw new ForbiddenException('Endpoint demo-token đã bị vô hiệu hóa vì lý do bảo mật.');
-    }
-    const mockUserId = '65f01234567890abcdef1234';
-    const role = roleStr?.toLowerCase() || 'customer';
-    
-    let mappedRole = 'user';
-    if (role === 'admin') mappedRole = 'admin';
-    else if (role === 'director') mappedRole = 'director';
-    else if (role === 'head_branch' || role === 'headbranch') mappedRole = 'director';
-    else if (role === 'warehouse') mappedRole = 'warehouse';
-    else if (role === 'pharmacist') mappedRole = 'pharmacist';
-
-    const payload = {
-      sub: mockUserId,
-      email: `${role}@example.com`,
-      role: mappedRole,
-      fullName: `Demo ${roleStr || 'Customer'}`,
-      branchId: 'BR-001',
-    };
-
-    const token = this.jwtService.sign(payload);
-    return {
-      access_token: token,
-      user: {
-        id: mockUserId,
-        email: payload.email,
-        fullName: payload.fullName,
-        role: mappedRole,
-        branchId: 'BR-001',
-      }
-    };
-  }
-
-  // ============================================================
   // POST /api/auth/login — Đăng nhập
   // ============================================================
   @Post('login')
@@ -473,9 +431,22 @@ export class AuthController implements OnModuleInit {
     // Tự động giải phóng bộ nhớ sau khi TTL Redis hết hạn
     setTimeout(() => this.processingNonces.delete(nonceKey), 65000);
 
-    // 3. Kiểm tra Nonce trong Redis và XÓA NGAY LẬP TỨC (Single-use / Destroy-on-read)
-    const savedNonce = await this.cacheManager.get<string>(nonceKey);
-    await this.cacheManager.del(nonceKey);
+    // 3. Tiêu thụ Nonce nguyên tử (Atomic GETDEL) trong Redis để chống phát lại song song trên nhiều instance gateway
+    let savedNonce: string | null | undefined;
+    const storeClient = (this.cacheManager as any)?.store?.client;
+    if (storeClient && typeof storeClient.getDel === 'function') {
+      savedNonce = await storeClient.getDel(nonceKey);
+    } else if (storeClient && typeof storeClient.getdel === 'function') {
+      savedNonce = await storeClient.getdel(nonceKey);
+    } else if (storeClient && typeof storeClient.del === 'function' && typeof storeClient.get === 'function') {
+      const candidate = await this.cacheManager.get<string>(nonceKey);
+      const deletedCount = await storeClient.del(nonceKey);
+      savedNonce = deletedCount === 1 ? candidate : null;
+    } else {
+      // Fallback cho store không hỗ trợ native Redis client (ví dụ mock cache trong unit test)
+      savedNonce = await this.cacheManager.get<string>(nonceKey);
+      await this.cacheManager.del(nonceKey);
+    }
 
     if (!savedNonce) {
       throw new HttpException('Mã xác thực (Challenge) đã hết hạn hoặc không hợp lệ! Vui lòng thử lại.', HttpStatus.UNAUTHORIZED);
@@ -515,10 +486,17 @@ export class AuthController implements OnModuleInit {
     }
 
     const { sub: userId } = req.user;
+    // Chỉ lấy đúng các trường được phép và ép userId từ JWT ở cuối để chống ghi đè userId giả mạo từ body
+    const safePayload = {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName,
+      publicKey: dto.publicKey,
+      userId,
+    };
     const result: any = await sendKafkaMessage(
       this.kafkaClient,
       'auth.biometrics.register',
-      JSON.stringify({ userId, ...dto }),
+      JSON.stringify(safePayload),
     );
 
     if (result?.error) {

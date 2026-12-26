@@ -648,7 +648,8 @@ export class MedicineController implements OnModuleInit {
     @Req() req?: any,
   ) {
     const role = String(req?.user?.role || '').toLowerCase();
-    if (['branch', 'pharmacist'].includes(role) && req?.user?.branchId && req.user.branchId !== branchId) {
+    // Fail-closed: chặn luôn branch/pharmacist nếu token chưa được gán branchId
+    if (['branch', 'pharmacist'].includes(role) && (!req?.user?.branchId || req.user.branchId !== branchId)) {
       throw new ForbiddenException('Bạn không có quyền xem tồn kho của chi nhánh khác');
     }
     const safePage = Math.max(Number(page) || 1, 1);
@@ -735,7 +736,8 @@ export class MedicineController implements OnModuleInit {
     @Req() req?: any,
   ) {
     const role = String(req?.user?.role || '').toLowerCase();
-    if (['branch', 'pharmacist'].includes(role) && req?.user?.branchId && req.user.branchId !== branchId) {
+    // Fail-closed: chặn luôn branch/pharmacist nếu token chưa được gán branchId
+    if (['branch', 'pharmacist'].includes(role) && (!req?.user?.branchId || req.user.branchId !== branchId)) {
       throw new ForbiddenException('Bạn không có quyền xem tồn kho của chi nhánh khác');
     }
     return await sendKafkaMessage(

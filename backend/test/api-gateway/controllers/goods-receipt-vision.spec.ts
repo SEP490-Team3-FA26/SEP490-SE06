@@ -21,6 +21,8 @@ describe('GoodsReceiptController - AI Vision Count Boxes & Self-Healing', () => 
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    // Khai báo khóa test vì code production đã bỏ hardcoded ROBOFLOW_API_KEY fallback
+    process.env.ROBOFLOW_API_KEY = 'test-roboflow-key';
     mockInventoryClient = {
       emit: jest.fn(),
       send: jest.fn(),

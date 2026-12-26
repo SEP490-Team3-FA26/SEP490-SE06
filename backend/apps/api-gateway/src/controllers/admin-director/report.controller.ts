@@ -1258,12 +1258,19 @@ export class ReportController implements OnModuleInit {
     @Req() req?: any,
   ) {
     const user = req.user;
+    const userRole = String(user?.role || "").toLowerCase();
     let targetBranchId = branchId;
     if (
-      user.role !== "admin" &&
-      user.role !== "head_branch" &&
-      user.role !== "director"
+      userRole !== "admin" &&
+      userRole !== "head_branch" &&
+      userRole !== "director"
     ) {
+      // Fail-closed: từ chối xóa cache toàn chuỗi nếu tài khoản không đặc quyền chưa được gán branchId
+      if (!user?.branchId) {
+        throw new ForbiddenException(
+          "Tài khoản chưa được gán chi nhánh nên không thể xóa cache phân tích",
+        );
+      }
       targetBranchId = user.branchId;
     }
 

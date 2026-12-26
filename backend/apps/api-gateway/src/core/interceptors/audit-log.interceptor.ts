@@ -177,7 +177,8 @@ export class AuditLogInterceptor implements NestInterceptor {
           requestId,
           sessionId,
           userId,
-          username: email,
+          // Che (mask) địa chỉ email trong trường username để đồng bộ với redaction ở payload
+          username: email ? this.redactionService.mask({ email }).email : email,
           role,
           branchId,
           module,
