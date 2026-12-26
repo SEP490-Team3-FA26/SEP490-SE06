@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { formatDate, formatVND } from "../../i18n/format";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
@@ -29,14 +32,14 @@ import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
 gsap.registerPlugin(ScrollTrigger);
 
 const categories = [
-  { value: "", label: "Tất cả dược phẩm" },
-  { value: "Thuốc kháng sinh", label: "Kháng sinh (Rx)" },
-  { value: "Thuốc giảm đau hạ sốt", label: "Giảm đau - Hạ sốt" },
-  { value: "Thuốc trị ho cảm", label: "Đường hô hấp" },
-  { value: "Thuốc dạ dày", label: "Hỗ trợ tiêu hóa" },
-  { value: "Thuốc tim mạch huyết áp", label: "Tim mạch - Huyết áp" },
-  { value: "Thuốc bổ", label: "Vitamin & TPCN" },
-  { value: "Thiết bị y tế", label: "Thiết bị y tế" }
+  { value: "", label: "landing:categories.all" },
+  { value: "Thuốc kháng sinh", label: "landing:categories.antibiotics" },
+  { value: "Thuốc giảm đau hạ sốt", label: "landing:categories.painFever" },
+  { value: "Thuốc trị ho cảm", label: "landing:categories.respiratory" },
+  { value: "Thuốc dạ dày", label: "landing:categories.digestive" },
+  { value: "Thuốc tim mạch huyết áp", label: "landing:categories.cardio" },
+  { value: "Thuốc bổ", label: "landing:categories.vitamins" },
+  { value: "Thiết bị y tế", label: "landing:categories.devices" }
 ];
 
 const trendingTags = [
@@ -45,68 +48,68 @@ const trendingTags = [
 ];
 
 const priceFilterOptions = [
-  { value: "", label: "Tất cả mức giá" },
-  { value: "under-50", label: "Dưới 50.000₫" },
-  { value: "50-100", label: "50.000₫ - 100.000₫" },
-  { value: "100-200", label: "100.000₫ - 200.000₫" },
-  { value: "over-200", label: "Trên 200.000₫" }
+  { value: "", label: "landing:filters.priceAll" },
+  { value: "under-50", label: "landing:filters.priceUnder50" },
+  { value: "50-100", label: "landing:filters.price50To100" },
+  { value: "100-200", label: "landing:filters.price100To200" },
+  { value: "over-200", label: "landing:filters.priceOver200" }
 ];
 
 const targetGroupOptions = [
-  { value: "", label: "Tất cả đối tượng" },
-  { value: "Người lớn", label: "Người lớn" },
-  { value: "Trẻ em", label: "Trẻ em" },
-  { value: "Người cao tuổi", label: "Người cao tuổi" },
-  { value: "Phụ nữ có thai", label: "Phụ nữ mang thai" }
+  { value: "", label: "landing:filters.targetAll" },
+  { value: "Người lớn", label: "landing:filters.targetAdult" },
+  { value: "Trẻ em", label: "landing:filters.targetChild" },
+  { value: "Người cao tuổi", label: "landing:filters.targetSenior" },
+  { value: "Phụ nữ có thai", label: "landing:filters.targetPregnant" }
 ];
 
 const classificationOptions = [
-  { value: "", label: "Tất cả loại thuốc" },
-  { value: "PRESCRIPTION_ANTIBIOTIC", label: "Thuốc kê đơn (Rx)" },
-  { value: "COMMON_SUPPLEMENT", label: "Thực phẩm bổ sung" }
+  { value: "", label: "landing:filters.classificationAll" },
+  { value: "PRESCRIPTION_ANTIBIOTIC", label: "landing:filters.classificationRx" },
+  { value: "COMMON_SUPPLEMENT", label: "landing:filters.classificationSupplement" }
 ];
 
 const dosageFormOptions = [
-  { value: "", label: "Tất cả dạng bào chế" },
-  { value: "Viên nén", label: "Viên nén" },
-  { value: "Viên nang", label: "Viên nang" },
-  { value: "Siro", label: "Siro / Hỗn dịch" },
-  { value: "Dung dịch", label: "Dung dịch / Chai" }
+  { value: "", label: "landing:filters.dosageAll" },
+  { value: "Viên nén", label: "landing:filters.dosageTablet" },
+  { value: "Viên nang", label: "landing:filters.dosageCapsule" },
+  { value: "Siro", label: "landing:filters.dosageSyrup" },
+  { value: "Dung dịch", label: "landing:filters.dosageSolution" }
 ];
 
 const heroSlides = [
   {
     id: 1,
-    tag: "ĐẠI TIỆC DƯỢC PHẨM CHÍNH HÃNG",
-    title: "Mua Thuốc Chuẩn GPP",
-    subtitle: "Giao Hàng Siêu Tốc 2 Giờ Tận Nhà",
-    desc: "Hệ thống nhà thuốc số 3.0 với hơn 1.800 điểm phân phối trên toàn quốc. Đội ngũ Dược sĩ Đại học tận tâm phục vụ 24/7.",
-    badge: "Freeship đơn từ 150k",
-    ctaText: "Khám phá danh mục thuốc",
+    tag: "landing:hero.slide1.tag",
+    title: "landing:hero.slide1.title",
+    subtitle: "landing:hero.slide1.subtitle",
+    desc: "landing:hero.slide1.desc",
+    badge: "landing:hero.slide1.badge",
+    ctaText: "landing:hero.slide1.ctaText",
     ctaLink: "/customer/shop",
     bgGradient: "from-blue-600 via-sky-600 to-cyan-500",
     pillBg: "bg-blue-500/20"
   },
   {
     id: 2,
-    tag: "CÔNG NGHỆ ĐỘT PHÁ AI 3.0",
-    title: "Trợ Lý Sức Khỏe AI",
-    subtitle: "Tư Vấn Dược Khoa & Toa Thuốc Thông Minh",
-    desc: "Bảo vệ an toàn sức khỏe gia đình bạn với hệ thống hỗ trợ phân tích triệu chứng, tra cứu hoạt chất theo chuẩn Dược thư Quốc gia.",
-    badge: "Chuẩn Bộ Y Tế",
-    ctaText: "Khám phá danh mục thuốc ngay",
+    tag: "landing:hero.slide2.tag",
+    title: "landing:hero.slide2.title",
+    subtitle: "landing:hero.slide2.subtitle",
+    desc: "landing:hero.slide2.desc",
+    badge: "landing:hero.slide2.badge",
+    ctaText: "landing:hero.slide2.ctaText",
     ctaLink: "/customer/shop",
     bgGradient: "from-indigo-600 via-blue-600 to-teal-500",
     pillBg: "bg-indigo-500/20"
   },
   {
     id: 3,
-    tag: "TIỆN ÍCH DÀNH CHO BỆNH NHÂN",
-    title: "Tư Vấn & Báo Giá Toa Thuốc",
-    subtitle: "Gửi Đơn Nhanh - Nhận Thuốc Trong 15 Phút",
-    desc: "Chụp ảnh đơn thuốc của bệnh viện hoặc phòng khám, Dược sĩ chuyên môn sẽ liên hệ tư vấn đúng loại, đúng liều lượng và giá tốt nhất.",
-    badge: "Tư vấn 1:1 miễn phí",
-    ctaText: "Gửi toa thuốc ngay",
+    tag: "landing:hero.slide3.tag",
+    title: "landing:hero.slide3.title",
+    subtitle: "landing:hero.slide3.subtitle",
+    desc: "landing:hero.slide3.desc",
+    badge: "landing:hero.slide3.badge",
+    ctaText: "landing:hero.slide3.ctaText",
     ctaAction: "openPrescriptionModal",
     bgGradient: "from-sky-600 via-teal-600 to-blue-600",
     pillBg: "bg-sky-500/20"
@@ -114,6 +117,8 @@ const heroSlides = [
 ];
 
 export function Landing() {
+  const { t, i18n } = useTranslation(["landing", "common"]);
+  const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const counterRef = useRef<HTMLSpanElement>(null);
@@ -364,7 +369,7 @@ export function Landing() {
     if (user?.fullName) return user.fullName;
     if (user?.name) return user.name;
     if (user?.email) return user.email.split("@")[0];
-    return "Khách Hàng";
+    return t("landing:toast.customerFallback");
   };
 
   // Fetch cart count
@@ -572,7 +577,7 @@ export function Landing() {
         setAddedItems((prev) => ({ ...prev, [medId]: false }));
       }, 1500);
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Lỗi kết nối khi thêm vào giỏ";
+      const msg = getLocalizedErrorMessage(err, "landing:toast.addToCartError");
       showLandingToast(msg, "warning");
       console.error(err);
     }
@@ -585,7 +590,7 @@ export function Landing() {
   const handlePrescriptionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!prescriptionForm.fullName || !prescriptionForm.phoneNumber) {
-      showLandingToast("Vui lòng nhập họ tên và số điện thoại để Dược sĩ liên hệ!", "warning");
+      showLandingToast(t("common:prescriptionModal.missingContactToast"), "warning");
       return;
     }
     setPrescriptionSubmitted(true);
@@ -593,7 +598,7 @@ export function Landing() {
       setPrescriptionSubmitted(false);
       setIsPrescriptionModalOpen(false);
       setPrescriptionForm({ fullName: "", phoneNumber: "", address: "", note: "", file: null });
-      showLandingToast("Đã gửi toa thuốc thành công! Dược sĩ chuyên môn ABC Pharmacy sẽ gọi điện tư vấn và báo giá trong 15 phút.", "success");
+      showLandingToast(t("common:prescriptionModal.successToast"), "success");
     }, 1500);
   };
 
@@ -646,18 +651,18 @@ export function Landing() {
             <div className="relative z-10">
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-sky-200 text-[11px] font-black uppercase tracking-widest mb-4">
                 <Loader2 size={13} className="animate-spin" />
-                {heroSlides[currentSlide].tag}
+                {t(heroSlides[currentSlide].tag)}
               </div>
 
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white leading-tight tracking-tight mb-2">
-                {heroSlides[currentSlide].title}
+                {t(heroSlides[currentSlide].title)}
               </h1>
               <p className="text-xl sm:text-2xl font-extrabold text-sky-200 mb-4">
-                {heroSlides[currentSlide].subtitle}
+                {t(heroSlides[currentSlide].subtitle)}
               </p>
 
               <p className="text-slate-100 text-xs sm:text-sm font-medium max-w-lg mb-8 leading-relaxed">
-                {heroSlides[currentSlide].desc}
+                {t(heroSlides[currentSlide].desc)}
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -666,14 +671,14 @@ export function Landing() {
                     onClick={() => setIsPrescriptionModalOpen(true)}
                     className="bg-amber-400 hover:bg-amber-300 text-slate-900 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
                   >
-                    <UploadCloud size={16} /> {heroSlides[currentSlide].ctaText}
+                    <UploadCloud size={16} /> {t(heroSlides[currentSlide].ctaText)}
                   </button>
                 ) : (
                   <Link
                     to={heroSlides[currentSlide].ctaLink || "/customer/shop"}
                     className="bg-white hover:bg-sky-50 text-[#004bb5] px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-lg active:scale-95 flex items-center gap-2"
                   >
-                    {heroSlides[currentSlide].ctaText} <ArrowRight size={15} />
+                    {t(heroSlides[currentSlide].ctaText)} <ArrowRight size={15} />
                   </Link>
                 )}
 
@@ -681,7 +686,7 @@ export function Landing() {
                   onClick={() => setIsPrescriptionModalOpen(true)}
                   className="bg-white/15 hover:bg-white/25 text-white border border-white/30 px-5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider backdrop-blur-md transition-all flex items-center gap-1.5 cursor-pointer"
                 >
-                  <FileText size={15} /> Gửi Toa Thuốc Nhanh
+                  <FileText size={15} /> {t("landing:hero.quickPrescription")}
                 </button>
               </div>
             </div>
@@ -692,6 +697,7 @@ export function Landing() {
                 {heroSlides.map((_, idx) => (
                   <button
                     key={idx}
+                    aria-label={t("landing:hero.slideDotAria", { index: idx + 1 })}
                     onClick={() => setCurrentSlide(idx)}
                     className={`h-2.5 rounded-full transition-all cursor-pointer ${currentSlide === idx ? "w-8 bg-amber-400" : "w-2.5 bg-white/40 hover:bg-white/70"
                       }`}
@@ -699,7 +705,7 @@ export function Landing() {
                 ))}
               </div>
               <span className="text-[11px] font-bold text-sky-200">
-                ⭐ Cam kết 100% thuốc chuẩn GPP Bộ Y Tế
+                {t("landing:hero.gppCommitment")}
               </span>
             </div>
           </div>
@@ -715,13 +721,13 @@ export function Landing() {
               <div className="flex items-start justify-between">
                 <div>
                   <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black uppercase tracking-wider">
-                    DỊCH VỤ 15 PHÚT
+                    {t("landing:promo.fastBadge")}
                   </span>
                   <h3 className="text-lg font-black text-slate-900 mt-2 group-hover:text-sky-600 transition-colors">
-                    Chụp & Báo Giá Đơn Thuốc
+                    {t("landing:promo.fastTitle")}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-1">
-                    Gửi ảnh toa thuốc của bác sĩ, Dược sĩ ABC Pharmacy sẽ gọi lại tư vấn chi tiết.
+                    {t("landing:promo.fastDesc")}
                   </p>
                 </div>
                 <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
@@ -730,7 +736,7 @@ export function Landing() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-sky-600">
-                <span>Gửi ảnh đơn ngay</span>
+                <span>{t("landing:promo.fastCta")}</span>
                 <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -743,13 +749,13 @@ export function Landing() {
               <div className="flex items-start justify-between">
                 <div>
                   <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 text-[10px] font-black uppercase tracking-wider">
-                    DƯỢC SĨ TƯ VẤN 24/7
+                    {t("landing:promo.consultBadge")}
                   </span>
                   <h3 className="text-lg font-black text-white mt-2 group-hover:text-sky-300 transition-colors">
-                    Tư Vấn Đơn Thuốc Trực Tuyến
+                    {t("landing:promo.consultTitle")}
                   </h3>
                   <p className="text-xs text-indigo-200/80 font-medium mt-1">
-                    Gửi hình ảnh toa thuốc nhận tư vấn hướng dẫn sử dụng và báo giá chỉ sau 15 phút.
+                    {t("landing:promo.consultDesc")}
                   </p>
                 </div>
                 <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform border border-indigo-500/30">
@@ -758,7 +764,7 @@ export function Landing() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-indigo-800/80 flex items-center justify-between text-xs font-bold text-sky-300">
-                <span>Gửi toa tư vấn ngay</span>
+                <span>{t("landing:promo.consultCta")}</span>
                 <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -775,15 +781,15 @@ export function Landing() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
           {[
             {
-              title: "Gửi Toa Thuốc",
-              subtitle: "Dược sĩ tư vấn 15p",
+              title: t("landing:quickActions.prescriptionTitle"),
+              subtitle: t("landing:quickActions.prescriptionSubtitle"),
               icon: <FileText size={22} className="text-sky-500" />,
               action: () => setIsPrescriptionModalOpen(true),
               bg: "hover:border-sky-200"
             },
             {
-              title: "Flash Sale Giờ Vàng",
-              subtitle: "Giảm sốc tới 50%",
+              title: t("landing:quickActions.flashSaleTitle"),
+              subtitle: t("landing:quickActions.flashSaleSubtitle"),
               icon: <Flame size={22} className="text-rose-500 animate-bounce" />,
               action: () => {
                 const el = document.getElementById("flash-sale-section");
@@ -792,29 +798,29 @@ export function Landing() {
               bg: "hover:border-rose-200"
             },
             {
-              title: "Thuốc Chuẩn GPP",
-              subtitle: "100% Chính hãng",
+              title: t("landing:quickActions.gppTitle"),
+              subtitle: t("landing:quickActions.gppSubtitle"),
               icon: <ShieldCheck size={22} className="text-[#0d6efd]" />,
               action: () => navigate("/customer/shop"),
               bg: "hover:border-blue-200"
             },
             {
-              title: "Tìm Nhà Thuốc",
-              subtitle: "1.800+ điểm chuẩn GPP",
+              title: t("landing:quickActions.storeTitle"),
+              subtitle: t("landing:quickActions.storeSubtitle"),
               icon: <MapPin size={22} className="text-amber-500" />,
               action: () => navigate("/customer/shop"),
               bg: "hover:border-amber-200"
             },
             {
-              title: "Tích Điểm ABC Care",
-              subtitle: "Hoàn tiền & Đổi quà",
+              title: t("landing:quickActions.loyaltyTitle"),
+              subtitle: t("landing:quickActions.loyaltySubtitle"),
               icon: <Gift size={22} className="text-purple-500" />,
               action: () => navigate(token ? "/customer/profile" : "/auth/login"),
               bg: "hover:border-purple-200"
             },
             {
-              title: "Chat Với Dược Sĩ",
-              subtitle: "Tư vấn 1:1 miễn phí",
+              title: t("landing:quickActions.chatTitle"),
+              subtitle: t("landing:quickActions.chatSubtitle"),
               icon: <MessageSquareQuote size={22} className="text-teal-500" />,
               action: () => navigate("/customer/ai-consult"),
               bg: "hover:border-teal-200"
@@ -865,17 +871,17 @@ export function Landing() {
               </div>
               <div>
                 <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight leading-none">
-                  FLASH SALE GIỜ VÀNG
+                  {t("landing:flashSale.title")}
                 </h2>
                 <p className="text-xs font-semibold text-rose-100 mt-1">
-                  Giá sốc hôm nay • Số lượng có hạn
+                  {t("landing:flashSale.subtitle")}
                 </p>
               </div>
             </div>
 
             {/* Countdown Clock */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-rose-100 uppercase tracking-wider hidden sm:inline">Kết thúc trong:</span>
+              <span className="text-xs font-bold text-rose-100 uppercase tracking-wider hidden sm:inline">{t("landing:flashSale.endsIn")}</span>
               <div className="flex items-center gap-1.5 font-mono">
                 <span className="bg-white/20 backdrop-blur-md px-2.5 py-1 rounded-lg text-sm font-black text-white">
                   {String(timeLeft.hours).padStart(2, '0')}
@@ -913,7 +919,7 @@ export function Landing() {
                 const originalPrice = deal.originalPrice || Math.round(price / (1 - discount / 100));
                 const soldPercent = [82, 91, 68, 75][idx % 4];
                 const dealImage = deal.image || deal.imageUrl || "https://images.unsplash.com/photo-1584017911766-d451b3d0e843?w=500&auto=format&fit=crop&q=60";
-                const dealBrand = deal.brand || deal.manufacturer || "Chính hãng GPP";
+                const dealBrand = deal.brand || deal.manufacturer || t("landing:flashSale.defaultBrand");
 
                 return (
                   <div
@@ -948,10 +954,10 @@ export function Landing() {
 
                       <div className="flex items-baseline gap-2 mb-2">
                         <span className="text-base font-black text-rose-600">
-                          {price.toLocaleString()}₫
+                          {formatVND(price, currentLng)}
                         </span>
                         <span className="text-xs text-slate-400 line-through">
-                          {originalPrice.toLocaleString()}₫
+                          {formatVND(originalPrice, currentLng)}
                         </span>
                       </div>
 
@@ -961,7 +967,7 @@ export function Landing() {
                           style={{ width: `${soldPercent}%` }}
                         ></div>
                         <span className="absolute inset-0 flex items-center justify-center text-[9px] font-black text-white leading-none">
-                          ĐÃ BÁN {soldPercent}%
+                          {t("landing:flashSale.soldPercent", { percent: soldPercent })}
                         </span>
                       </div>
 
@@ -978,11 +984,11 @@ export function Landing() {
                       >
                         {addedItems[dealId] ? (
                           <>
-                            <Check size={14} /> Đã thêm!
+                            <Check size={14} /> {t("landing:flashSale.added")}
                           </>
                         ) : (
                           <>
-                            <ShoppingCart size={13} /> Thêm Giờ Vàng
+                            <ShoppingCart size={13} /> {t("landing:flashSale.addCta")}
                           </>
                         )}
                       </button>
@@ -1006,10 +1012,10 @@ export function Landing() {
             <div>
               <div className="flex items-center gap-2 text-[#0057cd] font-black text-xs uppercase tracking-widest mb-1">
                 <Pill size={15} />
-                <span>DANH MỤC DƯỢC PHẨM CHÍNH HÃNG</span>
+                <span>{t("landing:catalog.eyebrow")}</span>
               </div>
               <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
-                Tìm Kiếm & Khám Phá Thuốc Theo Nhu Cầu
+                {t("landing:catalog.title")}
               </h2>
             </div>
 
@@ -1019,7 +1025,7 @@ export function Landing() {
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold transition-all cursor-pointer self-start md:self-auto"
               >
                 <RotateCcw size={13} />
-                <span>Xóa tất cả bộ lọc</span>
+                <span>{t("landing:filters.clearAll")}</span>
               </button>
             )}
           </div>
@@ -1029,7 +1035,7 @@ export function Landing() {
             {/* Filter 1: Mức giá */}
             <div>
               <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
-                Mức giá
+                {t("landing:filters.priceLabel")}
               </label>
               <select
                 value={selectedPrice}
@@ -1037,7 +1043,7 @@ export function Landing() {
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600 cursor-pointer shadow-sm"
               >
                 {priceFilterOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
                 ))}
               </select>
             </div>
@@ -1045,7 +1051,7 @@ export function Landing() {
             {/* Filter 2: Đối tượng sử dụng */}
             <div>
               <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
-                Đối tượng sử dụng
+                {t("landing:filters.targetLabel")}
               </label>
               <select
                 value={selectedTargetGroup}
@@ -1053,7 +1059,7 @@ export function Landing() {
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600 cursor-pointer shadow-sm"
               >
                 {targetGroupOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
                 ))}
               </select>
             </div>
@@ -1061,7 +1067,7 @@ export function Landing() {
             {/* Filter 3: Phân loại Rx / OTC */}
             <div>
               <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
-                Phân loại thuốc
+                {t("landing:filters.classificationLabel")}
               </label>
               <select
                 value={selectedClassification}
@@ -1069,7 +1075,7 @@ export function Landing() {
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600 cursor-pointer shadow-sm"
               >
                 {classificationOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
                 ))}
               </select>
             </div>
@@ -1077,7 +1083,7 @@ export function Landing() {
             {/* Filter 4: Dạng bào chế */}
             <div>
               <label className="block text-[11px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
-                Dạng bào chế
+                {t("landing:filters.dosageLabel")}
               </label>
               <select
                 value={selectedDosageForm}
@@ -1085,7 +1091,7 @@ export function Landing() {
                 className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600 cursor-pointer shadow-sm"
               >
                 {dosageFormOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
                 ))}
               </select>
             </div>
@@ -1102,7 +1108,7 @@ export function Landing() {
                   : "bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
                   }`}
               >
-                {cat.label}
+                {t(cat.label)}
               </button>
             ))}
           </div>
@@ -1111,7 +1117,7 @@ export function Landing() {
           {loadingProducts ? (
             <div className="flex flex-col items-center justify-center py-20 gap-3">
               <Loader2 size={32} className="animate-spin text-emerald-600" />
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Đang kết nối kho thuốc trung tâm...</span>
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">{t("landing:catalog.loading")}</span>
             </div>
           ) : medicines.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
@@ -1148,7 +1154,7 @@ export function Landing() {
                           : "bg-blue-50 text-[#0057cd] border-blue-200"
                           }`}
                       >
-                        {isRx ? "Kê đơn (Rx)" : "Không kê đơn"}
+                        {isRx ? t("landing:catalog.rxBadge") : t("landing:catalog.otcBadge")}
                       </span>
                     </div>
 
@@ -1156,21 +1162,21 @@ export function Landing() {
                     <div className="p-4 flex-1 flex flex-col justify-between">
                       <div>
                         <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                          {med.category || "Dược phẩm"}
+                          {med.category || t("landing:catalog.defaultCategory")}
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-sm group-hover:text-[#0057cd] transition-colors leading-snug mb-1.5 line-clamp-2">
                           {med.name}
                         </h4>
                         <div className="text-[11px] text-slate-500 font-medium mb-2">
-                          Hoạt chất: <span className="font-bold text-slate-700">{med.active_ingredient || "Đang cập nhật"}</span>
+                          {t("landing:catalog.activeIngredient")} <span className="font-bold text-slate-700">{med.active_ingredient || t("landing:catalog.updating")}</span>
                         </div>
                       </div>
 
                       <div className="mt-3 pt-3 border-t border-slate-100">
                         <div className="flex items-baseline justify-between mb-3">
-                          <span className="text-[11px] text-slate-400 font-medium">Kho: {med.stock} {med.unit || "Hộp"}</span>
+                          <span className="text-[11px] text-slate-400 font-medium">{t("landing:catalog.stock", { count: med.stock, unit: med.unit || t("landing:catalog.defaultUnit") })}</span>
                           <span className="text-base font-black text-[#0057cd]">
-                            {med.price ? med.price.toLocaleString() + "₫" : "Liên hệ"} <span className="text-[10px] font-normal text-slate-400">/ {med.unit || "Hộp"}</span>
+                            {med.price ? formatVND(med.price, currentLng) : t("landing:catalog.contactPrice")} <span className="text-[10px] font-normal text-slate-400">/ {med.unit || t("landing:catalog.defaultUnit")}</span>
                           </span>
                         </div>
 
@@ -1182,9 +1188,9 @@ export function Landing() {
                             }}
                             disabled
                             className="w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-none bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-80"
-                            title="Thuốc kê đơn (Rx) - Theo quy định Bộ Y Tế, chỉ bán tại quầy theo đơn bác sĩ"
+                            title={t("landing:catalog.rxTitle")}
                           >
-                            <ShieldAlert size={14} className="text-amber-500 shrink-0" /> Thuốc kê đơn - Mua tại quầy
+                            <ShieldAlert size={14} className="text-amber-500 shrink-0" /> {t("landing:catalog.rxCounterOnly")}
                           </button>
                         ) : (
                           <button
@@ -1201,14 +1207,14 @@ export function Landing() {
                               }`}
                           >
                             {isOutOfStock ? (
-                              "Hết hàng"
+                              t("landing:catalog.outOfStock")
                             ) : addedItems[medId] ? (
                               <>
-                                <Check size={14} /> Đã thêm vào giỏ!
+                                <Check size={14} /> {t("landing:catalog.addedToCart")}
                               </>
                             ) : (
                               <>
-                                <ShoppingCart size={14} /> Thêm vào giỏ
+                                <ShoppingCart size={14} /> {t("landing:catalog.addToCart")}
                               </>
                             )}
                           </button>
@@ -1222,15 +1228,15 @@ export function Landing() {
           ) : (
             <div className="bg-slate-50 rounded-2xl border border-slate-200 p-12 text-center flex flex-col items-center justify-center">
               <Info size={36} className="text-slate-400 mb-2" />
-              <h3 className="font-bold text-slate-800 text-sm">Chưa có thuốc phù hợp với bộ lọc hiện tại</h3>
+              <h3 className="font-bold text-slate-800 text-sm">{t("landing:catalog.emptyTitle")}</h3>
               <p className="text-slate-500 text-xs mt-1 max-w-sm">
-                Vui lòng thử điều chỉnh hoặc xóa bớt tiêu chí lọc để xem thêm các loại dược phẩm khác.
+                {t("landing:catalog.emptyDesc")}
               </p>
               <button
                 onClick={resetAllFilters}
                 className="mt-4 px-4 py-2 bg-[#0057cd] text-white text-xs font-bold rounded-xl shadow cursor-pointer"
               >
-                Xóa tất cả bộ lọc
+                {t("landing:filters.clearAll")}
               </button>
             </div>
           )}
@@ -1241,7 +1247,7 @@ export function Landing() {
               to="/customer/shop"
               className="inline-flex items-center gap-2 bg-slate-100 hover:bg-[#0057cd] hover:text-white text-[#0057cd] px-8 py-3 rounded-full font-black text-xs uppercase tracking-wider transition-all"
             >
-              <span>Xem tất cả hơn 10.000+ sản phẩm tại cửa hàng</span>
+              <span>{t("landing:catalog.viewAllShop")}</span>
               <ArrowRight size={15} />
             </Link>
           </div>
@@ -1257,23 +1263,23 @@ export function Landing() {
           {[
             {
               icon: <Award size={28} className="text-amber-500" />,
-              title: "100% Thuốc Chính Hãng",
-              desc: "Nguồn gốc rõ ràng từ các hãng dược phẩm hàng đầu thế giới (AstraZeneca, Sanofi, DHG...)."
+              title: t("landing:commitments.authenticTitle"),
+              desc: t("landing:commitments.authenticDesc")
             },
             {
               icon: <Truck size={28} className="text-[#0057cd]" />,
-              title: "Giao Hàng Siêu Tốc 2 Giờ",
-              desc: "Giao thuốc tận nhà đúng hẹn, đóng gói chuyên dụng bảo quản nhiệt độ chuẩn GSP."
+              title: t("landing:commitments.deliveryTitle"),
+              desc: t("landing:commitments.deliveryDesc")
             },
             {
               icon: <Stethoscope size={28} className="text-sky-500" />,
-              title: "Dược Sĩ Tư Vấn Tận Tâm",
-              desc: "Đội ngũ Dược sĩ Đại học có chứng chỉ hành nghề, tư vấn đúng thuốc, đúng liều lượng 24/7."
+              title: t("landing:commitments.pharmacistTitle"),
+              desc: t("landing:commitments.pharmacistDesc")
             },
             {
               icon: <RefreshCw size={28} className="text-purple-500" />,
-              title: "Đổi Trả Miễn Phí 30 Ngày",
-              desc: "Hỗ trợ đổi trả thuốc nguyên seal và hoàn tiền nhanh chóng nếu sản phẩm có lỗi từ nhà sản xuất."
+              title: t("landing:commitments.returnTitle"),
+              desc: t("landing:commitments.returnDesc")
             }
           ].map((item, idx) => (
             <div key={idx} className="flex items-start gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-100">
@@ -1295,35 +1301,35 @@ export function Landing() {
       <section className="py-16 px-4 max-w-7xl mx-auto w-full">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
-            <span className="text-xs font-black text-[#0057cd] uppercase tracking-widest mb-1 block">CẨM NANG Y KHOA</span>
-            <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Góc Sức Khỏe & Lời Khuyên Dược Sĩ</h2>
+            <span className="text-xs font-black text-[#0057cd] uppercase tracking-widest mb-1 block">{t("landing:articles.eyebrow")}</span>
+            <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">{t("landing:articles.title")}</h2>
           </div>
           <Link to="/customer/consultant" className="text-xs font-black text-[#0057cd] hover:underline flex items-center gap-1">
-            Xem thêm các bài viết y khoa <ArrowRight size={14} />
+            {t("landing:articles.viewMore")} <ArrowRight size={14} />
           </Link>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {[
             {
-              title: "Cách phân biệt sốt virus và sốt xuất huyết ở trẻ nhỏ",
-              category: "Bệnh Học Nhi Khoa",
-              date: "14/09/2026",
-              author: "Dược sĩ CKI. Nguyễn Văn Nam",
+              title: t("landing:articles.post1Title"),
+              category: t("landing:articles.post1Category"),
+              date: formatDate("2026-09-14", currentLng),
+              author: t("landing:articles.post1Author"),
               image: "https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?w=500&auto=format&fit=crop&q=60"
             },
             {
-              title: "5 sai lầm phổ biến khi dùng thuốc kháng sinh mà bạn cần tránh",
-              category: "Sử Dụng Thuốc An Toàn",
-              date: "12/09/2026",
-              author: "Dược sĩ ĐH. Lê Thị Mai",
+              title: t("landing:articles.post2Title"),
+              category: t("landing:articles.post2Category"),
+              date: formatDate("2026-09-12", currentLng),
+              author: t("landing:articles.post2Author"),
               image: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=500&auto=format&fit=crop&q=60"
             },
             {
-              title: "Hướng dẫn bổ sung Canxi và Vitamin D3 đúng cách cho người cao tuổi",
-              category: "Dinh Dưỡng & TPCN",
-              date: "10/09/2026",
-              author: "Dược sĩ ĐH. Trần Hoàng",
+              title: t("landing:articles.post3Title"),
+              category: t("landing:articles.post3Category"),
+              date: formatDate("2026-09-10", currentLng),
+              author: t("landing:articles.post3Author"),
               image: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=500&auto=format&fit=crop&q=60"
             }
           ].map((post, idx) => (
@@ -1351,7 +1357,7 @@ export function Landing() {
                   </h4>
                 </div>
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-1 text-xs font-bold text-[#0057cd]">
-                  <span>Đọc tiếp</span>
+                  <span>{t("landing:articles.readMore")}</span>
                   <ChevronRight size={14} className="group-hover:translate-x-1 transition-transform" />
                 </div>
               </div>
@@ -1366,23 +1372,23 @@ export function Landing() {
       <section className="py-16 px-4 bg-slate-100/70 border-t border-slate-200/80">
         <div className="max-w-3xl mx-auto">
           <div className="text-center mb-10">
-            <span className="text-xs font-black text-[#0057cd] uppercase tracking-widest mb-1 block">HỎI ĐÁP Y KHOA</span>
-            <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Câu Hỏi Thường Gặp</h2>
+            <span className="text-xs font-black text-[#0057cd] uppercase tracking-widest mb-1 block">{t("landing:faq.eyebrow")}</span>
+            <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">{t("landing:faq.title")}</h2>
           </div>
 
           <div className="space-y-3.5">
             {[
               {
-                q: "Làm thế nào để mua thuốc kê đơn (Rx) tại ABC Pharmacy?",
-                a: "Đối với thuốc kê đơn (Rx), quý khách chỉ cần tải ảnh đơn thuốc của bác sĩ lên hệ thống hoặc gửi qua Zalo/Hotline 1800 6928. Đội ngũ Dược sĩ Đại học sẽ kiểm tra tính hợp lệ của đơn thuốc, tư vấn liều dùng và hướng dẫn nhận thuốc tại nhà thuốc gần nhất hoặc giao tận nơi."
+                q: t("landing:faq.q1"),
+                a: t("landing:faq.a1")
               },
               {
-                q: "Tính năng Tra cứu tương tác thuốc AI hoạt động như thế nào?",
-                a: "Hệ thống AI của ABC Pharmacy tích hợp thư viện Dược thư Quốc gia và chuẩn y tế quốc tế. Khi bạn nhập từ 2 loại hoạt chất trở lên, hệ thống sẽ tự động đối chiếu các cơ chế chuyển hóa gan/thận để cảnh báo các tương tác nguy cơ (như tương tác làm tăng độc tính hoặc làm giảm hiệu quả điều trị)."
+                q: t("landing:faq.q2"),
+                a: t("landing:faq.a2")
               },
               {
-                q: "Chính sách giao hàng siêu tốc 2 giờ áp dụng ở khu vực nào?",
-                a: "Dịch vụ giao thuốc hỏa tốc trong 2 giờ áp dụng cho tất cả đơn hàng trong bán kính 10km từ hệ thống 1.800+ nhà thuốc ABC Pharmacy trên toàn quốc. Đơn hàng từ 150.000₫ được hoàn toàn miễn phí vận chuyển."
+                q: t("landing:faq.q3"),
+                a: t("landing:faq.a3")
               }
             ].map((faq, i) => (
               <div
@@ -1418,47 +1424,47 @@ export function Landing() {
               <span className="font-black text-lg text-white tracking-tight">ABC Pharmacy</span>
             </div>
             <p className="text-slate-400 leading-relaxed mb-4 text-xs">
-              Hệ thống Chuỗi Nhà thuốc Chuẩn GPP 3.0. Tiên phong ứng dụng Trí tuệ nhân tạo (AI) trong kiểm tra tương tác thuốc, nhận diện đơn thuốc và tối ưu chuỗi cung ứng dược phẩm.
+              {t("landing:footer.about")}
             </p>
             <div className="text-[11px] text-slate-400 space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
-              <p><strong>GPKD:</strong> 0316889988 do Sở Kế Hoạch & Đầu Tư cấp</p>
-              <p><strong>GCN Đủ Điều Kiện KD Dược:</strong> 1234/ĐKKDD-SYT do Sở Y Tế cấp</p>
-              <p><strong>Người chịu trách nhiệm chuyên môn:</strong> Dược sĩ CKI. Nguyễn Văn Nam</p>
+              <p><strong>{t("landing:footer.businessLicenseLabel")}</strong> {t("landing:footer.businessLicenseText")}</p>
+              <p><strong>{t("landing:footer.pharmaLicenseLabel")}</strong> {t("landing:footer.pharmaLicenseText")}</p>
+              <p><strong>{t("landing:footer.chiefPharmacistLabel")}</strong> {t("landing:footer.chiefPharmacistName")}</p>
             </div>
           </div>
 
           <div className="md:col-span-3">
-            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">Tổng Đài Hỗ Trợ (Miễn Phí)</h4>
+            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">{t("landing:footer.hotlineTitle")}</h4>
             <div className="space-y-3 text-slate-300">
               <div>
-                <p className="text-[10px] text-slate-400">Tư vấn mua thuốc & Đơn thuốc:</p>
+                <p className="text-[10px] text-slate-400">{t("landing:footer.consultOrderLabel")}</p>
                 <a href="tel:18006928" className="text-amber-400 font-black text-sm hover:underline">1800 6928</a> <span className="text-[10px] text-slate-400">(8:00 - 22:00)</span>
               </div>
               <div>
-                <p className="text-[10px] text-slate-400">Góp ý & Khiếu nại dịch vụ:</p>
+                <p className="text-[10px] text-slate-400">{t("landing:footer.feedbackLabel")}</p>
                 <a href="tel:18006929" className="text-sky-400 font-black text-sm hover:underline">1800 6929</a> <span className="text-[10px] text-slate-400">(8:00 - 21:30)</span>
               </div>
               <div>
-                <p className="text-[10px] text-slate-400">Hợp tác kinh doanh & B2B:</p>
+                <p className="text-[10px] text-slate-400">{t("landing:footer.b2bLabel")}</p>
                 <p className="text-white font-bold text-xs">contact@abcpharmacy.store</p>
               </div>
             </div>
           </div>
 
           <div className="md:col-span-2">
-            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">Danh Mục Dược Phẩm</h4>
+            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">{t("landing:footer.categoriesTitle")}</h4>
             <ul className="space-y-2 text-slate-400">
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Thuốc Kê Đơn (Rx)</Link></li>
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Thuốc Không Kê Đơn</Link></li>
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Thực Phẩm Chức Năng</Link></li>
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Dược Mỹ Phẩm</Link></li>
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Thiết Bị Y Tế</Link></li>
-              <li><Link to="/customer/shop" className="hover:text-white transition-colors">Danh Mục Dược Phẩm</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catRx")}</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catOtc")}</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catSupplements")}</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catDermocosmetics")}</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catDevices")}</Link></li>
+              <li><Link to="/customer/shop" className="hover:text-white transition-colors">{t("landing:footer.catAll")}</Link></li>
             </ul>
           </div>
 
           <div className="md:col-span-3">
-            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">Cổng Thanh Toán Hỗ Trợ</h4>
+            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-4">{t("landing:footer.paymentTitle")}</h4>
             <div className="grid grid-cols-3 gap-2 mb-6">
               {["VietQR PayOS", "VNPay", "MoMo", "Visa", "MasterCard", "COD"].map((pay, i) => (
                 <div key={i} className="bg-slate-900 border border-slate-800 rounded-lg p-2 text-center text-[10px] font-bold text-slate-300">
@@ -1467,20 +1473,20 @@ export function Landing() {
               ))}
             </div>
 
-            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-2">Chứng Nhận Chuẩn Y Tế</h4>
+            <h4 className="font-bold text-white text-xs uppercase tracking-wider mb-2">{t("landing:footer.certTitle")}</h4>
             <div className="flex items-center gap-2 text-sky-400 text-xs font-bold">
               <ShieldCheck size={18} />
-              <span>Đạt Chuẩn GPP - GDP - GSP</span>
+              <span>{t("landing:footer.certBadge")}</span>
             </div>
           </div>
         </div>
 
         <div className="max-w-7xl mx-auto border-t border-slate-800 pt-6 flex flex-col md:flex-row items-center justify-between text-slate-500 text-[11px] gap-2">
-          <p>© 2026 ABC Pharmacy System - Đồ án Tốt nghiệp Kỹ thuật Phần mềm Nhóm 7 (Đại học FPT Đà Nẵng).</p>
+          <p>{t("landing:footer.copyright")}</p>
           <div className="flex gap-4">
-            <a href="#" className="hover:text-white">Chính sách bảo mật</a>
-            <a href="#" className="hover:text-white">Quy chế hoạt động</a>
-            <a href="#" className="hover:text-white">Chính sách giao hàng</a>
+            <a href="#" className="hover:text-white">{t("landing:footer.privacyPolicy")}</a>
+            <a href="#" className="hover:text-white">{t("landing:footer.terms")}</a>
+            <a href="#" className="hover:text-white">{t("landing:footer.shippingPolicy")}</a>
           </div>
         </div>
       </footer>
@@ -1500,13 +1506,14 @@ export function Landing() {
             <div className="flex items-start justify-between mb-5">
               <div>
                 <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black uppercase">
-                  TƯ VẤN TOA THUỐC 1:1
+                  {t("common:prescriptionModal.badge")}
                 </span>
-                <h3 className="text-xl font-black text-slate-900 mt-1">Gửi Đơn Thuốc Nhanh</h3>
-                <p className="text-xs text-slate-500 font-medium">Dược sĩ ABC Pharmacy sẽ liên hệ tư vấn và báo giá trong 15 phút.</p>
+                <h3 className="text-xl font-black text-slate-900 mt-1">{t("common:prescriptionModal.title")}</h3>
+                <p className="text-xs text-slate-500 font-medium">{t("common:prescriptionModal.subtitle")}</p>
               </div>
               <button
                 onClick={() => setIsPrescriptionModalOpen(false)}
+                aria-label={t("common:prescriptionModal.closeAria")}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-full cursor-pointer"
               >
                 <XCircle size={22} />
@@ -1515,11 +1522,11 @@ export function Landing() {
 
             <form onSubmit={handlePrescriptionSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Họ và tên quý khách <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t("common:prescriptionModal.fullNameLabel")} <span className="text-red-500">*</span></label>
                 <input
                   type="text"
                   required
-                  placeholder="Ví dụ: Nguyễn Văn A"
+                  placeholder={t("common:prescriptionModal.fullNamePlaceholder")}
                   value={prescriptionForm.fullName}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, fullName: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1527,11 +1534,11 @@ export function Landing() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Số điện thoại liên hệ <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t("common:prescriptionModal.phoneLabel")} <span className="text-red-500">*</span></label>
                 <input
                   type="tel"
                   required
-                  placeholder="Ví dụ: 0912 345 678"
+                  placeholder={t("common:prescriptionModal.phonePlaceholder")}
                   value={prescriptionForm.phoneNumber}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, phoneNumber: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1539,10 +1546,10 @@ export function Landing() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Địa chỉ giao hàng (nếu cần giao tận nhà)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t("common:prescriptionModal.addressLabel")}</label>
                 <input
                   type="text"
-                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
+                  placeholder={t("common:prescriptionModal.addressPlaceholder")}
                   value={prescriptionForm.address}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, address: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-emerald-600 outline-none"
@@ -1550,11 +1557,11 @@ export function Landing() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Ảnh chụp toa thuốc / bệnh án</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t("common:prescriptionModal.fileLabel")}</label>
                 <div className="border-2 border-dashed border-slate-200 hover:border-emerald-600 rounded-xl p-4 text-center cursor-pointer bg-slate-50 transition-colors">
                   <UploadCloud size={28} className="mx-auto text-slate-400 mb-1" />
-                  <p className="text-xs font-bold text-slate-700">Kéo thả ảnh hoặc bấm để chọn tệp</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Hỗ trợ JPG, PNG, PDF (Tối đa 10MB)</p>
+                  <p className="text-xs font-bold text-slate-700">{t("common:prescriptionModal.dropzoneTitle")}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">{t("common:prescriptionModal.dropzoneHint")}</p>
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -1567,16 +1574,16 @@ export function Landing() {
                     }}
                   />
                   <label htmlFor="prescription-file-upload" className="inline-block mt-2 px-3 py-1 bg-white border border-slate-200 text-[#0057cd] text-xs font-bold rounded-lg cursor-pointer">
-                    {prescriptionForm.file ? `Đã chọn: ${prescriptionForm.file.name}` : "Chọn ảnh toa thuốc"}
+                    {prescriptionForm.file ? t("common:prescriptionModal.selectedFile", { fileName: prescriptionForm.file.name }) : t("common:prescriptionModal.chooseFile")}
                   </label>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Ghi chú cho Dược sĩ (triệu chứng, tiền sử dị ứng...)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t("common:prescriptionModal.noteLabel")}</label>
                 <textarea
                   rows={2}
-                  placeholder="Ví dụ: Người bệnh dị ứng Penicillin, cần giao trước 17h..."
+                  placeholder={t("common:prescriptionModal.notePlaceholder")}
                   value={prescriptionForm.note}
                   onChange={(e) => setPrescriptionForm({ ...prescriptionForm, note: e.target.value })}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:border-emerald-600 outline-none resize-none"
@@ -1588,7 +1595,7 @@ export function Landing() {
                 disabled={prescriptionSubmitted}
                 className="w-full py-3.5 bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-700 hover:to-teal-700 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-lg shadow-sky-600/20 active:scale-95 transition-all cursor-pointer"
               >
-                {prescriptionSubmitted ? "Đang gửi toa thuốc..." : "Gửi Toa Thuốc Cho Dược Sĩ →"}
+                {prescriptionSubmitted ? t("common:prescriptionModal.submittingLanding") : t("common:prescriptionModal.submitWithArrow")}
               </button>
             </form>
           </div>

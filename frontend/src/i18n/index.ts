@@ -10,6 +10,8 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 
 import viCommon from './locales/vi/common.json';
 import enCommon from './locales/en/common.json';
+import viLanding from './locales/vi/landing.json';
+import enLanding from './locales/en/landing.json';
 import { SupportedLng } from './format';
 
 export const LANGUAGE_STORAGE_KEY = 'i18nextLng';
@@ -42,9 +44,11 @@ languageDetector.addDetector(browserViOrEnDetector);
 export const resources = {
   vi: {
     common: viCommon,
+    landing: viLanding,
   },
   en: {
     common: enCommon,
+    landing: enLanding,
   },
 } as const;
 
@@ -66,7 +70,7 @@ i18n
   .init({
     resources,
     defaultNS,
-    ns: ['common'],
+    ns: ['common', 'landing'],
     supportedLngs: ['vi', 'en'],
     fallbackLng: 'vi',
     load: 'languageOnly',
