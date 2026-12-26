@@ -1,0 +1,267 @@
+{
+  "info": {
+    "name": "WDP301 - API Gateway (JWT Testing)",
+    "description": "Collection Postman để tự lấy JWT từ /api/auth/login (tự động lưu vào biến {{jwt_token}}) và test các API Sales & AI Quota Ping.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{jwt_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:4000",
+      "type": "string"
+    },
+    {
+      "key": "jwt_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "login_email",
+      "value": "admin@vinapharmacy.com",
+      "type": "string"
+    },
+    {
+      "key": "login_password",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Auth (Lấy JWT)",
+      "item": [
+        {
+          "name": "POST Login (Tự động lưu JWT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Tự động trích xuất access_token và lưu vào biến jwt_token",
+                  "pm.test('Login thành công (HTTP 200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "try {",
+                  "    const res = pm.response.json();",
+                  "    const token = res.access_token || res.accessToken || (res.data && res.data.access_token);",
+                  "    if (token) {",
+                  "        pm.collectionVariables.set('jwt_token', token);",
+                  "        if (pm.environment.name) {",
+                  "            pm.environment.set('jwt_token', token);",
+                  "        }",
+                  "        console.log('✅ Đã lưu jwt_token tự động!');",
+                  "    } else {",
+                  "        console.warn('⚠️ Không tìm thấy access_token trong response:', res);",
+                  "    }",
+                  "} catch (e) {",
+                  "    console.error('❌ Response không phải JSON hợp lệ:', e);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{login_email}}\",\n  \"password\": \"{{login_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Điền email và mật khẩu thật vào biến hoặc sửa trực tiếp trong Body rồi nhấn Send. Token trả về sẽ tự động được lưu vào {{jwt_token}} cho mọi request khác trong collection."
+          }
+        },
+        {
+          "name": "GET Profile (Kiểm tra JWT hiện tại)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/profile",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "profile"
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Sales",
+      "item": [
+        {
+          "name": "GET List Sales",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/sales",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "sales"
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST Create Sales Order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [],\n  \"type\": \"RETAIL\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/sales",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "sales"
+              ]
+            },
+            "description": "Yêu cầu JWT thuộc role: admin, director, head_branch, branch, pharmacist, hoặc warehouse."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. AI Quota Ping (Admin / Director)",
+      "item": [
+        {
+          "name": "GET Live Provider Quota Ping",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/prescriptions/admin/token-usage/live-quota",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "prescriptions",
+                "admin",
+                "token-usage",
+                "live-quota"
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET Quota Ping History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/prescriptions/admin/token-usage/ping-history?page=1&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "prescriptions",
+                "admin",
+                "token-usage",
+                "ping-history"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST Backfill Token Usage",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/prescriptions/admin/token-usage/backfill",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "prescriptions",
+                "admin",
+                "token-usage",
+                "backfill"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

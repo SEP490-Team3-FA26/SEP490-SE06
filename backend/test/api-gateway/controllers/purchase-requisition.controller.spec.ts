@@ -7,7 +7,7 @@
  * 3. [Abnormal Values]: ID không đúng chuẩn ObjectId 24 ký tự (Rule 11), chuỗi rỗng, lỗi từ microservice Kafka
  */
 
-import { PurchaseRequisitionController } from '../../../apps/api-gateway/src/controllers/purchase-requisition.controller';
+import { PurchaseRequisitionController } from '../../../apps/api-gateway/src/controllers/warehouse/purchase-requisition.controller';
 import { BadRequestException } from '@nestjs/common';
 import { of, throwError } from 'rxjs';
 

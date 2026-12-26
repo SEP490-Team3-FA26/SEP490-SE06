@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import { MedicineController } from '../../../apps/api-gateway/src/controllers/medicine.controller';
+import { MedicineController } from '../../../apps/api-gateway/src/controllers/warehouse/medicine.controller';
 import { of } from 'rxjs';
 
 /**

@@ -23,7 +23,7 @@ import { firstValueFrom } from "rxjs";
 import {
   subscribeToKafkaTopics,
   sendKafkaMessage,
-} from "../../../api-gateway/src/common/kafka.helper";
+} from "../../../api-gateway/src/utils/kafka.helper";
 import { InspectionRecord } from "./schemas/inspection-record.schema";
 import { RequestForQuotation } from "./schemas/request-for-quotation.schema";
 import { resolveRfqItemPricing } from "./rfq-pricing.helper";

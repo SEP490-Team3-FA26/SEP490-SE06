@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Học nhanh Kafka trong dự án WDP301</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    /* Bảng màu mặc định khi mở trực tiếp file HTML trên trình duyệt (sáng / tối tự động) */
+    :root {
+      --background: #f8fafc;
+      --content: #f1f5f9;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --code-foreground: #0369a1;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #e2e8f0;
+      --secondary-foreground: #0f172a;
+      --accent: #0891b2;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0f172a;
+        --content: #111827;
+        --card: #1e293b;
+        --card-border: #334155;
+        --border: #475569;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --code-foreground: #7dd3fc;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --secondary: #334155;
+        --secondary-foreground: #f1f5f9;
+        --accent: #22d3ee;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --error: #ef4444;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .sim-node {
+      transition: transform 0.2s ease, opacity 0.2s ease, stroke 0.2s ease;
+    }
+    .packet-dot {
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
+    }
+    .quiz-opt:hover:not(:disabled) {
+      border-color: var(--primary);
+    }
+    @keyframes pulseRing {
+      0%, 100% { opacity: 0.9; }
+      50% { opacity: 0.35; }
+    }
+    .pulse-soft { animation: pulseRing 1.4s ease-in-out infinite; }
+    .tabular { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-5xl mx-auto px-4 py-5 space-y-5">
+
+    <!-- Header -->
+    <header class="space-y-2 border-b border-[var(--card-border)] pb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 class="text-xl font-bold tracking-tight">Hiểu Kafka trong dự án WDP301</h1>
+          <p class="text-sm text-[var(--muted-foreground)]">
+            Sơ đồ tương tác dựa trên code thật: <code class="text-[var(--code-foreground)]">api-gateway</code>, <code class="text-[var(--code-foreground)]">inventory-service</code>, <code class="text-[var(--code-foreground)]">docker-compose.yml</code>
+          </p>
+        </div>
+        <span class="text-xs px-2.5 py-1 rounded-full border border-[var(--card-border)] bg-[var(--card)] text-[var(--muted-foreground)]">
+          4 phần • bấm để thử
+        </span>
+      </div>
+
+      <!-- Tabs -->
+      <nav class="flex gap-2 overflow-x-auto pt-2 pb-1 whitespace-nowrap" role="tablist">
+        <button data-tab="flow" class="tab-btn active text-xs font-medium px-3 py-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">
+          1. Luồng send() vs emit()
+        </button>
+        <button data-tab="failure" class="tab-btn text-xs font-medium px-3 py-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">
+          2. Message chết / Sập server
+        </button>
+        <button data-tab="payload" class="tab-btn text-xs font-medium px-3 py-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">
+          3. Chống nghẽn DS thuốc
+        </button>
+        <button data-tab="quiz" class="tab-btn text-xs font-medium px-3 py-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer">
+          4. Chọn nhanh &amp; Quiz
+        </button>
+      </nav>
+    </header>
+
+    <!-- ========================================================= -->
+    <!-- TAB 1: LUỒNG SEND VS EMIT -->
+    <!-- ========================================================= -->
+    <section id="tab-flow" class="tab-panel space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            <button data-scenario="send" class="scenario-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">
+              send() • RPC
+            </button>
+            <button data-scenario="emit" class="scenario-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+              emit() • Event
+            </button>
+            <button data-scenario="cache" class="scenario-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+              Redis Cache Hit
+            </button>
+            <button data-scenario="iot" class="scenario-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+              IoT tách Group
+            </button>
+          </div>
+          <button id="runFlowBtn" class="text-xs font-semibold px-3.5 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer hover:opacity-90">
+            ▶ Chạy lại
+          </button>
+        </div>
+
+        <p id="flowSummary" class="text-sm text-[var(--muted-foreground)] leading-relaxed"></p>
+
+        <!-- SVG Diagram -->
+        <div class="w-full overflow-x-auto rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-2">
+          <svg id="flowSvg" viewBox="0 0 860 320" class="w-full min-w-[680px] h-auto block" role="img" aria-label="Sơ đồ luồng dữ liệu Kafka WDP301">
+            <defs>
+              <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="arrowPrimary" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="var(--primary)" />
+              </marker>
+              <marker id="arrowSuccess" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="var(--success)" />
+              </marker>
+              <marker id="arrowWarn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="var(--warning)" />
+              </marker>
+            </defs>
+
+            <!-- Connectors (Base) -->
+            <line x1="138" y1="145" x2="195" y2="145" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="270" y1="105" x2="270" y2="66" stroke="var(--border)" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+            <line x1="345" y1="130" x2="415" y2="130" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="415" y1="168" x2="345" y2="168" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow)" />
+            <line x1="575" y1="115" x2="635" y2="95" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="635" y1="125" x2="575" y2="155" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow)" />
+            <line x1="575" y1="205" x2="635" y2="235" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow)" />
+            <line x1="780" y1="105" x2="800" y2="105" stroke="var(--border)" stroke-width="2" opacity="0" />
+            <line x1="715" y1="145" x2="715" y2="160" stroke="var(--border)" stroke-width="2" opacity="0" />
+
+            <!-- Highlighted dynamic paths -->
+            <g id="flowHighlights"></g>
+
+            <!-- Client Node -->
+            <g class="sim-node" id="node-client">
+              <rect x="20" y="108" width="118" height="74" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="79" y="138" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">Web / Mobile</text>
+              <text x="79" y="157" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">React / Expo</text>
+              <text x="79" y="173" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">HTTP /api/...</text>
+            </g>
+
+            <!-- Redis Node -->
+            <g class="sim-node" id="node-redis">
+              <rect x="200" y="16" width="140" height="48" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="270" y="38" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">Redis Cache</text>
+              <text x="270" y="54" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">TTL 2–10 phút</text>
+            </g>
+
+            <!-- Gateway Node -->
+            <g class="sim-node" id="node-gw">
+              <rect x="195" y="108" width="150" height="74" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="270" y="136" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">API Gateway</text>
+              <text x="270" y="155" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">sendKafkaMessage</text>
+              <text x="270" y="172" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">hoặc client.emit()</text>
+            </g>
+
+            <!-- Kafka Broker Box -->
+            <g class="sim-node" id="node-kafka">
+              <rect x="415" y="72" width="160" height="175" rx="12" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="495" y="96" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">Kafka Broker</text>
+
+              <rect x="428" y="108" width="134" height="36" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="495" y="124" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">topic chính</text>
+              <text x="495" y="138" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">GZIP • ≤ 10MB</text>
+
+              <rect x="428" y="152" width="134" height="36" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="4 2" />
+              <text x="495" y="168" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">topic.reply</text>
+              <text x="495" y="182" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">chỉ dùng cho send()</text>
+
+              <rect x="428" y="196" width="134" height="36" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="495" y="212" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">sensor.telemetry</text>
+              <text x="495" y="226" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">stream cảm biến</text>
+            </g>
+
+            <!-- Inventory CRUD Consumer -->
+            <g class="sim-node" id="node-inv">
+              <rect x="635" y="66" width="198" height="84" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="734" y="92" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">Inventory Service</text>
+              <text x="734" y="111" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Group: ...-inventory</text>
+              <text x="734" y="130" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Đọc/Ghi MongoDB</text>
+            </g>
+
+            <!-- Telemetry Consumer -->
+            <g class="sim-node" id="node-tel">
+              <rect x="635" y="196" width="198" height="84" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="2" />
+              <text x="734" y="222" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">Telemetry Consumer</text>
+              <text x="734" y="241" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Group: ...-telemetry</text>
+              <text x="734" y="260" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Tách riêng khỏi CRUD</text>
+            </g>
+
+            <!-- Labels -->
+            <text x="166" y="136" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">HTTP</text>
+            <text x="380" y="121" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Gửi</text>
+            <text x="380" y="185" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Trả lời</text>
+            <text x="495" y="295" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Kafka Broker tự điều phối: topic/partition, offset &amp; rebalance consumer group</text>
+
+            <!-- Moving packet container -->
+            <g id="packetLayer"></g>
+          </svg>
+        </div>
+
+        <!-- Step log -->
+        <div id="flowSteps" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- TAB 2: FAILURE / CRASH / WIFI -->
+    <!-- ========================================================= -->
+    <section id="tab-failure" class="tab-panel hidden space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-4">
+        <div class="space-y-1">
+          <h2 class="text-base font-bold">Chuyện gì xảy ra khi message chết / sập server / đứt Wi-Fi?</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            Chọn từng tình huống bên dưới để xem đúng hành vi hiện tại của code WDP301.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button data-fail="rpc-timeout" class="fail-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">
+            1. send() chết / quá 15s
+          </button>
+          <button data-fail="emit-crash" class="fail-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+            2. Consumer sập lúc emit()
+          </button>
+          <button data-fail="audit-dlq" class="fail-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+            3. Audit Log (có DLQ!)
+          </button>
+          <button data-fail="wifi" class="fail-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+            4. Đứt Wi-Fi Client
+          </button>
+          <button data-fail="docker-down" class="fail-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">
+            5. docker compose down/up
+          </button>
+        </div>
+
+        <div id="failDetail" class="rounded-xl border border-[var(--card-border)] bg-[var(--content)] p-4 space-y-3"></div>
+      </div>
+
+      <!-- Mini misconception callout -->
+      <div class="rounded-xl border border-[var(--warning)] bg-[var(--card)] p-4 space-y-1.5">
+        <div class="text-sm font-bold text-[var(--warning)]">Phân biệt quan trọng: 1MB là của 1 MESSAGE, không phải 1 TOPIC</div>
+        <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
+          Một <strong>topic</strong> có thể chứa hàng triệu message (GB/TB trên đĩa theo retention). Giới hạn mặc định <strong>1MB</strong> (dự án này nới thành <strong>10MB</strong> trong <code class="text-[var(--code-foreground)]">docker-compose.yml</code>) là kích thước tối đa của <strong>từng gói tin đơn lẻ</strong> đi qua Kafka.
+        </p>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- TAB 3: PAYLOAD / CHỐNG NGHẼN DS THUỐC -->
+    <!-- ========================================================= -->
+    <section id="tab-payload" class="tab-panel hidden space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-4">
+        <div class="space-y-1">
+          <h2 class="text-base font-bold">Thử mô phỏng dung lượng gói tin danh sách thuốc</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            Kéo thanh trượt và bật/tắt các lớp tối ưu để thấy vì sao Kafka không bị nghẽn.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Controls -->
+          <div class="space-y-3 rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-3.5">
+            <label class="block space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">Số thuốc / 1 lần query (<code>limit</code>)</span>
+                <span id="limitVal" class="font-mono font-bold tabular">20 thuốc</span>
+              </div>
+              <input id="limitRange" type="range" min="10" max="2000" step="10" value="20" class="w-full accent-[var(--primary)]" />
+              <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+                <span>10</span>
+                <span>100 (trần API)</span>
+                <span>2000 (không limit!)</span>
+              </div>
+            </label>
+
+            <div class="space-y-2 pt-1 text-xs">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="optProj" type="checkbox" checked class="accent-[var(--primary)]" />
+                <span>Bỏ field text dài (<code>.select('-thong_tin_chi_tiet ...')</code> + <code>.lean()</code>)</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="optGzip" type="checkbox" checked class="accent-[var(--primary)]" />
+                <span>Bật nén <strong>GZIP</strong> trên Kafka (~giảm 75%)</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="optCache" type="checkbox" class="accent-[var(--primary)]" />
+                <span><strong>Redis Cache Hit</strong> (bỏ qua Kafka hoàn toàn)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Meter output -->
+          <div class="space-y-3 rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-3.5 flex flex-col justify-between">
+            <div class="space-y-1">
+              <div class="text-xs text-[var(--muted-foreground)]">Ước tính gói tin đi qua Kafka</div>
+              <div id="sizeReadout" class="text-2xl font-bold font-mono tabular">0 KB</div>
+              <div id="sizeBadge" class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full"></div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="space-y-1">
+                <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+                  <span>So với rule dự án (1 MB = 1024 KB)</span>
+                  <span id="pct1m" class="font-mono tabular">0%</span>
+                </div>
+                <div class="w-full h-3 rounded-full bg-[var(--card)] border border-[var(--card-border)] overflow-hidden">
+                  <div id="bar1m" class="h-full transition-all duration-200" style="width:0%"></div>
+                </div>
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+                  <span>So với giới hạn docker-compose (10 MB)</span>
+                  <span id="pct10m" class="font-mono tabular">0%</span>
+                </div>
+                <div class="w-full h-3 rounded-full bg-[var(--card)] border border-[var(--card-border)] overflow-hidden">
+                  <div id="bar10m" class="h-full transition-all duration-200" style="width:0%"></div>
+                </div>
+              </div>
+            </div>
+            <p id="sizeNote" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></p>
+          </div>
+        </div>
+
+        <!-- Real code warning -->
+        <div class="rounded-lg border border-[var(--error)] bg-[var(--content)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="space-y-0.5">
+            <div class="text-xs font-bold text-[var(--error)]">Lỗ hổng thực tế cần để ý: getMedicinesDropdown()</div>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Trong <code class="text-[var(--code-foreground)]">medicine.service.ts</code>, hàm này đang <code class="text-[var(--code-foreground)]">.find().select(...).lean()</code> mà <strong>không có .limit()</strong>. Lúc cache Redis miss, nó giống như kéo thanh trượt lên max!
+            </p>
+          </div>
+          <button id="simDropdownBtn" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-[var(--error)] text-[var(--error)] bg-[var(--card)] cursor-pointer whitespace-nowrap">
+            Thử mô phỏng
+          </button>
+        </div>
+      </div>
+
+      <!-- 5 protection layers grid -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-3 space-y-1">
+          <div class="font-bold">1. Phân trang</div>
+          <p class="text-[var(--muted-foreground)]"><code>limit</code> ép từ 1–100; Mobile dùng <code>infinite-scroll</code> (cursor).</p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-3 space-y-1">
+          <div class="font-bold">2. Projection</div>
+          <p class="text-[var(--muted-foreground)]">Loại bỏ công dụng, lưu ý, mô tả dài khi xem list; chỉ tải khi mở <code>:id</code>.</p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-3 space-y-1">
+          <div class="font-bold">3. Nén GZIP</div>
+          <p class="text-[var(--muted-foreground)]"><code>CompressionTypes.GZIP</code> trong <code>inventory-service/src/main.ts</code>.</p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-3 space-y-1">
+          <div class="font-bold">4. Redis Cache</div>
+          <p class="text-[var(--muted-foreground)]">Cache hit ở Gateway là trả ngay, 0 message đi qua Kafka.</p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-3 space-y-1">
+          <div class="font-bold">5. Tách Group</div>
+          <p class="text-[var(--muted-foreground)]"><code>...-telemetry</code> tách riêng khỏi <code>...-inventory</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- TAB 4: CHEAT SHEET & QUIZ -->
+    <!-- ========================================================= -->
+    <section id="tab-quiz" class="tab-panel hidden space-y-4">
+      <!-- Cheat Sheet Table -->
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-3">
+        <h2 class="text-base font-bold">Bảng chọn nhanh: Khi nào dùng emit(), khi nào dùng send()?</h2>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="border-b border-[var(--card-border)] text-left text-[var(--muted-foreground)]">
+                <th class="py-2 pr-3">Tiêu chí</th>
+                <th class="py-2 px-3">emit() • Event-Driven</th>
+                <th class="py-2 pl-3">send() • RPC</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--card-border)]">
+              <tr>
+                <td class="py-2 pr-3 font-medium">Chờ kết quả?</td>
+                <td class="py-2 px-3">Không — bắn xong trả <code>202 Accepted</code></td>
+                <td class="py-2 pl-3">Có — chờ <code>topic.reply</code> (timeout 15s)</td>
+              </tr>
+              <tr>
+                <td class="py-2 pr-3 font-medium">Dùng cho</td>
+                <td class="py-2 px-3">Log, mail, train AI nền, gán kệ/cách ly kho, IoT</td>
+                <td class="py-2 pl-3">Login, đọc DS thuốc, tạo đơn/phiếu cần trả ID ngay</td>
+              </tr>
+              <tr>
+                <td class="py-2 pr-3 font-medium">Ví dụ trong WDP301</td>
+                <td class="py-2 px-3"><code>auth.event.logout</code>, <code>ai.forecast.event.train</code></td>
+                <td class="py-2 pl-3"><code>auth.login</code>, <code>inventory.medicine.list</code></td>
+              </tr>
+              <tr>
+                <td class="py-2 pr-3 font-medium">Nếu lỗi</td>
+                <td class="py-2 px-3">Crash trước commit offset → đọc lại; throw code → mất (trừ Audit Log)</td>
+                <td class="py-2 pl-3"><code>retry(1)</code> rồi trả <code>500</code> / <code>504</code> cho client</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Quiz -->
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-bold">Kiểm tra nhanh 5 câu</h2>
+          <span id="quizScore" class="text-xs font-mono font-bold px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] tabular">0 / 5 đúng</span>
+        </div>
+        <div id="quizContainer" class="space-y-4"></div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // ==============================
+    // TAB SWITCHING
+    // ==============================
+    const tabButtons = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
+    tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        tabButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        tabPanels.forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${target}`));
+      });
+    });
+
+    // ==============================
+    // TAB 1: FLOW SIMULATOR
+    // ==============================
+    const SCENARIOS = {
+      send: {
+        summary: 'API Gateway gọi sendKafkaMessage("inventory.medicine.list") — chờ nhận kết quả trả về qua topic .reply (RPC, timeout 15s, retry 1).',
+        color: 'var(--primary)',
+        steps: [
+          { t: '1. Client → Gateway', d: 'GET /api/medicines?page=1&limit=20' },
+          { t: '2. Gateway → Kafka', d: 'Cache miss → send() vào topic chính' },
+          { t: '3. Inventory → Reply', d: 'Query MongoDB (.lean + bỏ text dài), gửi về .reply' },
+          { t: '4. Gateway → Client', d: 'Nhận reply, lưu Redis rồi trả HTTP 200' },
+        ],
+        paths: [
+          { x1: 138, y1: 145, x2: 195, y2: 145, c: 'var(--primary)', label: 'GET' },
+          { x1: 270, y1: 108, x2: 270, y2: 64, c: 'var(--warning)', label: 'miss' },
+          { x1: 345, y1: 130, x2: 428, y2: 126, c: 'var(--primary)', label: 'send()' },
+          { x1: 562, y1: 120, x2: 635, y2: 96, c: 'var(--primary)', label: 'consume' },
+          { x1: 635, y1: 124, x2: 562, y2: 168, c: 'var(--success)', label: 'reply' },
+          { x1: 428, y1: 168, x2: 345, y2: 168, c: 'var(--success)', label: 'data' },
+          { x1: 195, y1: 158, x2: 138, y2: 158, c: 'var(--success)', label: '200' },
+        ],
+        activeNodes: ['node-client', 'node-gw', 'node-redis', 'node-kafka', 'node-inv'],
+      },
+      emit: {
+        summary: 'API Gateway gọi client.emit() (ví dụ ai.forecast.event.train hoặc gán kệ kho) — đẩy vào Kafka xong trả 202 Accepted NGAY, không chờ topic.reply.',
+        color: 'var(--warning)',
+        steps: [
+          { t: '1. Client → Gateway', d: 'POST tác vụ nền / sự kiện' },
+          { t: '2. Gateway → Kafka', d: 'client.emit() đẩy message vào topic chính' },
+          { t: '3. Gateway trả ngay', d: 'HTTP 202 Accepted (không chờ DB xong)' },
+          { t: '4. Consumer xử lý ngầm', d: 'Inventory Service tự đọc và lưu MongoDB' },
+        ],
+        paths: [
+          { x1: 138, y1: 145, x2: 195, y2: 145, c: 'var(--warning)', label: 'POST' },
+          { x1: 345, y1: 130, x2: 428, y2: 126, c: 'var(--warning)', label: 'emit()' },
+          { x1: 195, y1: 160, x2: 138, y2: 160, c: 'var(--success)', label: '202' },
+          { x1: 562, y1: 120, x2: 635, y2: 96, c: 'var(--warning)', label: 'async' },
+        ],
+        activeNodes: ['node-client', 'node-gw', 'node-kafka', 'node-inv'],
+      },
+      cache: {
+        summary: 'Trang đầu danh sách thuốc đã có trong Redis (TTL 2–10 phút) → API Gateway trả thẳng cho Client, 0 message đi qua Kafka.',
+        color: 'var(--success)',
+        steps: [
+          { t: '1. Client → Gateway', d: 'GET /api/medicines?page=1&limit=10' },
+          { t: '2. Gateway hỏi Redis', d: 'Kiểm tra key medicines:list:1:10:...' },
+          { t: '3. Cache HIT!', d: 'Redis trả JSON ngay (vài ms)' },
+          { t: '4. Không chạm Kafka', d: 'Kafka & Inventory Service được giảm tải hoàn toàn' },
+        ],
+        paths: [
+          { x1: 138, y1: 145, x2: 195, y2: 145, c: 'var(--success)', label: 'GET' },
+          { x1: 256, y1: 108, x2: 256, y2: 64, c: 'var(--success)', label: 'check' },
+          { x1: 284, y1: 64, x2: 284, y2: 108, c: 'var(--success)', label: 'HIT' },
+          { x1: 195, y1: 160, x2: 138, y2: 160, c: 'var(--success)', label: '200' },
+        ],
+        activeNodes: ['node-client', 'node-gw', 'node-redis'],
+      },
+      iot: {
+        summary: 'Luồng cảm biến nhiệt độ/độ ẩm (sensor.telemetry) đi vào Consumer Group RIÊNG (...-telemetry), tách hẳn khỏi ...-inventory để không kẹt request người dùng.',
+        color: 'var(--accent)',
+        steps: [
+          { t: '1. Dữ liệu cảm biến', d: 'Bắn liên tục vào topic sensor.telemetry' },
+          { t: '2. Kafka phân luồng', d: 'Nằm ở topic riêng, không chung hàng với CRUD' },
+          { t: '3. Telemetry Consumer', d: 'Group ...-telemetry xử lý độc lập' },
+          { t: '4. CRUD vẫn mượt', d: 'Group ...-inventory không bị Head-of-Line Blocking' },
+        ],
+        paths: [
+          { x1: 345, y1: 145, x2: 428, y2: 214, c: 'var(--warning)', label: 'stream' },
+          { x1: 562, y1: 214, x2: 635, y2: 235, c: 'var(--warning)', label: 'telemetry' },
+          { x1: 345, y1: 126, x2: 428, y2: 122, c: 'var(--success)', label: 'CRUD' },
+          { x1: 562, y1: 118, x2: 635, y2: 96, c: 'var(--success)', label: 'ok' },
+        ],
+        activeNodes: ['node-gw', 'node-kafka', 'node-inv', 'node-tel'],
+      },
+    };
+
+    let currentScenario = 'send';
+    let animTimers = [];
+
+    function clearFlowTimers() {
+      animTimers.forEach((t) => clearTimeout(t));
+      animTimers = [];
+    }
+
+    function playScenario(key) {
+      currentScenario = key;
+      clearFlowTimers();
+      const s = SCENARIOS[key];
+
+      document.querySelectorAll('.scenario-btn').forEach((b) => {
+        const active = b.dataset.scenario === key;
+        b.style.background = active ? 'var(--primary)' : 'var(--content)';
+        b.style.color = active ? 'var(--primary-foreground)' : 'var(--foreground)';
+        b.style.borderColor = active ? 'var(--primary)' : 'var(--card-border)';
+      });
+
+      document.getElementById('flowSummary').textContent = s.summary;
+
+      // Dim inactive nodes
+      ['node-client', 'node-redis', 'node-gw', 'node-kafka', 'node-inv', 'node-tel'].forEach((id) => {
+        const el = document.getElementById(id);
+        el.style.opacity = s.activeNodes.includes(id) ? '1' : '0.35';
+      });
+
+      // Render step cards
+      const stepsEl = document.getElementById('flowSteps');
+      stepsEl.innerHTML = s.steps.map((st, idx) => `
+        <div id="fstep-${idx}" class="rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-2.5 text-xs transition-all">
+          <div class="font-bold">${st.t}</div>
+          <div class="text-[var(--muted-foreground)] mt-0.5">${st.d}</div>
+        </div>
+      `).join('');
+
+      // Render highlighted lines & animate packet dots
+      const hl = document.getElementById('flowHighlights');
+      const pkt = document.getElementById('packetLayer');
+      hl.innerHTML = '';
+      pkt.innerHTML = '';
+
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      s.paths.forEach((p, i) => {
+        const timer = setTimeout(() => {
+          const line = document.createElementNS(SVG_NS, 'line');
+          line.setAttribute('x1', p.x1);
+          line.setAttribute('y1', p.y1);
+          line.setAttribute('x2', p.x2);
+          line.setAttribute('y2', p.y2);
+          line.setAttribute('stroke', p.c);
+          line.setAttribute('stroke-width', '3.5');
+          line.setAttribute('stroke-linecap', 'round');
+          hl.appendChild(line);
+
+          // Animate moving circle
+          const dot = document.createElementNS(SVG_NS, 'circle');
+          dot.setAttribute('r', '7');
+          dot.setAttribute('fill', p.c);
+          dot.setAttribute('class', 'packet-dot');
+          pkt.appendChild(dot);
+
+          const start = performance.now();
+          const dur = 500;
+          function tick(now) {
+            const k = Math.min((now - start) / dur, 1);
+            dot.setAttribute('cx', p.x1 + (p.x2 - p.x1) * k);
+            dot.setAttribute('cy', p.y1 + (p.y2 - p.y1) * k);
+            if (k < 1) requestAnimationFrame(tick);
+            else dot.remove();
+          }
+          requestAnimationFrame(tick);
+
+          // Highlight corresponding step card
+          const cardIdx = Math.min(i, s.steps.length - 1);
+          document.querySelectorAll('[id^="fstep-"]').forEach((c, ci) => {
+            c.style.borderColor = ci === cardIdx ? 'var(--primary)' : 'var(--card-border)';
+          });
+        }, i * 520);
+        animTimers.push(timer);
+      });
+    }
+
+    document.querySelectorAll('.scenario-btn').forEach((b) => {
+      b.addEventListener('click', () => playScenario(b.dataset.scenario));
+    });
+    document.getElementById('runFlowBtn').addEventListener('click', () => playScenario(currentScenario));
+    playScenario('send');
+
+    // ==============================
+    // TAB 2: FAILURE SIMULATOR
+    // ==============================
+    const FAIL_CASES = {
+      'rpc-timeout': {
+        badge: 'Broker vẫn sống • Message BỎ sau 1 retry',
+        badgeColor: 'var(--error)',
+        title: 'send() bị chết / timeout quá 15 giây',
+        chain: ['API Gateway send()', 'Kafka Broker (sống)', 'Microservice chậm/chết', 'timeout 15s → retry(1)', 'HTTP 504 / 500'],
+        points: [
+          'Kafka broker KHÔNG chết vì 1 message lỗi — các request khác vẫn chạy bình thường.',
+          'Trong kafka.helper.ts chỉ có timeout(15000) + retry(1).',
+          'Hết 1 lần retry vẫn lỗi → trả lỗi về Frontend, KHÔNG lưu lại để chạy bù sau.',
+          'Lưu ý: retry(1) có thể làm gửi trùng nếu service xử lý xong nhưng reply về trễ.',
+        ],
+        where: 'backend/apps/api-gateway/src/common/kafka.helper.ts',
+      },
+      'emit-crash': {
+        badge: 'Phụ thuộc thời điểm lỗi',
+        badgeColor: 'var(--warning)',
+        title: 'Consumer sập khi đang xử lý emit()',
+        chain: ['Gateway emit()', 'Kafka giữ trên disk', 'Consumer đang chạy', 'Sập trước commit vs Lỗi code'],
+        points: [
+          'Nếu consumer CRASH giữa chừng trước khi commit offset → khi sống lại Kafka giao lại message đó.',
+          'Nếu lỗi do code/dữ liệu (throw exception hoặc try/catch nuốt lỗi) → dự án CHƯA có DLQ chung nên không tự hồi sinh lại được.',
+          'Nghĩa là emit() thường không có bộ điều phối riêng ở tầng ứng dụng.',
+        ],
+        where: 'Hầu hết controller gọi thẳng client.emit()',
+      },
+      'audit-dlq': {
+        badge: 'Ngoại lệ duy nhất có DLQ + Fallback',
+        badgeColor: 'var(--success)',
+        title: 'Audit Log lỗi Kafka (có bộ điều phối riêng)',
+        chain: ['Kafka emit lỗi', 'Redis audit_fallback_queue', 'Retry mỗi 10s (tối đa 5 lần)', 'audit_log_dlq', 'File logs/audit-critical.log'],
+        points: [
+          'Khi Kafka lỗi, audit-fallback.processor.ts đẩy log vào hàng đợi Redis audit_fallback_queue.',
+          'Có vòng lặp setInterval mỗi 10 giây thử gửi lại Kafka (tối đa 5 lần).',
+          'Quá 5 lần vẫn thất bại → chuyển sang DLQ audit_log_dlq để dev kiểm tra.',
+          'Nếu Redis cũng sập luôn → ghi thẳng xuống file cục bộ logs/audit-critical.log.',
+        ],
+        where: 'backend/apps/api-gateway/src/processors/audit-fallback.processor.ts',
+      },
+      wifi: {
+        badge: 'Phụ thuộc đứt trước hay sau Gateway',
+        badgeColor: 'var(--warning)',
+        title: 'Client (Web/Mobile) bị đứt Wi-Fi',
+        chain: ['Web / Mobile', 'Mất mạng', 'API Gateway', 'Kafka Broker', 'Microservice'],
+        points: [
+          'Đứt TRƯỚC khi request tới Gateway: chưa vào Kafka, rớt mạng ngay tại thiết bị.',
+          'Đứt SAU khi Gateway đã gửi vào Kafka: backend vẫn xử lý tiếp bình thường, chỉ là client không nhận được response.',
+          'Nguy hiểm: user tưởng chưa gửi nên bấm lại → trùng dữ liệu nếu thiếu idempotency (như orders-service có idempotentReplay).',
+        ],
+        where: 'backend/apps/orders-service/src/orders-service.service.ts',
+      },
+      'docker-down': {
+        badge: 'Điểm yếu hạ tầng dev hiện tại!',
+        badgeColor: 'var(--error)',
+        title: 'Kafka sập hẳn hoặc docker compose down/up',
+        chain: ['docker-compose.yml', 'Kafka: 1 broker (RF=1)', 'KHÔNG gắn volume', 'Mất sạch topic & offset!'],
+        points: [
+          'Restart container thường thì dữ liệu còn trong filesystem của container.',
+          'Nhưng trong docker-compose.yml, Kafka và Redis KHÔNG có volumes: (chỉ qdrant có qdrant_data).',
+          'Chạy docker compose down rồi up lại → recreate container → MẤT SẠCH message chưa xử lý.',
+          'Production cần: Persistent Volume + ≥ 3 broker (RF=3) + DLQ/Outbox cho luồng tiền/đơn hàng.',
+        ],
+        where: 'docker-compose.yml',
+      },
+    };
+
+    function showFail(key) {
+      const f = FAIL_CASES[key];
+      document.querySelectorAll('.fail-btn').forEach((b) => {
+        const active = b.dataset.fail === key;
+        b.style.background = active ? 'var(--primary)' : 'var(--content)';
+        b.style.color = active ? 'var(--primary-foreground)' : 'var(--foreground)';
+        b.style.borderColor = active ? 'var(--primary)' : 'var(--card-border)';
+      });
+
+      const chainHtml = f.chain.map((step, i) => `
+        <span class="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">${step}</span>
+        ${i < f.chain.length - 1 ? '<span class="text-[var(--muted-foreground)] font-bold">→</span>' : ''}
+      `).join('');
+
+      document.getElementById('failDetail').innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold">${f.title}</h3>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border" style="border-color:${f.badgeColor}; color:${f.badgeColor}">${f.badge}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 py-1">${chainHtml}</div>
+        <ul class="space-y-1.5 text-sm text-[var(--muted-foreground)] list-disc pl-5">
+          ${f.points.map((pt) => `<li>${pt}</li>`).join('')}
+        </ul>
+        <div class="text-xs text-[var(--muted-foreground)] pt-1 border-t border-[var(--card-border)]">
+          Nguồn trong repo: <code class="text-[var(--code-foreground)]">${f.where}</code>
+        </div>
+      `;
+    }
+
+    document.querySelectorAll('.fail-btn').forEach((b) => {
+      b.addEventListener('click', () => showFail(b.dataset.fail));
+    });
+    showFail('rpc-timeout');
+
+    // ==============================
+    // TAB 3: PAYLOAD ESTIMATOR
+    // ==============================
+    const limitRange = document.getElementById('limitRange');
+    const optProj = document.getElementById('optProj');
+    const optGzip = document.getElementById('optGzip');
+    const optCache = document.getElementById('optCache');
+
+    function updatePayload() {
+      const n = Number(limitRange.value);
+      document.getElementById('limitVal').textContent = `${n} thuốc`;
+
+      let kb = 0;
+      if (!optCache.checked) {
+        const perItemKB = optProj.checked ? 1.8 : 9.5; // minh họa thực tế: đủ text HTML/mô tả ~9.5KB vs projection ~1.8KB
+        kb = n * perItemKB;
+        if (optGzip.checked) kb *= 0.25;
+      }
+      kb = Math.round(kb * 10) / 10;
+
+      const sizeText = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb.toFixed(1)} KB`;
+      document.getElementById('sizeReadout').textContent = sizeText;
+
+      const p1 = Math.min((kb / 1024) * 100, 100);
+      const p10 = Math.min((kb / 10240) * 100, 100);
+      document.getElementById('pct1m').textContent = `${Math.round((kb / 1024) * 100)}%`;
+      document.getElementById('pct10m').textContent = `${Math.round((kb / 10240) * 100)}%`;
+
+      const bar1 = document.getElementById('bar1m');
+      const bar10 = document.getElementById('bar10m');
+      const badge = document.getElementById('sizeBadge');
+      const note = document.getElementById('sizeNote');
+
+      bar1.style.width = `${p1}%`;
+      bar10.style.width = `${p10}%`;
+
+      if (optCache.checked) {
+        bar1.style.background = 'var(--success)';
+        bar10.style.background = 'var(--success)';
+        badge.textContent = 'CACHE HIT — 0 byte qua Kafka';
+        badge.style.color = 'var(--success)';
+        badge.style.border = '1px solid var(--success)';
+        note.textContent = 'Redis trả trực tiếp tại API Gateway nên Kafka hoàn toàn rảnh.';
+      } else if (kb > 10240) {
+        bar1.style.background = 'var(--error)';
+        bar10.style.background = 'var(--error)';
+        badge.textContent = 'VƯỢT 10MB — Broker DROP message!';
+        badge.style.color = 'var(--error)';
+        badge.style.border = '1px solid var(--error)';
+        note.textContent = 'Vượt cả KAFKA_MESSAGE_MAX_BYTES=10MB trong docker-compose.yml → lỗi/timeout ngay.';
+      } else if (kb > 1024) {
+        bar1.style.background = 'var(--warning)';
+        bar10.style.background = 'var(--warning)';
+        badge.textContent = 'Vượt rule 1MB (chưa quá 10MB)';
+        badge.style.color = 'var(--warning)';
+        badge.style.border = '1px solid var(--warning)';
+        note.textContent = 'Vẫn lọt qua docker-compose (10MB), nhưng tốn RAM, parse JSON chậm và dễ gây nghẽn partition.';
+      } else {
+        bar1.style.background = 'var(--success)';
+        bar10.style.background = 'var(--success)';
+        badge.textContent = 'An toàn (< 1MB)';
+        badge.style.color = 'var(--success)';
+        badge.style.border = '1px solid var(--success)';
+        note.textContent = 'Nhẹ, đi qua Kafka nhanh, ít rủi ro timeout hay chặn các message phía sau.';
+      }
+    }
+
+    [limitRange, optProj, optGzip, optCache].forEach((el) => el.addEventListener('input', updatePayload));
+    document.getElementById('simDropdownBtn').addEventListener('click', () => {
+      limitRange.value = 2000;
+      optProj.checked = false;
+      optGzip.checked = false;
+      optCache.checked = false;
+      updatePayload();
+    });
+    updatePayload();
+
+    // ==============================
+    // TAB 4: QUIZ
+    // ==============================
+    const QUIZ = [
+      {
+        q: '1. Khi Gateway cần lấy danh sách thuốc và trả ngay HTTP 200 cho web, dự án dùng gì?',
+        opts: ['client.emit()', 'sendKafkaMessage() / send()', 'Không dùng Kafka'],
+        ans: 1,
+        exp: 'Đọc dữ liệu cần nhận kết quả ngay → dùng send() (RPC) qua topic chính và chờ topic.reply.',
+      },
+      {
+        q: '2. Giới hạn 1MB mặc định của Kafka (10MB trong dự án này) là giới hạn của cái gì?',
+        opts: ['Tổng dung lượng của 1 topic', 'Dung lượng của 1 message đơn lẻ', 'Dung lượng RAM của consumer'],
+        ans: 1,
+        exp: '1 topic có thể chứa rất nhiều message (GB/TB trên disk). 1MB / 10MB là trần cho từng gói tin đơn lẻ.',
+      },
+      {
+        q: '3. Hiện tại, nếu 1 message send() bị timeout quá 15s và retry(1) vẫn lỗi thì sao?',
+        opts: ['Kafka broker chết theo', 'Tự lưu vào DLQ chung để chạy bù', 'Trả 504/500 về client, broker vẫn sống bình thường'],
+        ans: 2,
+        exp: 'Broker không chết. Nhưng ngoài Audit Log, dự án chưa có DLQ chung cho các RPC send() nghiệp vụ.',
+      },
+      {
+        q: '4. Vì sao luồng cảm biến IoT (telemetry) không làm nghẽn thao tác CRUD thuốc?',
+        opts: ['Vì chạy tách Consumer Group (...-telemetry vs ...-inventory)', 'Vì lưu thẳng vào Redis', 'Vì tắt kiểm tra lỗi'],
+        ans: 0,
+        exp: 'Trong inventory-service/src/main.ts, dự án khởi tạo 2 microservice với 2 consumer group tách biệt (Consumer Group Isolation).',
+      },
+      {
+        q: '5. Điều gì xảy ra nếu chạy docker compose down rồi up lại với cấu hình hiện tại?',
+        opts: ['Dữ liệu topic vẫn giữ nguyên nhờ Docker volume', 'Mất sạch message chưa xử lý vì Kafka không gắn volume'],
+        ans: 1,
+        exp: 'Trong docker-compose.yml hiện chỉ có qdrant gắn volume (qdrant_data). Kafka và Redis chưa gắn volume.',
+      },
+    ];
+
+    const solved = new Map();
+    const quizBox = document.getElementById('quizContainer');
+
+    QUIZ.forEach((item, qi) => {
+      const card = document.createElement('div');
+      card.className = 'rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-3.5 space-y-2.5';
+      card.innerHTML = `
+        <div class="text-sm font-semibold">${item.q}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          ${item.opts.map((opt, oi) => `
+            <button data-qi="${qi}" data-oi="${oi}" class="quiz-opt text-left text-xs px-3 py-2 rounded-lg border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition-colors">
+              ${opt}
+            </button>
+          `).join('')}
+        </div>
+        <div id="qexp-${qi}" class="hidden text-xs leading-relaxed pt-1"></div>
+      `;
+      quizBox.appendChild(card);
+    });
+
+    quizBox.addEventListener('click', (e) => {
+      const btn = e.target.closest('.quiz-opt');
+      if (!btn || btn.disabled) return;
+      const qi = Number(btn.dataset.qi);
+      const oi = Number(btn.dataset.oi);
+      const item = QUIZ[qi];
+      const ok = oi === item.ans;
+
+      solved.set(qi, ok);
+      const siblings = quizBox.querySelectorAll(`.quiz-opt[data-qi="${qi}"]`);
+      siblings.forEach((sb, idx) => {
+        sb.disabled = true;
+        if (idx === item.ans) {
+          sb.style.borderColor = 'var(--success)';
+          sb.style.color = 'var(--success)';
+        } else if (idx === oi && !ok) {
+          sb.style.borderColor = 'var(--error)';
+          sb.style.color = 'var(--error)';
+        } else {
+          sb.style.opacity = '0.55';
+        }
+      });
+
+      const exp = document.getElementById(`qexp-${qi}`);
+      exp.classList.remove('hidden');
+      exp.style.color = ok ? 'var(--success)' : 'var(--error)';
+      exp.textContent = `${ok ? 'Đúng!' : 'Chưa đúng.'} ${item.exp}`;
+
+      const score = Array.from(solved.values()).filter(Boolean).length;
+      document.getElementById('quizScore').textContent = `${score} / ${QUIZ.length} đúng`;
+    });
+  </script>
+</body>
+</html>

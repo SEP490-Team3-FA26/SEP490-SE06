@@ -18,8 +18,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Build tất cả services (nest build sẽ output vào ./dist)
-RUN npm run build:all || true
+# Build tất cả services (fail-fast nếu lỗi compile TypeScript)
+RUN npm run build:all
 
 # ============================================================
 # Stage 3: Runner – chỉ chứa file JS đã compiled (ít RAM hơn nhiều)
@@ -32,10 +32,12 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --legacy-peer-deps
 
-# Copy source để ts-node không cần thiết – chỉ dùng dist
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/apps ./apps
-COPY --from=builder /app/tsconfig*.json ./
+# Copy compiled JS và cấu hình tối thiểu (không copy source TS apps/ vào image production)
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/tsconfig*.json ./
+
+# Chạy container bằng user không có quyền root (least privilege)
+USER node
 
 EXPOSE 4000
 

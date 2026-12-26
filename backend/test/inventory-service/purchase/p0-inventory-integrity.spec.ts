@@ -3,7 +3,7 @@ import { of } from 'rxjs';
 import { PurchaseService } from '../../../apps/inventory-service/src/purchase/purchase.service';
 import { MedicineService } from '../../../apps/inventory-service/src/medicine/medicine.service';
 import { DispatchService } from '../../../apps/inventory-service/src/dispatch/dispatch.service';
-import { WebsocketController } from '../../../apps/api-gateway/src/websocket/websocket.controller';
+import { WebsocketController } from '../../../apps/api-gateway/src/modules/websocket/websocket.controller';
 
 /**
  * Bộ kiểm thử tích hợp đơn vị cho các bản vá P0 (Tồn kho, Nhập/Xuất kho, Giữ chỗ & Cache)

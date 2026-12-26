@@ -1,5 +1,6 @@
 from typing import List, Tuple, Dict, Any
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Query, Header, Depends, status, BackgroundTasks
+from fastapi.responses import FileResponse
 
 from services.stt_service import transcribe_audio
 from services.llm_service import (
@@ -76,26 +77,22 @@ def _verify_hs256_jwt(token: str, secret: str) -> bool:
 
 async def verify_internal_token(
     x_internal_token: str = Header(None),
-    authorization: str = Header(None),
+
 ):
     """
     Xác thực request nội bộ gửi vào AI Service:
     - Ưu tiên so sánh hằng thời gian (compare_digest) với X-Internal-Token.
     - Nếu dùng Authorization Bearer, bắt buộc xác minh chữ ký HS256 và hạn exp của JWT.
     """
-    internal_secret = (
-        os.getenv("INTERNAL_SERVICE_TOKEN")
-        or os.getenv("JWT_SECRET")
-        or "wdp301-super-secret-key-change-in-production"
-    )
-    jwt_secret = os.getenv("JWT_SECRET") or internal_secret
+    internal_secret = os.getenv("INTERNAL_SERVICE_TOKEN")
+    if not internal_secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Server misconfigured: missing INTERNAL_SERVICE_TOKEN",
+        )
 
     if x_internal_token and compare_digest(x_internal_token, internal_secret):
         return True
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization[7:].strip()
-        if _verify_hs256_jwt(token, jwt_secret):
-            return True
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Unauthorized internal service request",
@@ -1640,7 +1637,11 @@ class VerifyCountRequest(BaseModel):
 
 @router.get("/static/uploads/{filename}")
 async def get_uploaded_file(filename: str):
-    file_path = os.path.join(UPLOAD_DIR, filename)
+    # Chặn path traversal bằng realpath containment check
+    base_dir = os.path.realpath(UPLOAD_DIR)
+    file_path = os.path.realpath(os.path.join(base_dir, filename))
+    if not file_path.startswith(base_dir + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid filename")
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(file_path)
@@ -1874,7 +1875,7 @@ async def inspect_receipt_item(
         f.write(image_bytes)
 
     # 5. Call Roboflow Workflow - Ném ngoại lệ khi có lỗi (Tuân thủ Zero Fake Data)
-    api_key = os.getenv("ROBOFLOW_API_KEY") or "m7tvhnXSMEGw3bYwdRyW"
+    api_key = os.getenv("ROBOFLOW_API_KEY")
     if not api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2054,8 +2055,10 @@ async def inspect_receipt_item(
 # Endpoint phân tích và kiểm đếm hộp thuốc trực tiếp qua Roboflow Computer Vision (Độc lập, Zero Mock)
 @router.post("/api/ai/vision/count-boxes")
 async def count_boxes_direct(file: UploadFile = File(...), x_internal_token: str | None = Header(None)):
-    expected_token = os.getenv("INTERNAL_SERVICE_TOKEN") or os.getenv("JWT_SECRET") or "wdp301-super-secret-key-change-in-production"
-    if not expected_token or not x_internal_token or not compare_digest(x_internal_token, expected_token):
+    expected_token = os.getenv("INTERNAL_SERVICE_TOKEN")
+    if not expected_token:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Thiếu cấu hình INTERNAL_SERVICE_TOKEN.")
+    if not x_internal_token or not compare_digest(x_internal_token, expected_token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Yêu cầu AI nội bộ không hợp lệ.")
 
     allowed_types = ["image/jpeg", "image/png", "image/jpg", "image/webp"]
@@ -2065,7 +2068,7 @@ async def count_boxes_direct(file: UploadFile = File(...), x_internal_token: str
             detail="Định dạng ảnh không hợp lệ. Chỉ chấp nhận JPEG, JPG, PNG hoặc WEBP."
         )
 
-    api_key = os.getenv("ROBOFLOW_API_KEY") or "m7tvhnXSMEGw3bYwdRyW"
+    api_key = os.getenv("ROBOFLOW_API_KEY")
     if not api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2357,10 +2360,15 @@ async def scan_sample_prescription(req: ScanSampleRequest):
     """
     Quét trực tiếp một ảnh đơn thuốc mẫu sẵn có trong hệ thống
     """
-    sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
+    sample_dir = os.path.realpath(
+        os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
+        )
     )
-    file_path = os.path.join(sample_dir, req.filename)
+    # Chặn path traversal bằng realpath containment check
+    file_path = os.path.realpath(os.path.join(sample_dir, req.filename))
+    if not file_path.startswith(sample_dir + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid sample filename")
 
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Sample prescription file not found")

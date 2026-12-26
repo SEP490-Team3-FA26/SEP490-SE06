@@ -1,0 +1,106 @@
+import {
+  Controller,
+  Post,
+  Get,
+  Inject,
+  Query,
+  Body,
+  Req,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { ClientKafka } from '@nestjs/microservices';
+import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { sendKafkaMessage } from '../../utils/kafka.helper';
+
+/**
+ * Controller công khai (Không cần xác thực JWT) cho 2 endpoint:
+ * 1. Hủy đăng ký nhận email marketing (Unsubscribe 1-click từ link trong email)
+ * 2. Nhận Webhook sự kiện từ Resend (bounced, delivered, complained)
+ */
+@ApiTags('📧 Email Newsletter (Public)')
+@Controller('api/public/newsletter')
+export class EmailNewsletterController {
+  constructor(
+    @Inject('USER_SERVICE') private readonly userClient: ClientKafka,
+  ) {}
+
+  /**
+   * Endpoint hủy đăng ký nhận email marketing (Unsubscribe)
+   * Khách hàng bấm link trong footer email → trỏ tới endpoint này
+   * Link mẫu: /api/public/newsletter/unsubscribe?token=xxx&email=user@example.com
+   */
+  @Get('unsubscribe')
+  @ApiOperation({
+    summary: 'Hủy đăng ký nhận email marketing (1-click từ link trong email)',
+  })
+  async unsubscribe(
+    @Query('token') token: string,
+    @Query('email') email: string,
+  ) {
+    if (!token || !email) {
+      return {
+        success: false,
+        message: 'Link hủy đăng ký không hợp lệ. Vui lòng thử lại.',
+      };
+    }
+
+    return await sendKafkaMessage(this.userClient, 'email.newsletter.unsubscribe', {
+      token,
+      email: decodeURIComponent(email),
+    });
+  }
+
+  /**
+   * Endpoint nhận Webhook từ Resend
+   * Xử lý các sự kiện: email.bounced (Hard Bounce → vô hiệu hóa email),
+   *                     email.delivered, email.complained
+   * Cần đăng ký URL này trong Dashboard của Resend
+   */
+  @Post('webhook/resend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Webhook Resend nhận sự kiện email (bounced/delivered/complained)',
+  })
+  async resendWebhook(@Body() event: any, @Req() req?: any) {
+    // Xác thực chữ ký Svix/Resend HMAC-SHA256; bắt buộc cấu hình secret ở production (fail-closed)
+    const webhookSecret = (process.env.RESEND_WEBHOOK_SECRET || process.env.SVIX_SECRET || '').trim();
+    if (!webhookSecret && process.env.NODE_ENV === 'production') {
+      return { received: false, error: 'Webhook secret not configured' };
+    }
+    if (webhookSecret) {
+      const svixId = String(req?.headers?.['svix-id'] || '');
+      const svixTimestamp = String(req?.headers?.['svix-timestamp'] || '');
+      const svixSignature = String(req?.headers?.['svix-signature'] || '');
+      if (!svixId || !svixTimestamp || !svixSignature) {
+        return { received: false, error: 'Missing webhook signature headers' };
+      }
+      const rawBody =
+        typeof req?.rawBody === 'string'
+          ? req.rawBody
+          : Buffer.isBuffer(req?.rawBody)
+            ? req.rawBody.toString('utf8')
+            : JSON.stringify(event ?? {});
+      const secretBase64 = webhookSecret.startsWith('whsec_') ? webhookSecret.slice(6) : webhookSecret;
+      const secretBytes = Buffer.from(secretBase64, 'base64');
+      const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
+      const expected = createHmac('sha256', secretBytes).update(signedContent).digest('base64');
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      const signatures = svixSignature
+        .split(' ')
+        .map((part) => (part.includes(',') ? part.split(',')[1] : part))
+        .filter(Boolean);
+      const isValid = signatures.some((sig) => {
+        const sigBuf = Buffer.from(sig, 'utf8');
+        return sigBuf.length === expectedBuf.length && timingSafeEqual(sigBuf, expectedBuf);
+      });
+      if (!isValid) {
+        return { received: false, error: 'Invalid webhook signature' };
+      }
+    }
+    // Emit bất đồng bộ — không cần chờ kết quả
+    this.userClient.emit('email.resend.webhook', event);
+    return { received: true };
+  }
+}

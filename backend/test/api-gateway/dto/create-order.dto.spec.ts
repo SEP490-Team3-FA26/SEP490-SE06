@@ -5,7 +5,7 @@
 import 'reflect-metadata';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
-import { CreateOrderDto, OrderItemDto, CreatePayOSLinkDto } from '../../../apps/api-gateway/src/dto/create-order.dto';
+import { CreateOrderDto, OrderItemDto, CreatePayOSLinkDto } from '../../../apps/api-gateway/src/dto/customer/create-order.dto';
 
 describe('CreateOrderDto & OrderItemDto Test Suite', () => {
   // =========================================================================

@@ -54,6 +54,8 @@ export class SqsEmailService {
   }
 
   async sendEmail(job: EmailJob): Promise<void> {
+    const errors: string[] = [];
+
     // 1. Ưu tiên Resend (Gửi trực tiếp đến đúng danh sách người nhận)
     if (this.resend) {
       try {
@@ -74,40 +76,55 @@ export class SqsEmailService {
         return;
       } catch (err: any) {
         this.logger.error(`Loi gui Resend toi ${JSON.stringify(job.to)}: ${err.message}`);
+        errors.push(`Resend: ${err.message}`);
       }
     }
 
-    // 2. Fallback sang AWS SQS
+    // 2. Fallback sang AWS SQS (nếu lỗi sẽ tự động fallback tiếp sang Gmail SMTP)
     if (this.queueUrl) {
-      const body: EmailJob = { from: this.defaultFrom, ...job };
+      try {
+        const body: EmailJob = { from: this.defaultFrom, ...job };
 
-      await this.sqs.send(
-        new SendMessageCommand({
-          QueueUrl: this.queueUrl,
-          MessageBody: JSON.stringify(body),
-        }),
-      );
-      this.logger.log(
-        `Đã enqueue email tới ${Array.isArray(job.to) ? job.to.join(', ') : job.to} qua SQS`,
-      );
-      return;
+        await this.sqs.send(
+          new SendMessageCommand({
+            QueueUrl: this.queueUrl,
+            MessageBody: JSON.stringify(body),
+          }),
+        );
+        this.logger.log(
+          `Đã enqueue email tới ${Array.isArray(job.to) ? job.to.join(', ') : job.to} qua SQS`,
+        );
+        return;
+      } catch (err: any) {
+        this.logger.error(`Lỗi enqueue AWS SQS tới ${JSON.stringify(job.to)}: ${err.message}`);
+        errors.push(`SQS: ${err.message}`);
+      }
     }
 
     // 3. Fallback sang Gmail SMTP
     if (this.transporter) {
-      const mailOptions = {
-        from: process.env.SMTP_USER,
-        to: Array.isArray(job.to) ? job.to.join(', ') : job.to,
-        subject: job.subject,
-        html: job.html,
-        text: job.text,
-      };
+      try {
+        const mailOptions = {
+          from: process.env.SMTP_USER,
+          to: Array.isArray(job.to) ? job.to.join(', ') : job.to,
+          subject: job.subject,
+          html: job.html,
+          text: job.text,
+        };
 
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(
-        `Đã gửi email trực tiếp tới ${mailOptions.to} qua Gmail SMTP (Fallback)`,
-      );
-      return;
+        await this.transporter.sendMail(mailOptions);
+        this.logger.log(
+          `Đã gửi email trực tiếp tới ${mailOptions.to} qua Gmail SMTP (Fallback)`,
+        );
+        return;
+      } catch (err: any) {
+        this.logger.error(`Lỗi gửi Gmail SMTP tới ${JSON.stringify(job.to)}: ${err.message}`);
+        errors.push(`SMTP: ${err.message}`);
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`Không thể gửi email qua bất kỳ kênh nào (${errors.join(' | ')})`);
     }
 
     this.logger.warn(

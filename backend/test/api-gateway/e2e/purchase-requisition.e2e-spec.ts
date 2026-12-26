@@ -4,8 +4,8 @@ import * as request from 'supertest';
 import { AppGatewayModule } from '../../../apps/api-gateway/src/app.module';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose, { Model } from 'mongoose';
-import { JwtAuthGuard } from '../../../apps/api-gateway/src/guards/jwt-auth.guard';
-import { Notification, NotificationSchema } from '../../../apps/api-gateway/src/notification/notification.schema';
+import { JwtAuthGuard } from '../../../apps/api-gateway/src/core/guards/jwt-auth.guard';
+import { Notification, NotificationSchema } from '../../../apps/api-gateway/src/modules/notification/notification.schema';
 import { getModelToken } from '@nestjs/mongoose';
 import { of } from 'rxjs';
 

@@ -25,20 +25,25 @@ import { ExportJob } from './interfaces/export-job.interface';
 import { ExportJobStatusDto } from './dto/export-job-status.dto';
 import { RpcException } from '@nestjs/microservices';
 import * as bcrypt from 'bcryptjs';
-import { subscribeToKafkaTopics } from '../../api-gateway/src/common/kafka.helper';
+import { subscribeToKafkaTopics } from '../../api-gateway/src/utils/kafka.helper';
 
 @Injectable()
 export class UserService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(UserService.name);
 
-  // Audit Log high performance batching properties
+  // Biến quản lý gom nhóm (batching) Audit Log trên RAM để giảm số lần ghi lẻ xuống MongoDB
+  // Hàng đợi tạm chứa các bản ghi log chưa được ghi vào DB
   private logBuffer: any[] = [];
+  // Ngưỡng số lượng: đủ 50 bản ghi thì tự động xả (flush) xuống DB một lần
   private readonly bufferSizeLimit = 50;
+  // Ngưỡng dung lượng: đủ 5MB thì tự động xả ngay để tránh tràn bộ nhớ RAM
   private readonly bufferBytesLimit = 5 * 1024 * 1024; // 5MB
+  // Tổng dung lượng byte hiện tại của các log đang nằm trong logBuffer
   private currentBufferBytes = 0;
+  // ID của bộ hẹn giờ setInterval (flush định kỳ mỗi 150ms), dùng để dọn dẹp khi tắt service
   private flushInterval: NodeJS.Timeout = null;
 
-  // Background export jobs map
+  // Bảng lưu trạng thái tiến độ các job xuất file Audit Log chạy nền theo jobId
   private exportJobs = new Map<string, ExportJob>();
 
   constructor(
@@ -79,13 +84,21 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     private readonly orderClient?: ClientKafka,
   ) { }
 
+  /**
+   * Hook chạy một lần khi module khởi động:
+   * - Đăng ký các topic Kafka phản hồi từ inventory-service và orders-service.
+   * - Khởi động bộ hẹn giờ xả Audit Log định kỳ mỗi 150ms.
+   * - Kết nối lại Kafka với cơ chế retry (chờ Kafka broker sẵn sàng trong Docker).
+   */
   async onModuleInit() {
+    // Đăng ký lắng nghe kết quả trả về từ các topic của inventory-service
     this.inventoryClient.subscribeToResponseOf('inventory.medicine.get_by_id');
     this.inventoryClient.subscribeToResponseOf('inventory.medicine.get_by_ids');
     this.inventoryClient.subscribeToResponseOf('inventory.po.summary_by_branch');
     this.inventoryClient.subscribeToResponseOf('inventory.sale.rfm_aggregate_12m');
     this.inventoryClient.subscribeToResponseOf('inventory.batch.stats_by_branch');
     this.inventoryClient.subscribeToResponseOf('inventory.sale.revenue_by_staff');
+    // Kết nối tới orders-service nếu module này được inject (tùy chọn)
     if (this.orderClient) {
       this.orderClient.subscribeToResponseOf('orders.summary_by_branch');
       this.orderClient.subscribeToResponseOf('orders.rfm.aggregate_12m');
@@ -96,18 +109,19 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       }
     }
 
-    // Start periodic bulk flush timer (every 150ms)
+    // Hẹn giờ xả Audit Log định kỳ mỗi 150ms để log không bị kẹt lâu trên RAM khi lưu lượng thấp
     this.flushInterval = setInterval(() => {
       this.flushLogs().catch((err) => this.logger.error('Error in periodic flushLogs', err));
     }, 150);
 
+    // Thử kết nối Kafka tới INVENTORY_SERVICE tối đa 20 lần (mỗi lần cách nhau 3 giây)
     const retries = 20;
     const delay = 3000;
     for (let i = 0; i < retries; i++) {
       try {
         await this.inventoryClient.connect();
         this.logger.log('Successfully connected ClientKafka for INVENTORY_SERVICE');
-        break; // break instead of return so initialization continues if needed
+        break; // Thoát vòng lặp nhưng vẫn tiếp tục chạy các bước khởi tạo phía dưới
       } catch (err: any) {
         if (i === retries - 1) {
           this.logger.error('Failed to connect to INVENTORY_SERVICE via Kafka after retries', err);
@@ -118,6 +132,7 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
+    // Đảm bảo đăng ký đầy đủ topic phản hồi và sẵn sàng gửi/nhận tin qua Kafka
     await subscribeToKafkaTopics(
       this.inventoryClient,
       [
@@ -131,6 +146,11 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     this.logger.log('Successfully connected ClientKafka for INVENTORY_SERVICE');
   }
 
+  /**
+   * Hook chạy khi ứng dụng tắt (graceful shutdown):
+   * - Hủy bộ hẹn giờ flushInterval để tránh rò rỉ tài nguyên.
+   * - Ghi nốt toàn bộ Audit Log còn nằm trong RAM xuống MongoDB để không mất dữ liệu.
+   */
   async onApplicationShutdown() {
     this.logger.log('UserService shutting down. Flushing remaining audit logs...');
     if (this.flushInterval) {
@@ -1247,8 +1267,17 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       }
     }
 
+    // Kiểm tra quyền deny-by-default và chặn nâng quyền admin/director từ người gọi không phải admin
+    const reqRole = String(data.requesterRole || '').toLowerCase();
+    if (!['admin', 'director', 'branch'].includes(reqRole)) {
+      return { error: true, message: 'Không có thẩm quyền tạo tài khoản nhân sự', statusCode: 403 };
+    }
+    const targetRole = String(data.role || '').toLowerCase();
+    if (reqRole !== 'admin' && ['admin', 'director'].includes(targetRole)) {
+      return { error: true, message: 'Không có quyền tạo tài khoản admin hoặc director', statusCode: 403 };
+    }
     // Ràng buộc phân quyền: Quản lý chi nhánh chỉ được tạo Dược sĩ cho cơ sở của mình
-    if (data.requesterRole === 'branch') {
+    if (reqRole === 'branch') {
       if (!data.requesterBranchId) {
         return { error: true, message: 'Tài khoản quản lý không có thông tin chi nhánh', statusCode: 403 };
       }
@@ -1651,8 +1680,13 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  async approveEmployee(id: string, action: 'approve' | 'reject') {
+  async approveEmployee(id: string, action: 'approve' | 'reject', requesterRole?: string) {
     this.logger.log(`Admin ${action}ing employee: ${id}`);
+    // Ràng buộc deny-by-default: chỉ admin hoặc director mới có thẩm quyền duyệt/từ chối nhân sự
+    const reqRole = String(requesterRole || '').toLowerCase();
+    if (!['admin', 'director'].includes(reqRole)) {
+      return { error: true, message: 'Không có thẩm quyền phê duyệt tài khoản nhân sự', statusCode: 403 };
+    }
     const employee = await this.userModel.findById(id).exec();
     if (!employee) {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
@@ -1710,8 +1744,18 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
     }
 
+    // Ràng buộc bảo mật deny-by-default & chống nâng quyền lên admin/director
+    const reqRole = String(data.requesterRole || '').toLowerCase();
+    if (!['admin', 'director', 'branch'].includes(reqRole)) {
+      return { error: true, message: 'Không có thẩm quyền cập nhật nhân sự', statusCode: 403 };
+    }
+    const existingRole = String(employee.role || '').toLowerCase();
+    const nextRole = data.role !== undefined ? String(data.role).toLowerCase() : existingRole;
+    if (reqRole !== 'admin' && (['admin', 'director'].includes(existingRole) || ['admin', 'director'].includes(nextRole))) {
+      return { error: true, message: 'Bạn không có quyền chỉnh sửa hoặc gán vai trò admin/director', statusCode: 403 };
+    }
     // Ràng buộc bảo mật IDOR: Quản lý chi nhánh chỉ được cập nhật nhân sự thuộc cơ sở của mình
-    if (data.requesterRole === 'branch') {
+    if (reqRole === 'branch') {
       if (!data.requesterBranchId || employee.branchId !== data.requesterBranchId) {
         return { error: true, message: 'Bạn không có quyền chỉnh sửa nhân sự của chi nhánh khác', statusCode: 403 };
       }
@@ -1803,8 +1847,16 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
     }
 
+    // Ràng buộc bảo mật deny-by-default: không cho phép người không phải admin khóa tài khoản admin
+    const reqRole = String(requesterRole || '').toLowerCase();
+    if (!['admin', 'director', 'branch'].includes(reqRole)) {
+      return { error: true, message: 'Không có thẩm quyền khóa/mở khóa tài khoản nhân sự', statusCode: 403 };
+    }
+    if (reqRole !== 'admin' && String(employee.role || '').toLowerCase() === 'admin') {
+      return { error: true, message: 'Không có quyền khóa tài khoản admin', statusCode: 403 };
+    }
     // Ràng buộc bảo mật IDOR: Quản lý chi nhánh chỉ được thao tác với nhân sự trong cơ sở mình
-    if (requesterRole === 'branch') {
+    if (reqRole === 'branch') {
       if (!requesterBranchId || employee.branchId !== requesterBranchId) {
         return { error: true, message: 'Bạn không có quyền thao tác với nhân viên của chi nhánh khác', statusCode: 403 };
       }
@@ -1835,9 +1887,10 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
     }
 
-    // Ràng buộc bảo mật: Quản lý chi nhánh không có quyền xóa tài khoản nhân sự, chỉ được phép khóa (Ban)
-    if (requesterRole === 'branch') {
-      return { error: true, message: 'Quản lý chi nhánh không có thẩm quyền xóa tài khoản nhân viên, chỉ được phép khóa tài khoản', statusCode: 403 };
+    // Ràng buộc bảo mật deny-by-default: chỉ admin mới được xóa tài khoản nhân sự
+    const reqRole = String(requesterRole || '').toLowerCase();
+    if (reqRole !== 'admin') {
+      return { error: true, message: 'Chỉ admin mới có thẩm quyền xóa tài khoản nhân viên', statusCode: 403 };
     }
 
     // Ràng buộc chuẩn GPP: Không được xóa trực tiếp nhân sự đang là PTCM cơ sở

@@ -4,7 +4,7 @@
  * Đủ 3 nhóm giá trị chuẩn: [Normal Values], [Boundary Values], [Abnormal Values]
  */
 
-import { DispatchOrderController } from '../../../apps/api-gateway/src/controllers/dispatch-order.controller';
+import { DispatchOrderController } from '../../../apps/api-gateway/src/controllers/warehouse/dispatch-order.controller';
 
 describe('DispatchOrderController (API Gateway)', () => {
   const buildController = (overrides: { cachedDetail?: any; authUser?: any } = {}) => {

@@ -112,7 +112,6 @@ gitops/monitoring/dozzle/users.yml
 # Dependency Lock Files (Chống xung đột lockfile nhảy hàng ngàn dòng liên tục)
 package-lock.json
 **/package-lock.json
-!bot-simulator/package-lock.json
 yarn.lock
 **/yarn.lock
 pnpm-lock.yaml
@@ -122,18 +121,17 @@ pnpm-lock.yaml
 *.xlsx
 *.docx
 
-# Bot Simulator Local SQLite Data
-bot-simulator/data/
+# SQLite Local Data
 *.db
 *.db-wal
 *.db-shm
 docker-compose.mongo.yml
 
 # MongoDB Replica Set Keyfile & Secrets
-docker/mongo/keyfile
+backend/docker/mongo/keyfile
 **/keyfile
 *.keyfile
-docker/mongo/*.key
+backend/docker/mongo/*.key
 
 # Generated Loadtest User Fixtures
 backend/scripts/loadtest-users.csv

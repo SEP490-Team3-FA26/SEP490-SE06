@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { RpcException } from '@nestjs/microservices';
+import { RpcException, ClientKafka } from '@nestjs/microservices';
+import { sendKafkaMessage } from '../../api-gateway/src/utils/kafka.helper';
 import { ShiftHandover, ShiftHandoverDocument, ShiftHandoverStatus } from './schemas/shift-handover.schema';
 import { Attendance, AttendanceDocument, AttendanceStatus } from './schemas/attendance.schema';
 import { WorkShift } from './schemas/work-shift.schema';
@@ -30,6 +31,7 @@ export class ShiftHandoverService {
     @InjectModel(WorkSchedule.name) private readonly workScheduleModel: Model<WorkSchedule>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(Medicine.name) private readonly medicineModel: Model<Medicine>,
+    @Optional() @Inject('ORDER_SERVICE') private readonly orderClient?: ClientKafka,
   ) {}
 
   /**
@@ -461,5 +463,72 @@ export class ShiftHandoverService {
     }
 
     return handover;
+  }
+
+  /**
+   * Tổng hợp báo cáo KPI dược sĩ kèm chỉ số trung thực tiền mặt từ lịch sử bàn giao ca.
+   * Đặt tại user-service để API Gateway chỉ giữ vai trò xác thực, phân quyền và forward Kafka.
+   * - Chỉ đối soát bàn giao ca theo pharmacistId để tránh cộng nhầm số liệu khi trùng tên.
+   */
+  async getPharmacistKpiReport(params: {
+    branchId?: string;
+    month?: number;
+    year?: number;
+    startDate?: string;
+    endDate?: string;
+    pharmacistId?: string;
+    pharmacistName?: string;
+    quota?: number;
+  }): Promise<any> {
+    if (!this.orderClient) {
+      throw new RpcException({ statusCode: 503, message: 'ORDER_SERVICE Kafka client chưa được kết nối' });
+    }
+
+    const report: any = await sendKafkaMessage(this.orderClient, 'orders.pharmacist.kpi_report', {
+      branchId: params.branchId,
+      month: params.month ? Number(params.month) : undefined,
+      year: params.year ? Number(params.year) : undefined,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      pharmacistId: params.pharmacistId,
+      pharmacistName: params.pharmacistName,
+      quota: params.quota ? Number(params.quota) : undefined,
+    });
+
+    try {
+      const handoversRes: any = await this.getHandoverHistory({
+        branchId: params.branchId || 'all',
+        limit: 100,
+      });
+
+      const handovers = handoversRes?.handovers || [];
+      if (Array.isArray(report?.kpiList)) {
+        report.kpiList = report.kpiList.map((item: any) => {
+          const userHandovers = handovers.filter((h: any) =>
+            Boolean(item.pharmacistId && h.outgoingPharmacistId?.toString() === String(item.pharmacistId)),
+          );
+          const totalShifts = userHandovers.length;
+          const balancedShifts = userHandovers.filter((h: any) => h.cashDiscrepancy === 0).length;
+          const cashDiscrepancyTotal = userHandovers.reduce(
+            (sum: number, h: any) => sum + Math.abs(h.cashDiscrepancy || 0),
+            0,
+          );
+          const cashIntegrityRate =
+            totalShifts > 0 ? Number(((balancedShifts / totalShifts) * 100).toFixed(1)) : 100;
+
+          return {
+            ...item,
+            totalShifts,
+            balancedShifts,
+            cashDiscrepancyTotal,
+            cashIntegrityRate,
+          };
+        });
+      }
+    } catch (err: any) {
+      this.logger.warn(`Không thể bổ sung dữ liệu bàn giao ca vào KPI: ${err?.message || err}`);
+    }
+
+    return report;
   }
 }

@@ -832,7 +832,7 @@ export class MedicineService implements OnModuleInit {
           const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
           const response = await fetch(aiServiceUrl, {
             headers: {
-              'X-Internal-Token': process.env.JWT_SECRET || 'wdp301-super-secret-key-change-in-production',
+              'X-Internal-Token': process.env.INTERNAL_SERVICE_TOKEN || '',
             },
             signal: controller.signal,
           });

@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, MaxLength, IsEnum, IsOptional } from 'class-validator';
+import { IsEmail, IsString, MinLength, MaxLength, IsOptional } from 'class-validator';
 import { UserRole } from '../user.schema';
 
 export class RegisterDto {
@@ -17,11 +17,6 @@ export class RegisterDto {
   @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
   @MaxLength(100)
   password: string;
-
-  @ApiProperty({ example: 'user', enum: UserRole, required: false })
-  @IsEnum(UserRole, { message: 'Role không hợp lệ' })
-  @IsOptional()
-  role?: UserRole;
 
   @ApiProperty({ example: '0901234567', required: false })
   @IsString()

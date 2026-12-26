@@ -3,8 +3,8 @@
 // Chú thích mã nguồn: Tiếng Việt 100%
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { HrController } from '../../../apps/api-gateway/src/controllers/hr.controller';
-import { CloudinaryStorageService } from '../../../apps/api-gateway/src/storage/cloudinary-storage.service';
+import { HrController } from '../../../apps/api-gateway/src/controllers/branch/hr.controller';
+import { CloudinaryStorageService } from '../../../apps/api-gateway/src/modules/storage/cloudinary-storage.service';
 import { of } from 'rxjs';
 
 describe('HrController', () => {
@@ -78,28 +78,17 @@ describe('HrController', () => {
     // =========================================================================
     // 2. [Boundary Values] - Giá trị biên, rỗng, 1 phần tử, fallback toàn hệ thống
     // =========================================================================
-    it('T-HR-03: [Boundary Values] Khi chi nhánh chỉ có 1 nhân viên (chính user), tự động fallback truy vấn toàn chuỗi', async () => {
-      // Lượt gọi 1: Chi nhánh BR-001 chỉ có chính user
-      mockKafkaUserClient.send
-        .mockReturnValueOnce(of([{ _id: 'only-me', fullName: 'Chính Tôi', role: 'pharmacist', branchId: 'BR-001' }]))
-        // Lượt gọi 2: Fallback lấy toàn hệ thống
-        .mockReturnValueOnce(
-          of([
-            { _id: 'only-me', fullName: 'Chính Tôi', role: 'pharmacist' },
-            { _id: 'emp-other-branch', fullName: 'DS. Trần Minh Khang', role: 'pharmacist', branchId: 'BR-002' },
-            { _id: 'emp-wh', fullName: 'Ngô Quang Huy', role: 'warehouse', branchId: 'BR-003' },
-          ])
-        );
+    it('T-HR-03: [Boundary Values] Khi chi nhánh chỉ có 1 nhân viên (chính user), KHÔNG fallback lộ nhân sự chi nhánh khác', async () => {
+      mockKafkaUserClient.send.mockReturnValueOnce(
+        of([{ _id: 'only-me', fullName: 'Chính Tôi', role: 'pharmacist', branchId: 'BR-001' }]),
+      );
 
       const req = { user: { sub: 'only-me', branchId: 'BR-001' } };
       const result = await controller.getColleagues(req);
 
-      expect(mockKafkaUserClient.send).toHaveBeenCalledTimes(2);
-      expect(mockKafkaUserClient.send).toHaveBeenNthCalledWith(1, 'user.admin.employee.list', { branchId: 'BR-001' });
-      expect(mockKafkaUserClient.send).toHaveBeenNthCalledWith(2, 'user.admin.employee.list', {});
-      expect(result).toHaveLength(2);
-      expect(result.some((c: any) => c._id === 'only-me')).toBe(false);
-      expect(result[0]._id).toBe('emp-other-branch');
+      expect(mockKafkaUserClient.send).toHaveBeenCalledTimes(1);
+      expect(mockKafkaUserClient.send).toHaveBeenCalledWith('user.admin.employee.list', { branchId: 'BR-001' });
+      expect(result).toEqual([]);
     });
 
     it('T-HR-04: [Boundary Values] Khi user không có branchId (null/undefined), gọi trực tiếp toàn chuỗi', async () => {

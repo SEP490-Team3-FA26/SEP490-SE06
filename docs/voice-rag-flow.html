@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Luồng Voice + RAG &amp; TTS — WDP301</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes dashMove {
+      to { stroke-dashoffset: -24; }
+    }
+    .flow-edge-active {
+      stroke-dasharray: 6 6;
+      animation: dashMove 0.7s linear infinite;
+    }
+    .node-card {
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .node-card:hover {
+      transform: translateY(-1px);
+    }
+    .node-active {
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border)]">
+      <div class="space-y-1 min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-semibold tracking-tight">Luồng Voice, RAG &amp; TTS — WDP301</h1>
+          <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] font-medium">UC-70</span>
+        </div>
+        <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
+          Thực tế trong repo là <strong class="text-[var(--foreground)]">STT → RAG → LLM</strong>. Phần <strong class="text-[var(--foreground)]">TTS</strong> hiện chỉ là fallback đọc lại bản ghi ở Frontend.
+        </p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btnSimulate" class="text-xs font-medium px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+          ▶ Mô phỏng luồng
+        </button>
+        <button id="btnReset" class="text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--accent)] transition cursor-pointer hidden">
+          Đặt lại
+        </button>
+      </div>
+    </header>
+
+    <!-- Tab Bar -->
+    <nav class="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--border)]" role="tablist">
+      <button data-tab="pipeline" class="tab-btn text-xs sm:text-sm font-medium px-3.5 py-2 border-b-2 transition cursor-pointer">
+        1. Luồng thực tế (STT → RAG)
+      </button>
+      <button data-tab="scoring" class="tab-btn text-xs sm:text-sm font-medium px-3.5 py-2 border-b-2 transition cursor-pointer">
+        2. Cơ chế chấm điểm RAG Hybrid
+      </button>
+      <button data-tab="tts" class="tab-btn text-xs sm:text-sm font-medium px-3.5 py-2 border-b-2 transition cursor-pointer">
+        3. TTS Fallback &amp; Hướng mở rộng
+      </button>
+    </nav>
+
+    <!-- TAB 1: Pipeline -->
+    <section id="tab-pipeline" class="space-y-4">
+      <!-- Quick legend -->
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--muted-foreground)]">
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-1)]"></span> Frontend</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-2)]"></span> API Gateway</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-3)]"></span> STT &amp; Guardrails</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-4)]"></span> RAG Hybrid (Qdrant + Mongo)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-5)]"></span> LLM &amp; Kiểm kho</span>
+        <span class="ml-auto italic">Bấm vào từng bước để xem file &amp; chi tiết code</span>
+      </div>
+
+      <!-- Flow Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Steps column -->
+        <div class="lg:col-span-7 space-y-2.5" id="pipelineSteps"></div>
+
+        <!-- Detail Inspector column -->
+        <aside class="lg:col-span-5 lg:sticky lg:top-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3" id="stepInspector"></aside>
+      </div>
+
+      <!-- Side path note: /api/ai/transcribe -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div class="space-y-0.5">
+          <div class="font-semibold text-[var(--foreground)]">Nhánh phụ: Live Dictation siêu tốc (không qua RAG)</div>
+          <div class="text-[var(--muted-foreground)]">
+            <code class="text-[var(--code-foreground)]">POST /api/ai/transcribe</code> → gọi thẳng <code class="text-[var(--code-foreground)]">transcribe_audio()</code> khi trình duyệt (Brave, Firefox, Safari) không trả kết quả Web Speech API.
+          </div>
+        </div>
+        <span class="shrink-0 px-2 py-1 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] font-mono">~300–600ms</span>
+      </div>
+    </section>
+
+    <!-- TAB 2: RAG Scoring Simulator -->
+    <section id="tab-scoring" class="hidden space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <!-- Controls -->
+        <div class="md:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+          <div class="space-y-1">
+            <h2 class="text-sm font-semibold">Mô phỏng chấm điểm ứng viên MongoDB</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Dựa trên logic thực tế trong <code class="text-[var(--code-foreground)]">rag_service.py</code> (dòng 459–505).
+            </p>
+          </div>
+
+          <div class="space-y-2.5 text-xs">
+            <label class="flex items-center justify-between gap-3 py-1 border-b border-[var(--border)]">
+              <span>Khớp <strong>tên thuốc</strong> (+35)</span>
+              <input type="checkbox" id="scName" checked class="accent-[var(--primary)]" />
+            </label>
+            <label class="flex items-center justify-between gap-3 py-1 border-b border-[var(--border)]">
+              <span>Khớp <strong>hoạt chất</strong> (+30)</span>
+              <input type="checkbox" id="scActive" checked class="accent-[var(--primary)]" />
+            </label>
+            <label class="flex items-center justify-between gap-3 py-1 border-b border-[var(--border)]">
+              <span>Khớp <strong>chỉ định</strong> (+20)</span>
+              <input type="checkbox" id="scInd" checked class="accent-[var(--primary)]" />
+            </label>
+            <label class="flex items-center justify-between gap-3 py-1 border-b border-[var(--border)]">
+              <span>Khớp <strong>danh mục thuốc</strong> (+15 từ khóa / +20 category)</span>
+              <input type="checkbox" id="scCat" class="accent-[var(--primary)]" />
+            </label>
+
+            <div class="pt-1 space-y-1.5">
+              <div class="font-medium text-[var(--foreground)]">Ngữ cảnh bệnh (preferred_route)</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button data-route="oral" class="route-btn text-xs py-1.5 px-2 rounded-lg border border-[var(--border)] cursor-pointer transition">Nội khoa (oral)</button>
+                <button data-route="topical" class="route-btn text-xs py-1.5 px-2 rounded-lg border border-[var(--border)] cursor-pointer transition">Ngoài da (topical)</button>
+              </div>
+            </div>
+
+            <div class="pt-1 space-y-1.5">
+              <div class="font-medium text-[var(--foreground)]">Dạng bào chế thuốc ứng viên</div>
+              <select id="scForm" class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
+                <option value="oral">Đường uống (viên / gói / siro)</option>
+                <option value="external">Cao dán / dầu xoa / kem bôi</option>
+                <option value="injection">Thuốc tiêm</option>
+              </select>
+            </div>
+
+            <div class="pt-1 space-y-1.5">
+              <div class="font-medium text-[var(--foreground)]">Tồn kho tại chi nhánh (branch_id)</div>
+              <select id="scStock" class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
+                <option value="branch_in">Còn hàng tại chi nhánh (+40)</option>
+                <option value="branch_out">Hết hàng tại chi nhánh (-10)</option>
+                <option value="global_in">Không truyền branch_id, còn kho tổng (+15)</option>
+                <option value="global_out">Không truyền branch_id, hết kho tổng (-5)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Score Output -->
+        <div class="md:col-span-7 space-y-4">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs text-[var(--muted-foreground)]">Tổng điểm Relevance Score</div>
+                <div id="scTotal" class="text-3xl font-bold tabular-nums tracking-tight">0</div>
+              </div>
+              <span id="scBadge" class="text-xs font-medium px-2.5 py-1 rounded-full border"></span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-[var(--accent)] overflow-hidden">
+              <div id="scBar" class="h-full rounded-full transition-all duration-200" style="width: 50%; background: var(--primary);"></div>
+            </div>
+            <div id="scBreakdown" class="space-y-1.5 pt-2 border-t border-[var(--border)] text-xs"></div>
+          </div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+            <h3 class="text-sm font-semibold">Cơ chế trộn kết quả Qdrant + MongoDB</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Hệ thống truy vấn song song cả hai nguồn rồi khử trùng lặp (dedup) theo tên thuốc trước khi đưa <code class="text-[var(--code-foreground)]">top_k = 8</code> kết quả vào LLM:
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] space-y-1">
+                <div class="font-semibold flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[var(--chart-4)]"></span> Qdrant Vector DB
+                </div>
+                <ul class="text-[var(--muted-foreground)] space-y-0.5 list-disc list-inside">
+                  <li>Collection: <code class="text-[var(--code-foreground)]">medical_knowledge</code></li>
+                  <li>Cohere <code class="text-[var(--code-foreground)]">embed-multilingual-light-v3.0</code> (384d)</li>
+                  <li><code class="text-[var(--code-foreground)]">score_threshold = 0.35</code>, lấy <code class="text-[var(--code-foreground)]">max(top_k*3, 24)</code></li>
+                  <li>Lọc thuốc kê đơn/sai chuyên khoa qua <code class="text-[var(--code-foreground)]">is_inappropriate_otc_hit()</code></li>
+                </ul>
+              </div>
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] space-y-1">
+                <div class="font-semibold flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[var(--chart-5)]"></span> MongoDB Atlas (ưu tiên kho)
+                </div>
+                <ul class="text-[var(--muted-foreground)] space-y-0.5 list-disc list-inside">
+                  <li>Giữ tối thiểu <code class="text-[var(--code-foreground)]">max(2, top_k // 2)</code> slot (4/8)</li>
+                  <li>Gắn nhãn <code class="text-[var(--code-foreground)]">[CÒN HÀNG]</code> / <code class="text-[var(--code-foreground)]">[HẾT HÀNG]</code> theo <code class="text-[var(--code-foreground)]">branch_id</code></li>
+                  <li>Nạp thêm thuốc còn hàng tại chi nhánh vào tập ứng viên</li>
+                  <li>Nếu 1 nguồn thiếu → bù từ nguồn còn lại đủ <code class="text-[var(--code-foreground)]">top_k</code></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TTS Fallback & Extension -->
+    <section id="tab-tts" class="hidden space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- Current -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Hiện trạng TTS trong code</h2>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">Chỉ là Fallback</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            Trong <code class="text-[var(--code-foreground)]">frontend/src/hooks/useVoiceConsultationHistory.ts</code>, TTS <strong>chưa nối với đầu ra RAG</strong> mà chỉ phục vụ nghe lại bản ghi âm lịch sử.
+          </p>
+
+          <div class="space-y-2 text-xs">
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium">1. Dược sĩ bấm phát bản ghi</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">Kiểm tra <code class="text-[var(--code-foreground)]">record.audioUrl</code> (URL đã được Gateway ký lại).</div>
+            </div>
+            <div class="text-center text-[var(--muted-foreground)]">↓</div>
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium">2. Phát file ghi âm gốc</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5"><code class="text-[var(--code-foreground)]">new Audio(playbackUrl).play()</code></div>
+            </div>
+            <div class="text-center text-[var(--muted-foreground)]">↓ <span class="italic">chỉ khi thiếu file hoặc lỗi play()</span></div>
+            <div class="p-3 rounded-lg border border-[var(--warning)] bg-[var(--background)]">
+              <div class="font-medium">3. Fallback Web Speech Synthesis</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">
+                <code class="text-[var(--code-foreground)]">SpeechSynthesisUtterance(record.transcription)</code><br/>
+                Cấu hình: <code class="text-[var(--code-foreground)]">lang='vi-VN'</code>, <code class="text-[var(--code-foreground)]">rate=0.95</code>, ưu tiên voice chứa <code class="text-[var(--code-foreground)]">'vi'</code>.
+              </div>
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs text-[var(--muted-foreground)]">
+            <strong class="text-[var(--foreground)]">Kiểm chứng dependency:</strong> <code class="text-[var(--code-foreground)]">backend/apps/ai-service/requirements.txt</code> hiện <strong>không cài</strong> thư viện TTS backend (<code class="text-[var(--code-foreground)]">gTTS</code>, <code class="text-[var(--code-foreground)]">edge-tts</code>, <code class="text-[var(--code-foreground)]">pyttsx3</code>, ElevenLabs...).
+          </div>
+        </div>
+
+        <!-- Proposed Extension -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Nếu mở rộng thật: RAG → TTS</h2>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--primary)] text-[var(--primary)]">Đề xuất tích hợp</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            Chèn thêm 2 bước nhỏ ngay sau <code class="text-[var(--code-foreground)]">generate_prescription()</code> để đọc gợi ý thuốc và cảnh báo an toàn cho người dùng:
+          </p>
+
+          <div class="space-y-2 text-xs">
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium">1. Đầu ra từ RAG + LLM</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">JSON gợi ý gồm <code class="text-[var(--code-foreground)]">recommended_drugs</code>, <code class="text-[var(--code-foreground)]">dosage</code>, <code class="text-[var(--code-foreground)]">warnings</code>.</div>
+            </div>
+            <div class="text-center text-[var(--muted-foreground)]">↓</div>
+            <div class="p-3 rounded-lg border border-[var(--primary)] bg-[var(--background)]">
+              <div class="font-medium">2. Chuẩn hóa văn bản (TTS Normalization)</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">
+                Lọc ký tự Markdown, đổi ký hiệu sang câu đọc tự nhiên tiếng Việt (vd: <code class="text-[var(--code-foreground)]">500mg</code> → <em>"500 mi-li-gam"</em>, <code class="text-[var(--code-foreground)]">2v/ngày</code> → <em>"2 viên mỗi ngày"</em>) và rút gọn cảnh báo quan trọng.
+              </div>
+            </div>
+            <div class="text-center text-[var(--muted-foreground)]">↓</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="font-semibold">Cách A — Nhẹ (Client)</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">Dùng thẳng <code class="text-[var(--code-foreground)]">window.speechSynthesis</code>. Miễn phí, nhanh, nhưng giọng phụ thuộc OS/trình duyệt.</div>
+              </div>
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="font-semibold">Cách B — Đồng nhất (Backend)</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">Thêm service TTS ở <code class="text-[var(--code-foreground)]">ai-service</code> (stream MP3 hoặc trả <code class="text-[var(--code-foreground)]">audioUrl</code>). Giọng tự nhiên trên mọi thiết bị.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs text-[var(--muted-foreground)]">
+            <strong class="text-[var(--foreground)]">Lưu ý y tế:</strong> Luôn gắn câu nhắc kiểm duyệt của dược sĩ thật và không tự đọc tên thuốc kê đơn khi rơi vào case chặn của guardrails.
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const STEPS = [
+      {
+        id: 'fe',
+        num: '01',
+        layer: 'Frontend',
+        color: 'var(--chart-1)',
+        title: 'Thu âm Hybrid (Web Speech + MediaRecorder)',
+        subtitle: 'Chạy song song chữ thời gian thực & ghi file audio',
+        file: 'frontend/src/hooks/useVoiceInput.ts',
+        symbols: ['useVoiceInput', 'startListening', 'transcribeAudioViaBackend'],
+        io: {
+          input: 'Microphone stream (WebM/Opus, MP4, OGG)',
+          output: 'Audio Blob (> 500 bytes) + live transcript (nếu có)'
+        },
+        details: [
+          'Nếu trình duyệt hỗ trợ SpeechRecognition (Chrome/Edge), chữ chạy trực tiếp ngay khi nói.',
+          'MediaRecorder luôn ghi âm song song từng chunk 200ms để dự phòng cho Brave, Firefox, Safari hoặc khi mạng chặn Web Speech.',
+          'Khi bấm dừng mà không có kết quả Web Speech, tự động gửi blob sang backend bóc tách bằng Whisper.'
+        ],
+        latency: 'Real-time / upload blob'
+      },
+      {
+        id: 'gw',
+        num: '02',
+        layer: 'API Gateway',
+        color: 'var(--chart-2)',
+        title: 'Xác thực, lưu audio & chuyển tiếp nội bộ',
+        subtitle: 'POST /api/ai/voice-consult → AI Service',
+        file: 'backend/apps/api-gateway/src/ai-clinical/ai-clinical.service.ts',
+        symbols: ['recordVoiceConsultation', 'processVoiceConsultation'],
+        io: {
+          input: 'multipart/form-data (audio ≤ 25MB, branch_id)',
+          output: 'POST /api/prescription + X-Internal-Token'
+        },
+        details: [
+          'Controller kiểm tra RBAC (@Roles pharmacist, admin), MIME type âm thanh hợp lệ và trần dung lượng 25MB.',
+          'Lưu file âm thanh lên storage lấy audioUrl trước khi gọi sang ai-service qua mạng nội bộ.',
+          'Nhận kết quả AI về và lưu consultRecordModel để dược sĩ nghe lại, duyệt và đối soát GPP.'
+        ],
+        latency: '~50–150ms overhead'
+      },
+      {
+        id: 'stt',
+        num: '03',
+        layer: 'STT',
+        color: 'var(--chart-3)',
+        title: 'STT đa tầng & Hậu xử lý tiếng Việt',
+        subtitle: 'Groq Whisper Large v3 → Fallback Gemini Audio',
+        file: 'backend/apps/ai-service/services/stt_service.py',
+        symbols: ['transcribe_audio', '_transcribe_with_gemini', 'post_process_stt_text'],
+        io: {
+          input: 'Audio bytes (bỏ qua nếu < 500 bytes)',
+          output: 'transcribed_text đã làm sạch'
+        },
+        details: [
+          'Tầng 1: Groq whisper-large-v3 (language="vi", temperature=0) kèm prompt ngữ cảnh triệu chứng & tên thuốc VN.',
+          'Tầng 2 (fallback): Google Gemini Multimodal (gemini-3-flash-preview → 3.1-flash-lite-preview → flash-latest).',
+          'Hậu xử lý: lọc ảo giác Whisper ("dấu chấm", "cảm ơn đã xem"...), sửa lỗi đồng âm ("ho đồm" → "ho đờm") và chuẩn hóa phiên âm tên thuốc.'
+        ],
+        latency: '~300–900ms'
+      },
+      {
+        id: 'guard',
+        num: '04',
+        layer: 'Guardrails',
+        color: 'var(--chart-3)',
+        title: 'Safety Guardrails & Chuẩn hóa truy vấn',
+        subtitle: 'Chặn cấp cứu Red-Flag, prompt injection, tạp âm',
+        file: 'backend/apps/ai-service/routers/prescription.py',
+        symbols: ['check_safety_guardrails', 'normalize_transcript_for_retrieval'],
+        io: {
+          input: 'transcribed_text',
+          output: 'rag_query sạch hoặc dừng sớm kèm cảnh báo'
+        },
+        details: [
+          'Nếu câu nói chứa dấu hiệu cấp cứu (Red-Flag), prompt injection hoặc chỉ là tạp âm → trả kết quả cảnh báo ngay, bỏ qua RAG.',
+          'Ghi nhận guardrail_triggered để frontend/dược sĩ thấy rõ lý do AI không tự gợi ý thuốc.',
+          'Chuẩn hóa lại transcript (normalize_transcript_for_retrieval) trước khi đưa vào RAG để tăng độ khớp từ khóa & vector.'
+        ],
+        latency: '~50–250ms'
+      },
+      {
+        id: 'rag',
+        num: '05',
+        layer: 'RAG Hybrid',
+        color: 'var(--chart-4)',
+        title: 'RAG Hybrid có nhận thức tồn kho chi nhánh',
+        subtitle: 'LLM Intent + Qdrant Vector + MongoDB Scoring',
+        file: 'backend/apps/ai-service/services/rag_service.py',
+        symbols: ['extract_clinical_intent_ai', 'retrieve_medical_context', 'is_inappropriate_otc_hit'],
+        io: {
+          input: 'rag_query, top_k=8, branch_id',
+          output: 'Ngữ cảnh y tế dạng text đã gắn nhãn tồn kho'
+        },
+        details: [
+          'AI phân tích intent lâm sàng (symptoms, categories, active_ingredients, preferred_route, penalize_external); có fallback tách từ khi mất LLM.',
+          'Qdrant (collection medical_knowledge): embedding Cohere embed-multilingual-light-v3.0 (384 chiều), threshold 0.35, lọc thuốc chuyên khoa/kê đơn.',
+          'MongoDB Atlas: chấm điểm đường uống vs cao dán/tiêm và ưu tiên thuốc còn hàng tại branch_id, sau đó merge/dedup giữ tối thiểu max(2, top_k // 2) slot MongoDB.'
+        ],
+        latency: '~400–1200ms'
+      },
+      {
+        id: 'llm',
+        num: '06',
+        layer: 'LLM',
+        color: 'var(--chart-5)',
+        title: 'LLM sinh gợi ý thuốc có cấu trúc',
+        subtitle: 'Bám sát context từ RAG để giảm hallucination',
+        file: 'backend/apps/ai-service/services/llm_service.py',
+        symbols: ['generate_prescription', 'call_llm_json'],
+        io: {
+          input: 'rag_query + context (Qdrant & MongoDB)',
+          output: 'JSON prescription (recommended_drugs, dosage, warnings)'
+        },
+        details: [
+          'Nhận context chứa hoạt chất, dạng bào chế, chỉ định, liều dùng, chống chỉ định và tình trạng kho chi nhánh.',
+          'Ép trả về JSON cấu trúc chuẩn để UI hiển thị trực tiếp và dược sĩ dễ chỉnh sửa.',
+          'Tự động fallback giữa các provider LLM khi gặp lỗi mạng hoặc hết quota.'
+        ],
+        latency: '~800–2000ms'
+      },
+      {
+        id: 'db',
+        num: '07',
+        layer: 'Kiểm kho',
+        color: 'var(--chart-5)',
+        title: 'Đối chiếu tồn kho vật lý & Dược sĩ duyệt',
+        subtitle: 'validate_drugs_in_inventory → lưu lịch sử tư vấn',
+        file: 'backend/apps/ai-service/routers/prescription.py',
+        symbols: ['validate_drugs_in_inventory'],
+        io: {
+          input: 'Danh sách tên thuốc LLM gợi ý + branch_id',
+          output: 'inventory_status (available / unavailable) + response JSON'
+        },
+        details: [
+          'Xác minh lại số lượng tồn thực tế của từng thuốc tại chi nhánh trước khi trả về Gateway.',
+          'API Gateway lưu consultRecordModel kèm transcribed_text, audioUrl, gợi ý AI ban đầu.',
+          'Mọi gợi ý chỉ mang tính tham khảo — bắt buộc dược sĩ thật kiểm tra và xác nhận quyết định cuối cùng.'
+        ],
+        latency: '~50–200ms'
+      }
+    ];
+
+    let selectedId = STEPS[0].id;
+    let simTimer = null;
+
+    const stepsContainer = document.getElementById('pipelineSteps');
+    const inspector = document.getElementById('stepInspector');
+    const btnSimulate = document.getElementById('btnSimulate');
+    const btnReset = document.getElementById('btnReset');
+
+    function renderSteps() {
+      stepsContainer.innerHTML = STEPS.map((s, idx) => {
+        const isActive = s.id === selectedId;
+        const connector = idx < STEPS.length - 1
+          ? `<div class="flex justify-center py-0.5">
+               <svg width="24" height="16" viewBox="0 0 24 16" aria-hidden="true">
+                 <line x1="12" y1="0" x2="12" y2="12" stroke="${isActive ? 'var(--primary)' : 'var(--border)'}" stroke-width="2" class="${isActive ? 'flow-edge-active' : ''}" />
+                 <polygon points="7,10 17,10 12,16" fill="${isActive ? 'var(--primary)' : 'var(--muted-foreground)'}" opacity="${isActive ? '1' : '0.45'}" />
+               </svg>
+             </div>`
+          : '';
+        return `
+          <div>
+            <button data-step="${s.id}" class="node-card w-full text-left p-3.5 rounded-xl border bg-[var(--card)] border-[var(--border)] cursor-pointer flex items-start gap-3 ${isActive ? 'node-active' : ''}">
+              <div class="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold font-mono border border-[var(--border)]" style="background: color-mix(in srgb, ${s.color} 15%, transparent); color: var(--foreground);">
+                ${s.num}
+              </div>
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs font-semibold" style="color: ${s.color};">${s.layer}</span>
+                  <span class="text-xs font-mono text-[var(--muted-foreground)]">${s.latency}</span>
+                </div>
+                <div class="text-sm font-semibold text-[var(--foreground)]">${s.title}</div>
+                <div class="text-xs text-[var(--muted-foreground)]">${s.subtitle}</div>
+              </div>
+            </button>
+            ${connector}
+          </div>
+        `;
+      }).join('');
+
+      stepsContainer.querySelectorAll('[data-step]').forEach((el) => {
+        el.addEventListener('click', () => {
+          stopSim();
+          selectedId = el.getAttribute('data-step');
+          renderSteps();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderInspector() {
+      const s = STEPS.find((item) => item.id === selectedId) || STEPS[0];
+      inspector.innerHTML = `
+        <div class="flex items-start justify-between gap-2 pb-3 border-b border-[var(--border)]">
+          <div class="space-y-1 min-w-0">
+            <div class="text-xs font-semibold" style="color: ${s.color};">BƯỚC ${s.num} · ${s.layer.toUpperCase()}</div>
+            <h2 class="text-base font-semibold leading-snug">${s.title}</h2>
+          </div>
+          <span class="shrink-0 text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] text-[var(--muted-foreground)]">${s.latency}</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">File nguồn</div>
+          <div class="text-xs font-mono break-all px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--code-foreground)]">${s.file}</div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">Hàm chính</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${s.symbols.map((sym) => `<code class="text-xs px-2 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--code-foreground)]">${sym}()</code>`).join('')}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2 text-xs">
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="font-semibold text-[var(--muted-foreground)] mb-0.5">Đầu vào (Input)</div>
+            <div>${s.io.input}</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="font-semibold text-[var(--muted-foreground)] mb-0.5">Đầu ra (Output)</div>
+            <div>${s.io.output}</div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">Cơ chế xử lý chi tiết</div>
+          <ul class="text-xs space-y-1.5 text-[var(--foreground)] list-disc list-inside leading-relaxed">
+            ${s.details.map((d) => `<li>${d}</li>`).join('')}
+          </ul>
+        </div>
+      `;
+    }
+
+    function stopSim() {
+      if (simTimer) {
+        clearInterval(simTimer);
+        simTimer = null;
+      }
+      btnSimulate.textContent = '▶ Mô phỏng luồng';
+    }
+
+    btnSimulate.addEventListener('click', () => {
+      if (simTimer) {
+        stopSim();
+        return;
+      }
+      let idx = 0;
+      selectedId = STEPS[0].id;
+      renderSteps();
+      renderInspector();
+      btnSimulate.textContent = '⏸ Tạm dừng';
+      btnReset.classList.remove('hidden');
+
+      simTimer = setInterval(() => {
+        idx += 1;
+        if (idx >= STEPS.length) {
+          stopSim();
+          return;
+        }
+        selectedId = STEPS[idx].id;
+        renderSteps();
+        renderInspector();
+      }, 1100);
+    });
+
+    btnReset.addEventListener('click', () => {
+      stopSim();
+      selectedId = STEPS[0].id;
+      btnReset.classList.add('hidden');
+      renderSteps();
+      renderInspector();
+    });
+
+    // Tabs
+    const tabButtons = document.querySelectorAll('.tab-btn');
+    const tabSections = {
+      pipeline: document.getElementById('tab-pipeline'),
+      scoring: document.getElementById('tab-scoring'),
+      tts: document.getElementById('tab-tts')
+    };
+
+    function activateTab(tabKey) {
+      tabButtons.forEach((btn) => {
+        const active = btn.getAttribute('data-tab') === tabKey;
+        btn.style.borderBottomColor = active ? 'var(--primary)' : 'transparent';
+        btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
+      });
+      Object.entries(tabSections).forEach(([k, el]) => {
+        el.classList.toggle('hidden', k !== tabKey);
+      });
+    }
+
+    tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => activateTab(btn.getAttribute('data-tab')));
+    });
+
+    // RAG Scoring Simulator
+    let selectedRoute = 'oral';
+    const routeBtns = document.querySelectorAll('.route-btn');
+    const scName = document.getElementById('scName');
+    const scActive = document.getElementById('scActive');
+    const scInd = document.getElementById('scInd');
+    const scCat = document.getElementById('scCat');
+    const scForm = document.getElementById('scForm');
+    const scStock = document.getElementById('scStock');
+    const scTotal = document.getElementById('scTotal');
+    const scBadge = document.getElementById('scBadge');
+    const scBar = document.getElementById('scBar');
+    const scBreakdown = document.getElementById('scBreakdown');
+
+    function updateRouteButtons() {
+      routeBtns.forEach((btn) => {
+        const isOn = btn.getAttribute('data-route') === selectedRoute;
+        btn.style.borderColor = isOn ? 'var(--primary)' : 'var(--border)';
+        btn.style.background = isOn ? 'color-mix(in srgb, var(--primary) 15%, transparent)' : 'var(--background)';
+        btn.style.fontWeight = isOn ? '600' : '400';
+      });
+    }
+
+    function calcScore() {
+      const items = [];
+      let total = 0;
+
+      if (scName.checked) { total += 35; items.push(['Khớp tên thuốc', 35]); }
+      if (scActive.checked) { total += 30; items.push(['Khớp hoạt chất', 30]); }
+      if (scInd.checked) { total += 20; items.push(['Khớp chỉ định', 20]); }
+      if (scCat.checked) { total += 35; items.push(['Khớp danh mục (từ khóa +15, category +20)', 35]); }
+
+      const form = scForm.value;
+      if (selectedRoute === 'oral') {
+        if (form === 'oral') { total += 50; items.push(['Đường uống phù hợp bệnh nội khoa', 50]); }
+        if (form === 'external') { total -= 100; items.push(['Phạt cao dán/dầu xoa cho bệnh nội khoa', -100]); }
+        if (form === 'injection') { total -= 80; items.push(['Phạt thuốc tiêm cho tư vấn bán lẻ OTC', -80]); }
+      } else {
+        if (form === 'external') { total += 50; items.push(['Thuốc ngoài da phù hợp ngữ cảnh topical', 50]); }
+        if (form === 'oral') { total += 10; items.push(['Đường uống bổ trợ', 10]); }
+      }
+
+      const stock = scStock.value;
+      if (stock === 'branch_in') { total += 40; items.push(['Còn hàng tại chi nhánh (branch_id)', 40]); }
+      if (stock === 'branch_out') { total -= 10; items.push(['Hết hàng tại chi nhánh', -10]); }
+      if (stock === 'global_in') { total += 15; items.push(['Còn hàng tổng (chưa lọc chi nhánh)', 15]); }
+      if (stock === 'global_out') { total -= 5; items.push(['Tạm hết hàng tổng', -5]); }
+
+      scTotal.textContent = total > 0 ? `+${total}` : `${total}`;
+      const pct = Math.max(4, Math.min(100, ((total + 110) / 320) * 100));
+      scBar.style.width = `${pct}%`;
+
+      if (total >= 120) {
+        scBadge.textContent = 'Ưu tiên cao (Top context)';
+        scBadge.style.borderColor = 'var(--success)';
+        scBadge.style.color = 'var(--success)';
+        scBar.style.background = 'var(--success)';
+      } else if (total >= 40) {
+        scBadge.textContent = 'Cân nhắc đưa vào context';
+        scBadge.style.borderColor = 'var(--warning)';
+        scBadge.style.color = 'var(--warning)';
+        scBar.style.background = 'var(--warning)';
+      } else {
+        scBadge.textContent = 'Bị đẩy xuống / Loại khỏi Top-K';
+        scBadge.style.borderColor = 'var(--error)';
+        scBadge.style.color = 'var(--error)';
+        scBar.style.background = 'var(--error)';
+      }
+
+      scBreakdown.innerHTML = items.length
+        ? items.map(([label, val]) => `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[var(--muted-foreground)]">${label}</span>
+              <span class="font-mono font-semibold" style="color: ${val >= 0 ? 'var(--success)' : 'var(--error)'};">${val > 0 ? '+' + val : val}</span>
+            </div>
+          `).join('')
+        : '<div class="text-[var(--muted-foreground)] italic">Chưa chọn điều kiện cộng điểm nào.</div>';
+    }
+
+    routeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedRoute = btn.getAttribute('data-route');
+        updateRouteButtons();
+        calcScore();
+      });
+    });
+
+    [scName, scActive, scInd, scCat, scForm, scStock].forEach((el) => {
+      el.addEventListener('change', calcScore);
+    });
+
+    // Init
+    activateTab('pipeline');
+    renderSteps();
+    renderInspector();
+    updateRouteButtons();
+    calcScore();
+  </script>
+</body>
+</html>

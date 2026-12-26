@@ -3,11 +3,11 @@
 
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
-import { ProductReviewController } from '../../../apps/api-gateway/src/controllers/product-review.controller';
+import { ProductReviewController } from '../../../apps/api-gateway/src/controllers/customer/product-review.controller';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { BadRequestException } from '@nestjs/common';
-import * as kafkaHelper from '../../../apps/api-gateway/src/common/kafka.helper';
-import { CloudinaryStorageService } from '../../../apps/api-gateway/src/storage/cloudinary-storage.service';
+import * as kafkaHelper from '../../../apps/api-gateway/src/utils/kafka.helper';
+import { CloudinaryStorageService } from '../../../apps/api-gateway/src/modules/storage/cloudinary-storage.service';
 
 describe('ProductReviewController (API Gateway)', () => {
   let controller: ProductReviewController;

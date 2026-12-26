@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
-import { MetricsMiddleware } from '../../../apps/api-gateway/src/metrics/metrics.middleware';
-import { MetricsService } from '../../../apps/api-gateway/src/metrics/metrics.service';
+import { MetricsMiddleware } from '../../../apps/api-gateway/src/modules/metrics/metrics.middleware';
+import { MetricsService } from '../../../apps/api-gateway/src/modules/metrics/metrics.service';
 
 // Lớp giả lập Response hỗ trợ sự kiện finish của Express
 class MockResponse extends EventEmitter {

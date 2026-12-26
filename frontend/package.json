@@ -18,11 +18,13 @@
     "@react-three/drei": "^10.7.8",
     "@react-three/fiber": "^9.7.0",
     "@tailwindcss/vite": "^4.1.14",
+    "@types/dompurify": "^3.0.5",
     "@types/leaflet": "^1.9.21",
     "@vitejs/plugin-react": "^5.0.4",
     "@zxing/library": "^0.21.3",
     "axios": "^1.18.0",
     "clsx": "^2.1.1",
+    "dompurify": "^3.5.2",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "gsap": "^3.15.0",
@@ -56,13 +58,13 @@
     "vite": "^6.2.3"
   },
   "optionalDependencies": {
-    "@esbuild/linux-x64": "^0.25.0",
     "@esbuild/linux-arm64": "^0.25.0",
-    "@rollup/rollup-linux-x64-musl": "^4.62.2",
+    "@esbuild/linux-x64": "^0.25.0",
     "@rollup/rollup-linux-x64-gnu": "^4.62.2",
-    "lightningcss-linux-x64-musl": "^1.33.0",
-    "lightningcss-linux-arm64-musl": "^1.33.0",
+    "@rollup/rollup-linux-x64-musl": "^4.62.2",
+    "@tailwindcss/oxide-linux-arm64-musl": "^4.3.1",
     "@tailwindcss/oxide-linux-x64-musl": "^4.3.1",
-    "@tailwindcss/oxide-linux-arm64-musl": "^4.3.1"
+    "lightningcss-linux-arm64-musl": "^1.33.0",
+    "lightningcss-linux-x64-musl": "^1.33.0"
   }
 }

@@ -5,56 +5,56 @@ import { PassportModule } from "@nestjs/passport";
 import { JwtModule } from "@nestjs/jwt";
 import { ClientsModule, Transport, ClientKafka } from "@nestjs/microservices";
 import { MongooseModule } from "@nestjs/mongoose";
-import { SupplierController } from "./controllers/supplier.controller";
-import { PurchaseRequisitionController } from "./controllers/purchase-requisition.controller";
-import { PurchaseOrderController } from "./controllers/purchase-order.controller";
-import { GoodsReceiptController } from "./controllers/goods-receipt.controller";
-import { InventoryTransactionController } from "./controllers/inventory-transaction.controller";
-import { PrescriptionController } from "./controllers/prescription.controller";
-import { SalesController } from "./controllers/sales.controller";
-import { UserController } from "./controllers/user.controller";
-import { MedicineController } from "./controllers/medicine.controller";
-import { AuthController } from "./controllers/auth.controller";
-import { OrderController } from "./controllers/order.controller";
-import { VoucherController } from "./controllers/voucher.controller";
-import { BranchController } from "./controllers/branch.controller";
-import { PricingGatewayController } from "./controllers/pricing.controller";
-import { MediaController } from "./storage/media.controller";
-import { InventoryCheckController } from "./controllers/inventory-check.controller";
-import { SupplierCreditController } from "./controllers/supplier-credit.controller";
-import { StockTransferController } from "./controllers/stock-transfer.controller";
-import { AdminEmployeeController } from "./controllers/admin-employee.controller";
-import { ReportController } from "./controllers/report.controller";
-import { FinanceController } from "./controllers/finance.controller";
-import { SensorController } from "./controllers/sensor.controller";
-import { HrController } from "./controllers/hr.controller";
-import { RfqController } from "./controllers/rfq.controller";
-import { RfqPortalController } from "./controllers/rfq-portal.controller";
-import { MarketingCampaignController } from "./controllers/marketing-campaign.controller";
-import { RecommendationController } from "./controllers/recommendation.controller";
-import { EmailNewsletterController } from "./controllers/email-newsletter.controller";
-import { DispatchOrderController } from "./controllers/dispatch-order.controller";
-import { ToteController } from "./controllers/tote.controller";
-import { ImageProxyController } from "./controllers/image-proxy.controller";
-import { subscribeToKafkaTopics } from "./common/kafka.helper";
+import { SupplierController } from "./controllers/warehouse/supplier.controller";
+import { PurchaseRequisitionController } from "./controllers/warehouse/purchase-requisition.controller";
+import { PurchaseOrderController } from "./controllers/warehouse/purchase-order.controller";
+import { GoodsReceiptController } from "./controllers/warehouse/goods-receipt.controller";
+import { InventoryTransactionController } from "./controllers/warehouse/inventory-transaction.controller";
+import { PrescriptionController } from "./controllers/customer/prescription.controller";
+import { SalesController } from "./controllers/pharmacist/sales.controller";
+import { UserController } from "./controllers/customer/user.controller";
+import { MedicineController } from "./controllers/warehouse/medicine.controller";
+import { AuthController } from "./controllers/public/auth.controller";
+import { OrderController } from "./controllers/customer/order.controller";
+import { VoucherController } from "./controllers/admin-director/voucher.controller";
+import { BranchController } from "./controllers/branch/branch.controller";
+import { PricingGatewayController } from "./controllers/branch/pricing.controller";
+import { MediaController } from "./modules/storage/media.controller";
+import { InventoryCheckController } from "./controllers/warehouse/inventory-check.controller";
+import { SupplierCreditController } from "./controllers/warehouse/supplier-credit.controller";
+import { StockTransferController } from "./controllers/warehouse/stock-transfer.controller";
+import { AdminEmployeeController } from "./controllers/admin-director/admin-employee.controller";
+import { ReportController } from "./controllers/admin-director/report.controller";
+import { FinanceController } from "./controllers/admin-director/finance.controller";
+import { SensorController } from "./controllers/warehouse/sensor.controller";
+import { HrController } from "./controllers/branch/hr.controller";
+import { RfqController } from "./controllers/warehouse/rfq.controller";
+import { RfqPortalController } from "./controllers/public/rfq-portal.controller";
+import { MarketingCampaignController } from "./controllers/admin-director/marketing-campaign.controller";
+import { RecommendationController } from "./controllers/customer/recommendation.controller";
+import { EmailNewsletterController } from "./controllers/public/email-newsletter.controller";
+import { DispatchOrderController } from "./controllers/warehouse/dispatch-order.controller";
+import { ToteController } from "./controllers/warehouse/tote.controller";
+import { ImageProxyController } from "./controllers/public/image-proxy.controller";
+import { subscribeToKafkaTopics } from "./utils/kafka.helper";
 
-import { FeedbackController } from "./controllers/feedback.controller";
-import { ProductReviewController } from "./controllers/product-review.controller";
-import { JwtAuthGuard } from "./guards/jwt-auth.guard";
-import { JwtStrategy } from "./strategies/jwt.strategy";
-import { GoogleStrategy } from "./strategies/google.strategy";
-import { S3StorageService } from "./storage/s3-storage.service";
-import { CloudinaryStorageService } from "./storage/cloudinary-storage.service";
-import { ReportService } from "./services/report.service";
-import { WebsocketModule } from "./websocket/websocket.module";
-import { NotificationModule } from "./notification/notification.module";
-import { AiClinicalModule } from "./ai-clinical/ai-clinical.module";
+import { FeedbackController } from "./controllers/customer/feedback.controller";
+import { ProductReviewController } from "./controllers/customer/product-review.controller";
+import { JwtAuthGuard } from "./core/guards/jwt-auth.guard";
+import { JwtStrategy } from "./core/strategies/jwt.strategy";
+import { GoogleStrategy } from "./core/strategies/google.strategy";
+import { S3StorageService } from "./modules/storage/s3-storage.service";
+import { CloudinaryStorageService } from "./modules/storage/cloudinary-storage.service";
+import { ReportService } from "./utils/report.service";
+import { WebsocketModule } from "./modules/websocket/websocket.module";
+import { NotificationModule } from "./modules/notification/notification.module";
+import { AiClinicalModule } from "./modules/ai-clinical/ai-clinical.module";
 import { APP_INTERCEPTOR } from "@nestjs/core";
-import { AuditLogInterceptor } from "./interceptors/audit-log.interceptor";
-import { RedactionService } from "./services/redaction.service";
-import { AuditFallbackProcessor } from "./processors/audit-fallback.processor";
-import { RedisModule } from "./redis/redis.module";
-import { MetricsModule } from "./metrics/metrics.module";
+import { AuditLogInterceptor } from "./core/interceptors/audit-log.interceptor";
+import { RedactionService } from "./utils/redaction.service";
+import { AuditFallbackProcessor } from "./core/processors/audit-fallback.processor";
+import { RedisModule } from "./modules/redis/redis.module";
+import { MetricsModule } from "./modules/metrics/metrics.module";
 
 import { randomUUID } from "crypto";
 
@@ -90,15 +90,20 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
     // JWT Module — cần để JwtStrategy có thể verify token
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: (config: ConfigService) => ({
-        secret:
-          process.env.JWT_SECRET ||
-          config.get<string>("JWT_SECRET") ||
-          "wdp301-super-secret-key-change-in-production",
-        signOptions: {
-          expiresIn: config.get<string>("JWT_EXPIRES_IN", "3600s"),
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        const secret = process.env.JWT_SECRET || config.get<string>("JWT_SECRET");
+        if (!secret) {
+          throw new Error("Thiếu biến môi trường bắt buộc JWT_SECRET cho api-gateway");
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: config.get<string>("JWT_EXPIRES_IN", "3600s"),
+            issuer: config.get<string>("JWT_ISSUER", "wdp301-auth"),
+            audience: config.get<string>("JWT_AUDIENCE", "wdp301-api"),
+          },
+        };
+      },
       inject: [ConfigService],
     }),
 
@@ -318,6 +323,7 @@ export class AppGatewayModule implements OnModuleInit {
       "inventory.transactions.list",
       "inventory.prescription.get",
       "inventory.prescription.get_by_code",
+      "inventory.medicine.allergy_check",
       "inventory.prescription.list",
       "inventory.sales.create",
       "inventory.sales.list",
@@ -496,7 +502,7 @@ export class AppGatewayModule implements OnModuleInit {
       "auth.resend.verification",
     ];
 
-    const { ensureKafkaTopicsExist, connectKafkaClient } = require("./common/kafka.helper");
+    const { ensureKafkaTopicsExist, connectKafkaClient } = require("./utils/kafka.helper");
     const allTopics = [
       ...inventoryTopics,
       ...supplierTopics,
