@@ -16,6 +16,10 @@ import viShop from './locales/vi/shop.json';
 import enShop from './locales/en/shop.json';
 import viProduct from './locales/vi/product.json';
 import enProduct from './locales/en/product.json';
+import viCart from './locales/vi/cart.json';
+import enCart from './locales/en/cart.json';
+import viCheckout from './locales/vi/checkout.json';
+import enCheckout from './locales/en/checkout.json';
 import { SupportedLng } from './format';
 
 export const LANGUAGE_STORAGE_KEY = 'i18nextLng';
@@ -51,12 +55,16 @@ export const resources = {
     landing: viLanding,
     shop: viShop,
     product: viProduct,
+    cart: viCart,
+    checkout: viCheckout,
   },
   en: {
     common: enCommon,
     landing: enLanding,
     shop: enShop,
     product: enProduct,
+    cart: enCart,
+    checkout: enCheckout,
   },
 } as const;
 
@@ -78,7 +86,7 @@ i18n
   .init({
     resources,
     defaultNS,
-    ns: ['common', 'landing', 'shop', 'product'],
+    ns: ['common', 'landing', 'shop', 'product', 'cart', 'checkout'],
     supportedLngs: ['vi', 'en'],
     fallbackLng: 'vi',
     load: 'languageOnly',

@@ -1,0 +1,128 @@
+{
+  "qr": {
+    "generating": "Đang tạo mã QR..."
+  },
+  "alert": {
+    "defaultTitle": "Thông báo",
+    "ok": "Đồng ý",
+    "rxBlockedTitle": "Chặn thanh toán thuốc kê đơn",
+    "rxBlockedMessage": "Đơn hàng chứa thuốc kê đơn ({{names}}). Theo quy định Bộ Y Tế, thuốc kê đơn không được phép bán trực tuyến. Quý khách vui lòng quay lại giỏ hàng để bỏ thuốc kê đơn hoặc mua trực tiếp tại quầy thuốc!",
+    "missingShipping": "Vui lòng điền đầy đủ các thông tin giao hàng!",
+    "nameTooShort": "Họ và tên quá ngắn, vui lòng kiểm tra lại!",
+    "invalidPhone": "Số điện thoại không hợp lệ. Vui lòng nhập số điện thoại Việt Nam (10 chữ số)!",
+    "addressTooShort": "Địa chỉ quá ngắn. Vui lòng nhập địa chỉ chi tiết hơn (tối thiểu 5 ký tự)!",
+    "submitError": "Lỗi hệ thống khi gửi đơn hàng!",
+    "voucherEmpty": "Chưa nhập mã giảm giá",
+    "voucherError": "Lỗi kiểm tra voucher",
+    "defaultGiftName": "Quà tặng khuyến mãi",
+    "defaultUnit": "Hộp",
+    "qrExpiredTitle": "Hết hạn thanh toán",
+    "qrExpiredMessage": "Mã QR đã hết hạn. Vui lòng tạo lại đơn hàng mới.",
+    "paymentUnpaid": "Đơn hàng #{{orderCode}} chưa thanh toán thành công hoặc đã bị hủy.",
+    "paymentVerifyError": "Lỗi kết nối khi xác thực thanh toán đơn hàng.",
+    "paymentNotRecorded": "Hệ thống chưa ghi nhận được thanh toán. Vui lòng chuyển khoản lại hoặc đợi vài giây.",
+    "paymentCheckError": "Lỗi kiểm tra trạng thái thanh toán."
+  },
+  "hero": {
+    "eyebrow": "Thanh Toán & Bảo Đảm Dược Phẩm GSP ABC Pharma",
+    "titleLine1": "Xác Nhận Đơn Hàng",
+    "titleLine2": "Thanh Toán & Giao Nhận",
+    "subtitle": "Nhập địa chỉ giao hàng chi tiết, sử dụng điểm thưởng Loyalty hoặc mã Voucher ưu đãi và chọn phương thức thanh toán an toàn.",
+    "itemCountLabel": "Số Thuốc Chọn",
+    "itemCountValue": "{{count}} Sản phẩm",
+    "pointsAvailableLabel": "Điểm Loyalty Có Sẵn",
+    "pointsValue": "{{points}} điểm",
+    "totalLabel": "Tổng Thanh Toán"
+  },
+  "verifying": {
+    "title": "Đang kiểm tra giao dịch PayOS...",
+    "desc": "Hệ thống đang đối chiếu dữ liệu thanh toán từ PayOS, vui lòng giữ nguyên trình duyệt."
+  },
+  "rxWarning": {
+    "title": "Đơn hàng chứa thuốc kê đơn (Rx) - Không thể thanh toán trực tuyến",
+    "prefix": "Theo quy định của Bộ Y Tế, thuốc kê đơn chỉ được cấp phát trực tiếp tại cơ sở nhà thuốc theo đơn bác sĩ. Quý khách vui lòng",
+    "backLink": "quay lại giỏ hàng",
+    "suffix": "để xóa thuốc kê đơn trước khi thanh toán."
+  },
+  "shipping": {
+    "sectionTitle": "1. Thông tin giao nhận hàng",
+    "nameLabel": "Tên người nhận *",
+    "namePlaceholder": "Nguyễn Văn A",
+    "phoneLabel": "Số điện thoại *",
+    "addressLabel": "Địa chỉ nhận hàng *",
+    "addressPlaceholder": "Nhập số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+  },
+  "payment": {
+    "sectionTitle": "2. Chọn hình thức thanh toán",
+    "cod": "Tiền mặt (COD)",
+    "card": "Thẻ tín dụng",
+    "qr": "QR Code / VNPay",
+    "submitRxBlocked": "Đơn chứa thuốc kê đơn - Không thể thanh toán",
+    "submitting": "Hệ thống đang xử lý...",
+    "submitBtn": "Xác nhận đặt & thanh toán"
+  },
+  "summary": {
+    "title": "Chi tiết đơn hàng",
+    "giftBadge": "🎁 Quà tặng",
+    "itemMeta": "{{qty}} {{unit}} x {{price}}",
+    "voucherLabel": "Mã giảm giá / Voucher",
+    "appliedCode": "Mã đã dùng:",
+    "discountAmount": "Giảm -{{amount}}",
+    "voucherPlaceholder": "Mã voucher...",
+    "apply": "Áp dụng",
+    "usePoints": "Dùng điểm thành viên ({{tier}})",
+    "pointsLimit": "/ {{points}} điểm (Giảm {{amount}})",
+    "pointsMaxNote": "* Tối đa 50% giá trị đơn hàng (tối đa {{points}} điểm)",
+    "subtotal": "Tạm tính / Subtotal",
+    "vipDiscount": "Chiết khấu VIP Silver (5%)",
+    "voucherDiscount": "Khuyến mãi Voucher ({{code}})",
+    "redeemedPoints": "Tiêu điểm tích lũy",
+    "vat": "Thuế giá trị gia tăng (VAT 8%)",
+    "earnedPoints": "Tích lũy đơn này",
+    "earnedPointsValue": "+{{points}} điểm",
+    "total": "Tổng thanh toán"
+  },
+  "empty": {
+    "title": "Đơn hàng trống",
+    "desc": "Bạn không có thuốc nào để đặt mua. Quay lại shop để chọn thuốc nhé!",
+    "cta": "Vào cửa hàng"
+  },
+  "success": {
+    "title": "Đặt hàng thành công!",
+    "orderCodePrefix": "Mã đơn hàng của bạn là",
+    "orderCodeSuffix": ". Cửa hàng đang đóng gói và sẽ bàn giao cho đơn vị vận chuyển sớm nhất.",
+    "pharmacyName": "HỆ THỐNG NHÀ THUỐC WDP",
+    "pharmacyAddress": "Đường 3/2, Quận Hải Châu, Đà Nẵng",
+    "pharmacyPhone": "SĐT Hỗ trợ: 0236 123 456",
+    "orderIdLabel": "Mã đơn hàng:",
+    "dateLabel": "Ngày lập:",
+    "receiverLabel": "Người nhận:",
+    "phoneLabel": "SĐT liên hệ:",
+    "addressLabel": "Địa chỉ nhận:",
+    "paymentLabel": "Thanh toán:",
+    "itemsHeading": "Chi tiết đơn thuốc (Định giá FIFO)",
+    "subtotalLabel": "Tạm tính / Subtotal:",
+    "memberDiscountLabel": "Ưu đãi thành viên (5%):",
+    "voucherDiscountLabel": "Khuyến mãi Voucher ({{code}}):",
+    "redeemedPointsLabel": "Tiêu điểm tích lũy:",
+    "vatLabel": "Thuế VAT (8%):",
+    "earnedPointsLabel": "Tích lũy từ đơn này:",
+    "totalLabel": "TỔNG THÀNH TIỀN:",
+    "rewardTitle": "⭐ ĐÁNH GIÁ DỊCH VỤ - NHẬN ĐIỂM THƯỞNG ⭐",
+    "rewardDescPrefix": "Nhận ngay",
+    "rewardDescHighlight": "+1.000đ - 2.000đ",
+    "rewardDescSuffix": "và voucher giảm giá!",
+    "reviewBtn": "⭐ Đánh giá nhận thưởng",
+    "printBtn": "In hóa đơn",
+    "viewOrdersBtn": "Xem Đơn Hàng",
+    "backToShopBtn": "Về Cửa Hàng"
+  },
+  "qrModal": {
+    "title": "quét mã VietQR thanh toán",
+    "descPrefix": "Hãy quét mã VietQR dưới đây bằng ứng dụng Ngân hàng (Mobile Banking) để thanh toán số tiền",
+    "waiting": "Đang chờ bạn chuyển khoản (Tự động cập nhật...)",
+    "expiresIn": "Mã QR hết hạn sau: {{time}}",
+    "checkBtn": "Kiểm tra thanh toán",
+    "closeBtn": "Đóng"
+  }
+}
