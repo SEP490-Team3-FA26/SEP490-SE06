@@ -19,6 +19,7 @@ import {
   notifyAuthTokenChanged,
 } from "../../utils/authEvents";
 import { LoginRequiredModal } from "./LoginRequiredModal";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { MascotLogoIcon } from "../ui/Logo";
 
 // Top trending tags under search bar (Long Chau style)
@@ -1391,6 +1392,9 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               <span className="hidden sm:inline">Giỏ hàng</span>
             </button>
 
+            {/* Nút chuyển đổi ngôn ngữ VI / EN */}
+            <LanguageSwitcher variant="onPrimary" compact className="hidden sm:inline-flex" />
+
             {/* Mobile Hamburger Button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -1757,6 +1761,9 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   </span>
                 )}
               </button>
+              <div className="pt-1 flex justify-end">
+                <LanguageSwitcher />
+              </div>
             </div>
 
             {token ? (

@@ -1,0 +1,38 @@
+{
+  "appTitle": "ABC Pharmacy - GPP Certified Pharmacy System",
+  "language": {
+    "switchLabel": "Switch language",
+    "switchToVi": "Chuyển sang Tiếng Việt",
+    "switchToEn": "Switch to English",
+    "vi": "VI",
+    "en": "EN"
+  },
+  "errors": {
+    "network": "Unable to connect to the server. Please check your internet connection.",
+    "timeout": "The request timed out. Please try again.",
+    "badRequest": "Invalid request. Please check your information and try again.",
+    "unauthorized": "Your session has expired or you are not signed in.",
+    "forbidden": "You do not have permission to perform this action.",
+    "notFound": "The requested resource could not be found.",
+    "conflict": "This record already exists or conflicts with current data. Please try again.",
+    "tooManyRequests": "Too many requests. Please wait a moment and try again.",
+    "serverError": "A temporary server error occurred. Please try again later.",
+    "unknown": "Something went wrong. Please try again later.",
+    "codes": {
+      "INVALID_CREDENTIALS": "Incorrect email or password.",
+      "EMAIL_ALREADY_EXISTS": "This email is already registered.",
+      "ACCOUNT_LOCKED": "Your account is temporarily locked. Please try again later.",
+      "ACCOUNT_BANNED": "Your account has been suspended. Please contact support.",
+      "EMAIL_NOT_VERIFIED": "Please verify your email before signing in.",
+      "INVALID_TOKEN": "This link is invalid or has expired.",
+      "TOKEN_EXPIRED": "Your session has expired. Please sign in again.",
+      "OUT_OF_STOCK": "This product is currently out of stock.",
+      "INSUFFICIENT_STOCK": "Not enough stock available for your request.",
+      "INVALID_VOUCHER": "Invalid or expired promo code.",
+      "VOUCHER_EXPIRED": "This promo code has expired.",
+      "VOUCHER_LIMIT_REACHED": "This promo code has reached its usage limit.",
+      "PRESCRIPTION_REQUIRED": "Prescription-only medicines cannot be purchased online.",
+      "PAYMENT_FAILED": "Payment failed. Please try again."
+    }
+  }
+}

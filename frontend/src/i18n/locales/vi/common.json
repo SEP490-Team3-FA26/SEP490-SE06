@@ -1,0 +1,38 @@
+{
+  "appTitle": "ABC Pharmacy - Hệ Thống Dược Phẩm Chuẩn GPP",
+  "language": {
+    "switchLabel": "Chuyển đổi ngôn ngữ",
+    "switchToVi": "Chuyển sang Tiếng Việt",
+    "switchToEn": "Switch to English",
+    "vi": "VI",
+    "en": "EN"
+  },
+  "errors": {
+    "network": "Không thể kết nối đến máy chủ. Vui lòng kiểm tra đường truyền mạng.",
+    "timeout": "Yêu cầu quá thời gian chờ. Vui lòng thử lại.",
+    "badRequest": "Yêu cầu không hợp lệ. Vui lòng kiểm tra lại thông tin.",
+    "unauthorized": "Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập.",
+    "forbidden": "Bạn không có quyền thực hiện thao tác này.",
+    "notFound": "Không tìm thấy dữ liệu yêu cầu.",
+    "conflict": "Dữ liệu đã tồn tại hoặc đang bị xung đột. Vui lòng thử lại.",
+    "tooManyRequests": "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.",
+    "serverError": "Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau.",
+    "unknown": "Đã xảy ra lỗi. Vui lòng thử lại sau.",
+    "codes": {
+      "INVALID_CREDENTIALS": "Email hoặc mật khẩu không chính xác.",
+      "EMAIL_ALREADY_EXISTS": "Email này đã được đăng ký.",
+      "ACCOUNT_LOCKED": "Tài khoản tạm thời bị khóa. Vui lòng thử lại sau.",
+      "ACCOUNT_BANNED": "Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.",
+      "EMAIL_NOT_VERIFIED": "Vui lòng xác thực email trước khi đăng nhập.",
+      "INVALID_TOKEN": "Liên kết không hợp lệ hoặc đã hết hạn.",
+      "TOKEN_EXPIRED": "Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.",
+      "OUT_OF_STOCK": "Sản phẩm hiện đã hết hàng.",
+      "INSUFFICIENT_STOCK": "Số lượng tồn kho không đủ.",
+      "INVALID_VOUCHER": "Mã giảm giá không hợp lệ hoặc đã hết hạn.",
+      "VOUCHER_EXPIRED": "Mã giảm giá đã hết hạn sử dụng.",
+      "VOUCHER_LIMIT_REACHED": "Mã giảm giá đã hết lượt sử dụng.",
+      "PRESCRIPTION_REQUIRED": "Thuốc kê đơn không thể đặt mua trực tuyến.",
+      "PAYMENT_FAILED": "Thanh toán không thành công. Vui lòng thử lại."
+    }
+  }
+}
