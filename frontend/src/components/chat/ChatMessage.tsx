@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, Sparkles, CheckCircle, ShoppingBag, CornerDownRight, LogIn } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { DrugCard, ChatDrugItem } from "./DrugCard";
 import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
 import { DoveFigure } from "../mascot/DoveFigure";
@@ -47,6 +48,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   onPaymentSuccess,
   onActionClick,
 }) => {
+  const { t } = useTranslation("ai");
   const isUser = message.sender === "user";
   const [isAddingAll, setIsAddingAll] = useState(false);
   const [addedAllSuccess, setAddedAllSuccess] = useState(false);
@@ -74,7 +76,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
           {message.imageUrl && (
             <img
               src={message.imageUrl}
-              alt="Ảnh đính kèm"
+              alt={t("message.attachedImageAlt")}
               className="max-h-48 rounded-2xl border border-slate-200 object-cover shadow-2xs"
             />
           )}
@@ -101,7 +103,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
       <div className="flex-1 max-w-[92%] sm:max-w-[85%] flex flex-col gap-2">
         {/* Header bot */}
         <div className="flex items-center gap-1.5 px-0.5">
-          <span className="text-xs font-semibold text-slate-700">Dược sĩ Bồ Câu AI</span>
+          <span className="text-xs font-semibold text-slate-700">{t("message.botName")}</span>
           <span className="text-[10px] text-slate-400 ml-auto">{message.timestamp}</span>
         </div>
 
@@ -132,7 +134,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
           <div className="bg-amber-50/60 border border-amber-200/60 rounded-xl p-2.5 flex items-start gap-2 text-amber-900 text-xs leading-relaxed">
             <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold block text-amber-800 mb-0.5">Lưu ý an toàn:</span>
+              <span className="font-semibold block text-amber-800 mb-0.5">{t("message.safetyWarningTitle")}</span>
               <p className="text-amber-700">{message.warnings}</p>
             </div>
           </div>
@@ -152,7 +154,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
             <div className="flex items-center justify-between pb-1 border-b border-slate-200/60">
               <span className="text-xs font-semibold text-slate-700 flex items-center gap-1">
                 <Sparkles size={13} className="text-blue-600" />
-                Dược phẩm đề xuất ({message.drugs.length})
+                {t("message.recommendedDrugsTitle", { count: message.drugs.length })}
               </span>
 
               {availableDrugs.length >= 2 && onAddAllToCart && (
@@ -160,7 +162,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   type="button"
                   onClick={handleAddAll}
                   disabled={isAddingAll}
-                  aria-label="Thêm tất cả sản phẩm vào giỏ hàng"
+                  aria-label={t("message.addAllAria")}
                   className={`text-[11px] font-medium px-2 py-0.5 rounded-md transition-colors flex items-center gap-1 cursor-pointer ${
                     addedAllSuccess
                       ? "bg-sky-500 text-white"
@@ -169,13 +171,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 >
                   {addedAllSuccess ? (
                     <>
-                      <CheckCircle size={11} /> Đã thêm cả {availableDrugs.length}
+                      <CheckCircle size={11} /> {t("message.addedAll", { count: availableDrugs.length })}
                     </>
                   ) : isAddingAll ? (
-                    "Đang thêm..."
+                    t("message.addingAll")
                   ) : (
                     <>
-                      <ShoppingBag size={11} /> Thêm cả {availableDrugs.length}
+                      <ShoppingBag size={11} /> {t("message.addAll", { count: availableDrugs.length })}
                     </>
                   )}
                 </button>

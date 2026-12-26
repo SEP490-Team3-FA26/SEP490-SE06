@@ -9,7 +9,8 @@
  */
 
 import React from "react";
-import { ShieldCheck, X, Check, Lock, Eye, Database, BellRing, PhoneCall } from "lucide-react";
+import { ShieldCheck, X, Check, Lock, PhoneCall } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export interface PrivacyPolicyModalProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
   onClose,
   onAccept,
 }) => {
+  const { t } = useTranslation("auth");
   if (!isOpen) return null;
 
   return (
@@ -43,16 +45,16 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <ShieldCheck size={22} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 id="privacy-modal-title" className="text-base sm:text-lg font-bold text-slate-900">
-                  Quy Định Bảo Mật Thông Tin Người Dùng
+                  {t("privacy.title")}
                 </h3>
                 <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/60">
-                  Nghị định 13/2023/NĐ-CP
+                  {t("privacy.badge")}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Cam kết bảo vệ dữ liệu cá nhân và hồ sơ sức khỏe khách hàng tại ABC Pharmacy
+                {t("privacy.subtitle")}
               </p>
             </div>
           </div>
@@ -60,7 +62,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng"
+            aria-label={t("privacy.closeAria")}
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <X size={20} />
@@ -69,11 +71,16 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
 
         {/* Nội Dung Quy Định Chi Tiết */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs sm:text-sm text-slate-700 leading-relaxed bg-white">
+          {/* Thông báo bản tiếng Việt là bản chính thức */}
+          <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium leading-relaxed">
+            {t("privacy.languageNotice")}
+          </div>
+
           {/* Lời mở đầu cam kết */}
           <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-blue-900 flex items-start gap-3">
             <Lock size={18} className="text-blue-600 shrink-0 mt-0.5" />
             <p className="text-xs sm:text-xs leading-relaxed">
-              ABC Pharmacy cam kết <strong>tôn trọng và bảo vệ tối đa quyền riêng tư</strong> của Quý khách. Mọi dữ liệu về danh tính cá nhân, lịch sử đơn thuốc và bệnh án điện tử đều được bảo mật nghiêm ngặt theo quy định của <strong>Bộ Y tế</strong> và <strong>pháp luật Việt Nam</strong>.
+              {t("privacy.introBeforeStrong1")} <strong>{t("privacy.introStrong1")}</strong> {t("privacy.introMiddle")} <strong>{t("privacy.introStrong2")}</strong> {t("privacy.introAnd")} <strong>{t("privacy.introStrong3")}</strong>.
             </p>
           </div>
 
@@ -83,15 +90,15 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0">
                 1
               </span>
-              <span>Mục Đích Thu Thập & Sử Dụng Thông Tin</span>
+              <span>{t("privacy.section1.title")}</span>
             </h4>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              Chúng tôi chỉ thu thập các thông tin cần thiết nhằm phục vụ:
+              {t("privacy.section1.desc")}
             </p>
             <ul className="pl-11 list-disc space-y-1 text-slate-600 text-xs">
-              <li>Xác thực tài khoản và quản lý giao dịch mua thuốc chuẩn GPP.</li>
-              <li>Kiểm tra tiền sử dị ứng thuốc và bệnh nền để đưa ra cảnh báo an toàn dùng thuốc tự động.</li>
-              <li>Hỗ trợ Dược sĩ tư vấn chuyên môn và giao nhận thuốc chính xác tới tay khách hàng.</li>
+              <li>{t("privacy.section1.item1")}</li>
+              <li>{t("privacy.section1.item2")}</li>
+              <li>{t("privacy.section1.item3")}</li>
             </ul>
           </div>
 
@@ -101,13 +108,13 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-xs flex items-center justify-center shrink-0">
                 2
               </span>
-              <span>Tuyệt Đối Không Bán Hoặc Chia Sẻ Dữ Liệu</span>
+              <span>{t("privacy.section2.title")}</span>
             </h4>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              ABC Pharmacy <strong>tuyệt đối không bán, trao đổi hoặc thương mại hóa</strong> thông tin cá nhân và hồ sơ y tế của Quý khách cho bất kỳ bên thứ ba hay tổ chức quảng cáo nào.
+              {t("privacy.section2.p1Before")} <strong>{t("privacy.section2.p1Strong")}</strong> {t("privacy.section2.p1After")}
             </p>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              Thông tin chỉ được chia sẻ trong trường hợp cơ quan y tế có thẩm quyền yêu cầu phục vụ công tác thanh tra dịch tễ theo luật định.
+              {t("privacy.section2.p2")}
             </p>
           </div>
 
@@ -117,15 +124,15 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-amber-100 text-amber-700 font-bold text-xs flex items-center justify-center shrink-0">
                 3
               </span>
-              <span>Mã Hóa & Lưu Trữ An Toàn Đa Tầng</span>
+              <span>{t("privacy.section3.title")}</span>
             </h4>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              Hệ thống áp dụng các biện pháp kỹ thuật cao cấp nhất:
+              {t("privacy.section3.desc")}
             </p>
             <ul className="pl-11 list-disc space-y-1 text-slate-600 text-xs">
-              <li>Mật khẩu được mã hóa một chiều an toàn bằng thuật toán <strong>Bcrypt chuẩn công nghiệp</strong>.</li>
-              <li>Toàn bộ đường truyền mạng được bảo vệ bởi chứng chỉ <strong>SSL/TLS 256-bit</strong>.</li>
-              <li>Nhật ký truy cập và kiểm toán (Audit Trail) lưu trữ bất biến chống giả mạo.</li>
+              <li>{t("privacy.section3.item1Before")} <strong>{t("privacy.section3.item1Strong")}</strong>.</li>
+              <li>{t("privacy.section3.item2Before")} <strong>{t("privacy.section3.item2Strong")}</strong>.</li>
+              <li>{t("privacy.section3.item3")}</li>
             </ul>
           </div>
 
@@ -135,15 +142,15 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-sky-100 text-sky-700 font-bold text-xs flex items-center justify-center shrink-0">
                 4
               </span>
-              <span>Quyền Lợi Của Khách Hàng Đối Với Dữ Liệu</span>
+              <span>{t("privacy.section4.title")}</span>
             </h4>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              Quý khách có toàn quyền:
+              {t("privacy.section4.desc")}
             </p>
             <ul className="pl-11 list-disc space-y-1 text-slate-600 text-xs">
-              <li>Xem, chỉnh sửa hồ sơ sức khỏe và thông tin cá nhân bất kỳ lúc nào tại mục <strong>Sổ Sức Khỏe Số</strong>.</li>
-              <li>Tải về bản sao dữ liệu y tế qua mã QR Hộ chiếu sức khỏe điện tử.</li>
-              <li>Yêu cầu khóa tài khoản hoặc xóa dữ liệu cá nhân theo quy định tại Nghị định 13/2023/NĐ-CP.</li>
+              <li>{t("privacy.section4.item1Before")} <strong>{t("privacy.section4.item1Strong")}</strong>.</li>
+              <li>{t("privacy.section4.item2")}</li>
+              <li>{t("privacy.section4.item3")}</li>
             </ul>
           </div>
 
@@ -153,17 +160,17 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-purple-100 text-purple-700 font-bold text-xs flex items-center justify-center shrink-0">
                 5
               </span>
-              <span>Kênh Tiếp Nhận Ý Kiến & Khiếu Nại</span>
+              <span>{t("privacy.section5.title")}</span>
             </h4>
             <p className="pl-7 text-slate-600 text-xs leading-relaxed">
-              Mọi thắc mắc hoặc phản ánh liên quan đến an toàn dữ liệu, Quý khách vui lòng liên hệ:
+              {t("privacy.section5.desc")}
             </p>
             <div className="pl-7 pt-1 flex flex-wrap gap-4 text-xs font-semibold text-slate-700">
               <span className="flex items-center gap-1.5 text-blue-600">
-                <PhoneCall size={14} /> Tổng đài miễn cước: 1800 6868
+                <PhoneCall size={14} /> {t("privacy.section5.hotline")}
               </span>
               <span className="text-slate-500">
-                Thời gian: 07:00 – 22:00 (Tất cả các ngày trong tuần)
+                {t("privacy.section5.hours")}
               </span>
             </div>
           </div>
@@ -176,7 +183,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
           >
-            Đóng
+            {t("privacy.close")}
           </button>
 
           <button
@@ -188,7 +195,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
             className="px-5 py-2.5 rounded-xl bg-[#0057cd] hover:bg-[#00419e] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
           >
             <Check size={16} />
-            <span>Tôi đã hiểu & Đồng ý</span>
+            <span>{t("privacy.accept")}</span>
           </button>
         </div>
       </div>

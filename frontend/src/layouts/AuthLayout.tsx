@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Logo } from "../components/ui/Logo";
+import { LanguageSwitcher } from "../components/common/LanguageSwitcher";
 
 export function AuthLayout() {
   const [mousePos, setMousePos] = useState({ x: -1000, y: -1000 });
@@ -64,6 +65,11 @@ export function AuthLayout() {
         }}
       />
       
+      {/* Nút chuyển ngôn ngữ VI / EN đặt ở góc trên bên phải để không chiếm chiều cao form đăng nhập */}
+      <div className="absolute top-4 right-4 z-20">
+        <LanguageSwitcher variant="light" />
+      </div>
+
       {/* Hiệu ứng ánh sáng nền */}
       <div className="absolute top-1/4 left-1/4 w-64 h-64 bg-blue-400/10 rounded-full blur-[80px] pointer-events-none"></div>
       <div className="absolute bottom-1/4 right-1/4 w-64 h-64 bg-purple-400/10 rounded-full blur-[80px] pointer-events-none"></div>

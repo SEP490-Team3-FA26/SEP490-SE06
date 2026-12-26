@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useRef, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Lock,
   Unlock,
@@ -18,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import {
   AI_TERMS_VERSION,
   STORAGE_KEY_AI_TERMS_ACCEPTED,
@@ -37,8 +39,10 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
   isOpen,
   onConfirm,
   onDecline,
-  title = "Nội Quy Dùng Trợ Lý Dược Sĩ AI",
+  title,
 }) => {
+  const { t } = useTranslation("ai");
+  const displayTitle = title || t("terms.defaultTitle");
   const [hasScrolledToBottom, setHasScrolledToBottom] = useState<boolean>(false);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
   const [isAgreementChecked, setIsAgreementChecked] = useState<boolean>(false);
@@ -145,7 +149,7 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
       localStorage.setItem(STORAGE_KEY_AI_TERMS_AUDIT, JSON.stringify(existingLogs.slice(-20)));
     } catch (e: any) {
       console.warn("Không thể xác nhận điều khoản AI:", e);
-      setSubmitError(e?.response?.data?.message || e?.message || "Không thể kết nối đến máy chủ để xác nhận nội quy. Vui lòng thử lại.");
+      setSubmitError(getLocalizedErrorMessage(e, "ai:terms.submitError"));
     } finally {
       setIsSubmitting(false);
     }
@@ -184,14 +188,14 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 id="ai-terms-title" className="text-sm sm:text-base font-bold text-slate-900">
-                  {title}
+                  {displayTitle}
                 </h3>
                 <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
-                  An toàn y tế
+                  {t("terms.safetyBadge")}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Vui lòng cuộn đọc đến cuối trang để mở khóa ô đồng ý bên dưới
+                {t("terms.subtitle")}
               </p>
             </div>
           </div>
@@ -211,22 +215,27 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
           ref={scrollContainerRef}
           onScroll={handleScroll}
           tabIndex={0}
-          aria-label="Nội dung điều khoản"
+          aria-label={t("terms.contentAria")}
           className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs text-slate-700 leading-relaxed bg-white focus:outline-none"
         >
+          {/* Lưu ý bản tiếng Việt là bản chính thức */}
+          <div className="px-3 py-2 rounded-xl bg-amber-50/90 border border-amber-200 text-amber-900 text-[11px] font-medium leading-relaxed">
+            {t("terms.languageNotice")}
+          </div>
+
           {/* Điều 1 */}
           <div className="pb-3 border-b border-slate-100 space-y-1">
             <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
               <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 1
               </span>
-              <span>Chỉ tư vấn thuốc thông thường không cần đơn bác sĩ</span>
+              <span>{t("terms.article1.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Trợ lý AI chỉ giúp gợi ý các loại <strong>thuốc thông thường không cần đơn bác sĩ</strong> (như cảm cúm nhẹ, nhức đầu, ho khan, sổ mũi) và <strong>vitamin, thực phẩm bồi bổ sức khỏe</strong>.
+              {t("terms.article1.p1Before")} <strong>{t("terms.article1.p1Strong1")}</strong> {t("terms.article1.p1Middle")} <strong>{t("terms.article1.p1Strong2")}</strong>.
             </p>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              👉 <strong>Lưu ý:</strong> Trợ lý AI <strong>tuyệt đối không chẩn đoán bệnh</strong> và <strong>không thay thế bác sĩ khám bệnh</strong>.
+              {t("terms.article1.p2Prefix")} {t("terms.article1.p2Before")} <strong>{t("terms.article1.p2Strong1")}</strong> {t("terms.article1.p2Middle")} <strong>{t("terms.article1.p2Strong2")}</strong>.
             </p>
           </div>
 
@@ -236,13 +245,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-rose-100 text-rose-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 2
               </span>
-              <span>Không dùng trong trường hợp cấp cứu khẩn cấp</span>
+              <span>{t("terms.article2.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Nếu bạn hoặc người thân bị <strong>khó thở, đau tức ngực dữ dội, ngất xỉu, co giật, sốt quá cao liên tục không hạ, chảy máu nhiều hoặc tai nạn</strong>:
+              {t("terms.article2.p1Before")} <strong>{t("terms.article2.p1Strong")}</strong>:
             </p>
             <p className="pl-5.5 text-rose-700 font-semibold text-[11px] leading-relaxed">
-              🚨 Hãy <strong>gọi ngay cấp cứu 115</strong> hoặc đến <strong>bệnh viện gần nhất</strong> để được bác sĩ cấp cứu kịp thời!
+              {t("terms.article2.p2Before")} <strong>{t("terms.article2.p2Strong1")}</strong> {t("terms.article2.p2Middle")} <strong>{t("terms.article2.p2Strong2")}</strong> {t("terms.article2.p2After")}
             </p>
           </div>
 
@@ -252,13 +261,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 3
               </span>
-              <span>Không bán thuốc cần đơn bác sĩ trên mạng</span>
+              <span>{t("terms.article3.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Theo quy định an toàn, các loại <strong>thuốc bắt buộc phải có đơn của bác sĩ</strong> (như thuốc kháng sinh, thuốc đặc trị) tuyệt đối <strong>không được bán giao hàng qua mạng</strong>.
+              {t("terms.article3.p1Before")} <strong>{t("terms.article3.p1Strong1")}</strong> {t("terms.article3.p1Middle")} <strong>{t("terms.article3.p1Strong2")}</strong>.
             </p>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Bạn có thể gửi ảnh chụp đơn thuốc để Dược sĩ chuẩn bị sẵn, sau đó bạn cần <strong>mang đơn thuốc gốc đến nhận trực tiếp tại nhà thuốc</strong>.
+              {t("terms.article3.p2Before")} <strong>{t("terms.article3.p2Strong")}</strong>.
             </p>
           </div>
 
@@ -268,13 +277,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 4
               </span>
-              <span>Khai báo trung thực về sức khỏe của bạn</span>
+              <span>{t("terms.article4.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Bạn cần cung cấp đúng và đầy đủ: <strong>dị ứng với loại thuốc nào, bệnh đang mắc (như huyết áp, tim mạch, tiểu đường, dạ dày), thuốc đang uống và có đang mang thai hay cho con bú không</strong>.
+              {t("terms.article4.p1Before")} <strong>{t("terms.article4.p1Strong")}</strong>.
             </p>
             <p className="pl-5.5 text-amber-800 text-[11px] leading-relaxed">
-              ⚠️ Khai báo sai có thể dẫn đến việc <strong>uống nhầm thuốc gây nguy hiểm trực tiếp cho sức khỏe</strong>.
+              {t("terms.article4.p2Before")} <strong>{t("terms.article4.p2Strong")}</strong>.
             </p>
           </div>
 
@@ -284,13 +293,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 5
               </span>
-              <span>Chỉ dùng thuốc cho chính bản thân bạn</span>
+              <span>{t("terms.article5.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Lời khuyên và danh sách thuốc gợi ý chỉ dành riêng cho <strong>thể trạng của chính bạn lúc này</strong>.
+              {t("terms.article5.p1Before")} <strong>{t("terms.article5.p1Strong")}</strong>.
             </p>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Tuyệt đối <strong>không đưa đơn thuốc này cho người khác uống theo</strong> và không tự ý dùng lại cho những lần ốm sau.
+              {t("terms.article5.p2Before")} <strong>{t("terms.article5.p2Strong")}</strong> {t("terms.article5.p2After")}
             </p>
           </div>
 
@@ -300,13 +309,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 6
               </span>
-              <span>Luôn có Dược sĩ thật kiểm tra và duyệt lại</span>
+              <span>{t("terms.article6.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Trợ lý AI chỉ đóng vai trò ghi nhận triệu chứng ban đầu. Mọi gợi ý thuốc <strong>bắt buộc phải được Dược sĩ thật có bằng cấp kiểm tra kỹ lưỡng</strong> thì đơn hàng mới được đóng gói bán cho bạn.
+              {t("terms.article6.p1Before")} <strong>{t("terms.article6.p1Strong")}</strong> {t("terms.article6.p1After")}
             </p>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Nếu phát hiện thuốc không an toàn, hệ thống sẽ <strong>chặn ngay</strong> và hướng dẫn bạn đi khám bác sĩ.
+              {t("terms.article6.p2Before")} <strong>{t("terms.article6.p2Strong")}</strong> {t("terms.article6.p2After")}
             </p>
           </div>
 
@@ -316,13 +325,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 7
               </span>
-              <span>Giữ kín thông tin cá nhân của bạn</span>
+              <span>{t("terms.article7.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Hệ thống tự động che họ tên, số điện thoại và email trong tin nhắn văn bản trước khi chuyển cho AI tư vấn. Vì ảnh chụp được dùng để nhận diện thuốc/đơn thuốc, bạn <strong>không chụp kèm thông tin cá nhân riêng tư</strong>.
+              {t("terms.article7.p1Before")} <strong>{t("terms.article7.p1Strong")}</strong>.
             </p>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Thông tin dị ứng và bệnh nền <strong>mặc định được tắt đính kèm</strong>, chỉ gửi khi bạn <strong>chủ động bật trên khung chat</strong> để kiểm tra tương tác thuốc an toàn.
+              {t("terms.article7.p2Before")} <strong>{t("terms.article7.p2Strong1")}</strong>{t("terms.article7.p2Middle")} <strong>{t("terms.article7.p2Strong2")}</strong> {t("terms.article7.p2After")}
             </p>
           </div>
 
@@ -332,13 +341,13 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-4 h-4 rounded-full bg-rose-100 text-rose-700 font-bold text-[10px] flex items-center justify-center shrink-0">
                 8
               </span>
-              <span>Dừng uống thuốc ngay nếu thấy dấu hiệu lạ</span>
+              <span>{t("terms.article8.title")}</span>
             </h4>
             <p className="pl-5.5 text-slate-600 text-[11px] leading-relaxed">
-              Sau khi dùng thuốc, nếu thấy <strong>ngứa ngáy, nổi mẩn đỏ, khó thở, buồn nôn hoặc bất kỳ dấu hiệu lạ nào</strong>:
+              {t("terms.article8.p1Before")} <strong>{t("terms.article8.p1Strong")}</strong>:
             </p>
             <p className="pl-5.5 text-rose-700 font-semibold text-[11px] leading-relaxed">
-              📞 Hãy <strong>dừng uống thuốc ngay lập tức</strong> và gọi tổng đài Dược sĩ miễn phí: <strong>1800 6868</strong> (07:00 - 22:00) hoặc đến bệnh viện gần nhất.
+              {t("terms.article8.p2Before")} <strong>{t("terms.article8.p2Strong1")}</strong> {t("terms.article8.p2Middle")} <strong>{t("terms.article8.p2Strong2")}</strong> {t("terms.article8.p2After")}
             </p>
           </div>
 
@@ -348,19 +357,19 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               <span className="w-5 h-5 rounded-full bg-amber-200 text-amber-900 font-black text-[11px] flex items-center justify-center shrink-0">
                 ⚖️
               </span>
-              <span>Xác nhận AI chỉ là công cụ hỗ trợ & Miễn trừ trách nhiệm</span>
+              <span>{t("terms.article9.title")}</span>
             </h4>
             <p className="pl-6.5 text-amber-900 text-[11px] leading-relaxed">
-              Trợ lý Dược sĩ AI <strong>chỉ đóng vai trò là công cụ hỗ trợ tra cứu thông tin tham khảo ban đầu</strong>. AI <strong>tuyệt đối không thay thế việc khám chữa bệnh của Bác sĩ hoặc phán đoán chuyên môn của Dược sĩ</strong>.
+              {t("terms.article9.p1Before")} <strong>{t("terms.article9.p1Strong1")}</strong>{t("terms.article9.p1Middle")} <strong>{t("terms.article9.p1Strong2")}</strong>.
             </p>
             <p className="pl-6.5 text-amber-950 font-bold text-[11px] leading-relaxed">
-              Nhà thuốc và hệ thống <strong>không chịu bất kỳ trách nhiệm pháp lý hay y tế nào</strong> đối với mọi hành vi tự ý chẩn đoán hoặc tự ý sử dụng thuốc mà không có sự chỉ định của Bác sĩ / Dược sĩ chuyên môn.
+              {t("terms.article9.p2Before")} <strong>{t("terms.article9.p2Strong")}</strong> {t("terms.article9.p2After")}
             </p>
           </div>
 
           {/* Điểm neo chạm đáy */}
           <div className="pt-2 pb-1 text-center text-[11px] text-slate-400 italic select-none">
-            — Bạn đã đọc hết nội quy an toàn —
+            {t("terms.endMarker")}
           </div>
         </div>
 
@@ -371,7 +380,7 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
             onClick={scrollToBottom}
             className="absolute bottom-24 right-5 z-10 flex items-center gap-1 text-[11px] bg-slate-900/85 hover:bg-slate-900 text-white px-3 py-1.5 rounded-full shadow-md cursor-pointer transition-all active:scale-95"
           >
-            <span>Cuộn xuống dưới cùng</span>
+            <span>{t("terms.scrollDown")}</span>
             <ChevronDown size={13} />
           </button>
         )}
@@ -396,7 +405,7 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               {!hasScrolledToBottom ? (
                 <div
                   className="w-4 h-4 rounded border border-slate-300 bg-slate-200 flex items-center justify-center text-slate-500 cursor-not-allowed"
-                  title="Chưa mở khóa: Cần cuộn xuống dưới cùng trang"
+                  title={t("terms.lockedTooltip")}
                 >
                   <Lock size={10} />
                 </div>
@@ -420,7 +429,7 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
                     : "text-slate-500 cursor-not-allowed"
                   }`}
               >
-                Tôi xác nhận hiểu rõ: <strong>AI chỉ là công cụ hỗ trợ tham khảo và không chịu trách nhiệm</strong>; đồng ý tuân thủ toàn bộ Nội quy an toàn y tế ở trên.
+                {t("terms.checkboxPrefix")} <strong>{t("terms.checkboxStrong")}</strong>{t("terms.checkboxSuffix")}
               </label>
 
               {/* Tag trạng thái có hiệu ứng chuyển đổi */}
@@ -428,17 +437,17 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
                 {!hasScrolledToBottom ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200/50">
                     <Lock size={10} />
-                    <span>Cuộn xuống dưới cùng để mở khóa ô này</span>
+                    <span>{t("terms.statusLocked")}</span>
                   </span>
                 ) : justUnlocked ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-800 font-bold bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300 animate-in fade-in duration-300">
                     <Sparkles size={11} className="text-emerald-600" />
-                    <span>Đã mở khóa! Bạn hãy tích vào ô để xác nhận</span>
+                    <span>{t("terms.statusJustUnlocked")}</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-medium">
                     <Unlock size={10} />
-                    <span>Đã mở khóa</span>
+                    <span>{t("terms.statusUnlocked")}</span>
                   </span>
                 )}
               </div>
@@ -466,7 +475,7 @@ export const AIConsultantTermsModal: React.FC<AIConsultantTermsModalProps> = ({
               }`}
             >
               <Check size={16} />
-              <span>{isSubmitting ? "Đang ghi nhận xác nhận..." : "Tôi xác nhận AI chỉ là công cụ hỗ trợ & Bắt đầu nhắn tin"}</span>
+              <span>{isSubmitting ? t("terms.submitting") : t("terms.confirmBtn")}</span>
             </button>
           </div>
         </div>

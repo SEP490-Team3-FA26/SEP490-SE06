@@ -1,5 +1,7 @@
 // ProductReviewsSection.tsx - Khối Đánh Giá & Nhận Xét Sản Phẩm Nhúng Trực Tiếp (UC-77 Chuẩn Long Châu)
 import React, { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatDate as formatIntlDate } from '../../i18n/format';
 import {
   Star,
   MessageSquare,
@@ -29,11 +31,28 @@ interface ProductReviewsSectionProps {
   medicine?: any;
 }
 
+const SECTION_TAG_KEYS: Record<string, string> = {
+  'Hiệu quả tốt': 'reviewModal.tags.effective',
+  'Đóng gói cẩn thận': 'reviewModal.tags.goodPackaging',
+  'Giao hàng nhanh': 'reviewModal.tags.fastDelivery',
+  'Hàng chính hãng': 'reviewModal.tags.authentic',
+  'Giá hợp lý': 'reviewModal.tags.fairPrice',
+  'Dùng được': 'reviewModal.tags.usable',
+  'Bình thường': 'reviewModal.tags.average',
+  'Kém hiệu quả': 'reviewModal.tags.ineffective',
+  'Bao bì xấu': 'reviewModal.tags.badPackaging',
+  'Giao trễ': 'reviewModal.tags.lateDelivery',
+  'Khác hàng mô tả': 'reviewModal.tags.notAsDescribed',
+};
+
 export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
   medicineId,
   medicineName,
   medicine,
 }) => {
+  const { t, i18n } = useTranslation('product');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
+  const trTag = (tag: string) => (SECTION_TAG_KEYS[tag] ? t(SECTION_TAG_KEYS[tag]) : tag);
   const [reviews, setReviews] = useState<ProductReviewItem[]>([]);
   const [summary, setSummary] = useState<ProductReviewSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -114,17 +133,9 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
   };
 // Định dạng ngày tháng đánh giá
   const formatDate = (dateStr?: string) => {
-    if (!dateStr) return 'Mới đây';
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      });
-    } catch {
-      return 'Mới đây';
-    }
+    if (!dateStr) return t('reviews.recently');
+    const formatted = formatIntlDate(dateStr, currentLng);
+    return formatted === '—' ? t('reviews.recently') : formatted;
   };
 
   const avgRating = summary?.averageRating || medicine?.averageRating || 5.0;
@@ -140,11 +151,11 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               <Star size={18} className="fill-amber-500" />
             </span>
             <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-              Khách Hàng Đánh Giá & Nhận Xét
+              {t('reviews.title')}
             </h3>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-            Tổng hợp nhận xét thực tế từ người dùng đã mua sản phẩm tại chuỗi nhà thuốc ABC Pharmacy
+            {t('reviews.subtitle')}
           </p>
         </div>
 
@@ -154,7 +165,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
           className="px-5 py-3 rounded-2xl bg-gradient-to-r from-sky-500 to-[#0057cd] hover:from-sky-600 hover:to-[#0047a5] text-white font-black text-xs sm:text-sm shadow-md shadow-blue-500/20 hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 shrink-0"
         >
           <Sparkles size={16} />
-          <span>Viết Đánh Giá Ngay</span>
+          <span>{t('reviews.writeReviewBtn')}</span>
         </button>
       </div>
 
@@ -179,7 +190,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             ))}
           </div>
           <span className="text-xs font-bold text-slate-500 block">
-            {totalReviewsCount} bài đánh giá xác thực
+            {t('reviews.verifiedCount', { count: totalReviewsCount })}
           </span>
         </div>
 
@@ -221,7 +232,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
       {/* Thanh bộ lọc số sao (Pill Filter Buttons) */}
       <div className="flex items-center gap-2 flex-wrap pt-1">
         <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-          Lọc đánh giá:
+          {t('reviews.filterLabel')}
         </span>
         <button
           type="button"
@@ -235,7 +246,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
           }`}
         >
-          Tất cả ({totalReviewsCount})
+          {t('reviews.filterAll', { count: totalReviewsCount })}
         </button>
 
         {[5, 4, 3, 2, 1].map((s) => {
@@ -254,7 +265,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <span>{s} sao</span>
+              <span>{t('reviews.starCount', { count: s })}</span>
               <span className="text-[10px] opacity-75">({count})</span>
             </button>
           );
@@ -266,17 +277,17 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
         {loading ? (
           <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-3">
             <Loader2 size={28} className="animate-spin text-emerald-600" />
-            <span className="text-xs font-bold text-slate-500">Đang tải nhận xét thực tế từ khách hàng...</span>
+            <span className="text-xs font-bold text-slate-500">{t('reviews.loading')}</span>
           </div>
         ) : reviews.length === 0 ? (
           <div className="py-12 border-2 border-dashed border-slate-200 rounded-3xl text-center space-y-3 bg-slate-50/50 p-6">
             <MessageSquare size={40} className="text-slate-300 mx-auto" />
             <div>
               <h5 className="text-sm sm:text-base font-black text-slate-700">
-                Chưa có đánh giá nào {starFilter ? `cho mức ${starFilter} sao` : ''}
+                {starFilter ? t('reviews.emptyTitleStar', { stars: starFilter }) : t('reviews.emptyTitle')}
               </h5>
               <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                Hãy là người đầu tiên chia sẻ cảm nhận về hiệu quả và chất lượng của sản phẩm thuốc này!
+                {t('reviews.emptyDesc')}
               </p>
             </div>
             <button
@@ -285,7 +296,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               className="px-5 py-2.5 bg-[#0057cd] hover:bg-[#0047a5] text-white rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
             >
               <Sparkles size={14} />
-              <span>Viết Đánh Giá Ngay</span>
+              <span>{t('reviews.writeReviewBtn')}</span>
             </button>
           </div>
         ) : (
@@ -318,11 +329,11 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                         )}
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <ShieldCheck size={11} className="text-emerald-600" />
-                          Đã mua tại ABC Pharmacy
+                          {t('reviews.verifiedPurchase')}
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-400 mt-0.5 block">
-                        Đánh giá ngày {formatDate(rev.createdAt)}
+                        {t('reviews.reviewedOn', { date: formatDate(rev.createdAt) })}
                       </span>
                     </div>
                   </div>
@@ -346,13 +357,13 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                 {/* Các tag cảm nhận nhanh */}
                 {Array.isArray(rev.tags) && rev.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {rev.tags.map((t, idx) => (
+                    {rev.tags.map((tag, idx) => (
                       <span
                         key={idx}
                         className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-100 flex items-center gap-1"
                       >
                         <Tag size={10} />
-                        <span>{t}</span>
+                        <span>{trTag(tag)}</span>
                       </span>
                     ))}
                   </div>
@@ -376,7 +387,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                       >
                         <img
                           src={imgUrl}
-                          alt={`Ảnh đánh giá ${imgIdx + 1}`}
+                          alt={t('reviews.imageAlt', { index: imgIdx + 1 })}
                           className="w-full h-full object-cover"
                           loading="lazy"
                         />
@@ -388,7 +399,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                 {/* Footer nhận xét: Bình chọn hữu ích */}
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-500">
                   <div className="text-[11px] text-slate-400">
-                    Phản hồi hữu ích cho người bệnh khác
+                    {t('reviews.helpfulHint')}
                   </div>
 
                   <button
@@ -404,7 +415,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                       size={13}
                       className={votedReviews[rev._id] ? 'fill-emerald-600 text-emerald-600' : ''}
                     />
-                    <span>Hữu ích ({rev.helpfulCount || 0})</span>
+                    <span>{t('reviews.helpfulBtn', { count: rev.helpfulCount || 0 })}</span>
                   </button>
                 </div>
               </div>
@@ -423,7 +434,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                   <ChevronLeft size={16} />
                 </button>
                 <span className="text-xs font-bold text-slate-600 px-3">
-                  Trang {page} / {totalPages}
+                  {t('reviews.pageOf', { page, total: totalPages })}
                 </span>
                 <button
                   type="button"
@@ -455,7 +466,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             </button>
             <img
               src={lightboxImage}
-              alt="Ảnh phóng to"
+              alt={t('reviews.zoomAlt')}
               className="max-h-[85vh] max-w-full object-contain"
             />
           </div>

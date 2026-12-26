@@ -1,9 +1,12 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { Loader2, Mic, Square, Sparkles, AlertTriangle, CheckCircle, ShoppingCart, Volume2, Info, ArrowRight, HeartPulse, Brain, RotateCcw, X, Send, ShieldCheck } from "lucide-react";
 import { prescriptionService } from "../../services/sales/prescription.service";
 import { cartService } from "../../services/sales/cart.service";
 import { notifyAuthLoginRequired } from "../../utils/authEvents";
 import { AIConsultantTermsModal } from "../../components/chat/AIConsultantTermsModal";
+import { formatVND } from "../../i18n/format";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import {
   STORAGE_KEY_AI_TERMS_ACCEPTED,
   STORAGE_KEY_AI_TERMS_TIMESTAMP,
@@ -11,6 +14,7 @@ import {
 } from "../../constants/aiTerms";
 
 export function AIConsultant() {
+  const { t, i18n } = useTranslation("ai");
   const [recording, setRecording] = useState(false);
   const [requestingMicrophone, setRequestingMicrophone] = useState(false);
   const [timer, setTimer] = useState(0);
@@ -39,8 +43,8 @@ export function AIConsultant() {
     }
   });
 
-  const showAlert = (message: string, title = "Thông báo", onConfirm?: () => void) => {
-    setAlertModal({ message, title, onConfirm });
+  const showAlert = (message: string, title?: string, onConfirm?: () => void) => {
+    setAlertModal({ message, title: title || t("consultant.defaultAlertTitle"), onConfirm });
   };
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -80,7 +84,7 @@ export function AIConsultant() {
 
     if (!hasAcceptedTerms) {
       setShowTermsModal(true);
-      setError("Bạn bắt buộc phải đọc và xác nhận đồng ý với Nội quy AI trước khi sử dụng.");
+      setError(t("consultant.errors.mustAcceptTerms"));
       return;
     }
 
@@ -123,7 +127,7 @@ export function AIConsultant() {
 
         if (timerRef.current < 1 || recordedBlob.size < 1000) {
           setAudioBlob(null);
-          setError("Đoạn ghi âm quá ngắn. Vui lòng nói ít nhất 1–2 giây rồi nhấn dừng.");
+          setError(t("consultant.errors.audioTooShort"));
         } else {
           setAudioBlob(recordedBlob);
         }
@@ -135,7 +139,7 @@ export function AIConsultant() {
       mediaRecorder.onerror = () => {
         setRecording(false);
         setAudioBlob(null);
-        setError("Không thể hoàn tất bản ghi. Vui lòng thử ghi âm lại.");
+        setError(t("consultant.errors.recordFailed"));
         stream.getTracks().forEach((track) => track.stop());
         mediaStreamRef.current = null;
       };
@@ -148,8 +152,8 @@ export function AIConsultant() {
       const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
       setError(
         denied
-          ? "Quyền microphone đang bị chặn. Hãy cho phép microphone trên thanh địa chỉ rồi thử lại."
-          : "Không tìm thấy hoặc không thể mở microphone. Vui lòng kiểm tra thiết bị âm thanh."
+          ? t("consultant.errors.micDenied")
+          : t("consultant.errors.micUnavailable")
       );
     } finally {
       setRequestingMicrophone(false);
@@ -169,7 +173,7 @@ export function AIConsultant() {
 
     if (!hasAcceptedTerms) {
       setShowTermsModal(true);
-      setError("Bạn bắt buộc phải đọc và xác nhận đồng ý với Nội quy AI trước khi sử dụng.");
+      setError(t("consultant.errors.mustAcceptTerms"));
       return;
     }
 
@@ -190,8 +194,7 @@ export function AIConsultant() {
       setResult(data);
     } catch (err: any) {
       console.error(err);
-      const apiMessage = err.response?.data?.message;
-      setError(apiMessage || err.message || "Lỗi khi kết nối tới Trợ lý AI.");
+      setError(getLocalizedErrorMessage(err, "ai:consultant.errors.aiConnectError"));
     } finally {
       setLoading(false);
     }
@@ -221,13 +224,13 @@ export function AIConsultant() {
       }
 
       if (addedCount > 0) {
-        setSuccessMessage(`Đã thêm thành công ${addedCount} loại thuốc khả dụng vào giỏ hàng!`);
+        setSuccessMessage(t("consultant.addedAllSuccess", { count: addedCount }));
       } else {
-        setError("Không thể thêm thuốc đề xuất vào giỏ hàng.");
+        setError(t("consultant.errors.addAllEmpty"));
       }
     } catch (err) {
       console.error(err);
-      setError("Lỗi khi thêm thuốc vào giỏ hàng.");
+      setError(t("consultant.errors.addCartError"));
     }
   };
 
@@ -254,8 +257,8 @@ export function AIConsultant() {
             <ShieldCheck size={18} />
           </div>
           <div className="text-xs text-slate-800">
-            <span className="font-bold text-blue-950">Lưu ý an toàn: </span>
-            <span className="text-slate-600 hidden sm:inline">Chỉ hỗ trợ tư vấn thuốc thông thường · Dược sĩ kiểm tra đơn · Khi nguy kịch gọi cấp cứu 115.</span>
+            <span className="font-bold text-blue-950">{t("consultant.safetyLabel")}</span>
+            <span className="text-slate-600 hidden sm:inline">{t("consultant.safetySummary")}</span>
           </div>
         </div>
         <button
@@ -263,7 +266,7 @@ export function AIConsultant() {
           onClick={() => setShowTermsModal(true)}
           className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-2xs shrink-0 cursor-pointer"
         >
-          {hasAcceptedTerms ? "Xem lại nội quy" : "Đọc nội quy bắt buộc"}
+          {hasAcceptedTerms ? t("consultant.viewTermsBtn") : t("consultant.readTermsBtn")}
         </button>
       </div>
 
@@ -274,16 +277,16 @@ export function AIConsultant() {
         <div className="relative z-10 max-w-3xl flex flex-col gap-4">
           <span className="px-4 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full text-[10px] font-black tracking-widest uppercase self-start text-blue-400 flex items-center gap-2">
             <Brain size={14} className="text-blue-400" />
-            Trợ Lý Dược Sĩ AI ABC Pharma (Voice & Text)
+            {t("consultant.heroEyebrow")}
           </span>
 
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
-            Tư Vấn Triệu Chứng <br className="hidden sm:block" />
-            Kê Đơn & Đối Chiếu Kho AI
+            {t("consultant.heroTitleLine1")} <br className="hidden sm:block" />
+            {t("consultant.heroTitleLine2")}
           </h1>
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-semibold max-w-2xl">
-            Nói triệu chứng bệnh bằng giọng nói hoặc nhập chữ, hệ thống AI tự động chẩn đoán sơ bộ, phân tích tương tác thuốc và kiểm tra tình trạng tồn kho thực tế.
+            {t("consultant.heroSubtitle")}
           </p>
         </div>
       </div>
@@ -299,13 +302,13 @@ export function AIConsultant() {
               onClick={() => { setInputMode("voice"); setError(""); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${inputMode === "voice" ? "bg-blue-600 text-white shadow-md" : "text-slate-400 hover:text-white"}`}
             >
-              Ghi Âm
+              {t("consultant.tabVoice")}
             </button>
             <button
               onClick={() => { setInputMode("text"); setError(""); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${inputMode === "text" ? "bg-blue-600 text-white shadow-md" : "text-slate-400 hover:text-white"}`}
             >
-              Nhập Chữ
+              {t("consultant.tabText")}
             </button>
           </div>
 
@@ -316,9 +319,9 @@ export function AIConsultant() {
               </div>
 
               <div className="flex flex-col gap-2">
-                <h4 className="font-black text-white text-md tracking-tight">Ghi Âm Triệu Chứng Của Bạn</h4>
+                <h4 className="font-black text-white text-md tracking-tight">{t("consultant.voiceTitle")}</h4>
                 <p className="text-xs text-slate-400 max-w-xs leading-relaxed font-semibold">
-                  Nhấn nút mic bên dưới và kể lại triệu chứng của bạn (Ví dụ: "Tôi bị sốt cao, đau đầu và sổ mũi 2 ngày qua").
+                  {t("consultant.voiceHint")}
                 </p>
               </div>
 
@@ -335,7 +338,7 @@ export function AIConsultant() {
                   type="button"
                   onClick={recording ? stopRecording : startRecording}
                   disabled={requestingMicrophone || loading}
-                  aria-label={recording ? "Dừng ghi âm" : "Bắt đầu ghi âm"}
+                  aria-label={recording ? t("consultant.stopRecordingAria") : t("consultant.startRecordingAria")}
                   className={`relative z-10 w-24 h-24 rounded-full flex items-center justify-center shadow-xl transition-all duration-300 active:scale-95 border focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-300/50 disabled:cursor-wait disabled:opacity-70 ${recording
                     ? "bg-rose-500 border-rose-400 text-white shadow-rose-900/50 hover:bg-rose-600 cursor-pointer"
                     : "bg-gradient-to-tr from-blue-600 to-indigo-600 border-blue-500 text-white hover:shadow-blue-500/30 hover:scale-105 shadow-lg cursor-pointer"
@@ -375,12 +378,12 @@ export function AIConsultant() {
                     : "bg-slate-800 text-slate-400 border border-slate-700"
                   }`}>
                   {requestingMicrophone
-                    ? "Đang mở microphone..."
+                    ? t("consultant.statusOpeningMic")
                     : recording
-                      ? "Đang ghi • Nhấn nút đỏ để dừng"
+                      ? t("consultant.statusRecording")
                       : audioBlob
-                        ? "Đã ghi âm • Sẵn sàng phân tích"
-                        : "Nhấn nút để bắt đầu nói"}
+                        ? t("consultant.statusRecorded")
+                        : t("consultant.statusIdle")}
                 </span>
               </div>
 
@@ -388,7 +391,7 @@ export function AIConsultant() {
                 <div className="bg-rose-950/50 text-rose-300 border border-rose-900/50 rounded-2xl p-4 text-[11px] font-bold leading-normal w-full shadow-inner">
                   <div className="flex items-center gap-2 justify-center mb-1">
                     <AlertTriangle size={14} className="text-rose-400" />
-                    <span>PHÁT HIỆN LỖI:</span>
+                    <span>{t("consultant.errorHeader")}</span>
                   </div>
                   {error}
                 </div>
@@ -402,7 +405,7 @@ export function AIConsultant() {
                     onClick={startRecording}
                     disabled={loading || requestingMicrophone}
                     className="rounded-2xl border border-slate-700 bg-slate-800 px-4 py-3.5 text-slate-200 transition hover:border-slate-600 hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
-                    aria-label="Ghi âm lại"
+                    aria-label={t("consultant.reRecordAria")}
                   >
                     <RotateCcw size={16} />
                   </button>
@@ -413,7 +416,7 @@ export function AIConsultant() {
                     className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 text-white py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-500/10 hover:shadow-blue-500/20 transition-all cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
                   >
                     <Loader2 size={14} className={loading ? "animate-spin" : "animate-pulse"} />
-                    {loading ? "Đang phân tích..." : "Phân tích và gợi ý thuốc"}
+                    {loading ? t("consultant.analyzingBtn") : t("consultant.analyzeBtn")}
                   </button>
                 </div>
               )}
@@ -421,15 +424,15 @@ export function AIConsultant() {
           ) : (
             <div className="w-full flex flex-col items-center gap-4 z-10 animate-fade-in">
               <div className="flex flex-col gap-2 w-full text-center mb-2">
-                <h4 className="font-black text-white text-md tracking-tight">Kể Triệu Chứng Cho Trợ Lý</h4>
+                <h4 className="font-black text-white text-md tracking-tight">{t("consultant.textTitle")}</h4>
                 <p className="text-xs text-slate-400 leading-relaxed font-semibold">
-                  Mô tả chi tiết các triệu chứng mà bạn đang gặp phải.
+                  {t("consultant.textHint")}
                 </p>
               </div>
               <textarea
                 value={symptomsText}
                 onChange={(e) => setSymptomsText(e.target.value)}
-                placeholder="Ví dụ: Tôi bị đau đầu dữ dội, sốt 39 độ và ho khan kéo dài 3 ngày nay..."
+                placeholder={t("consultant.textPlaceholder")}
                 className="w-full bg-slate-800/80 border border-slate-700 rounded-2xl p-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent min-h-[160px] resize-none"
                 disabled={loading}
               />
@@ -440,7 +443,7 @@ export function AIConsultant() {
                 className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 text-white py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-500/10 hover:shadow-blue-500/20 transition-all cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
               >
                 {loading ? <Loader2 size={14} className="animate-spin text-white" /> : <Send size={14} />}
-                {loading ? "Đang gửi..." : "Gửi tin nhắn"}
+                {loading ? t("consultant.sendingBtn") : t("consultant.sendBtn")}
               </button>
             </div>
           )}
@@ -455,9 +458,9 @@ export function AIConsultant() {
               <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-500 flex items-center justify-center mb-4 shadow-inner">
                 <Sparkles size={32} className="animate-pulse" />
               </div>
-              <h3 className="font-black text-slate-800 text-md">Đơn Thuốc Đang Chờ Phân Tích</h3>
+              <h3 className="font-black text-slate-800 text-md">{t("consultant.emptyTitle")}</h3>
               <p className="text-slate-400 text-xs mt-2 max-w-sm leading-relaxed font-semibold">
-                Sau khi anh/chị ghi âm xong ở góc trái và nhấn nút "Phân tích và gợi ý thuốc", Trợ lý AI sẽ hiển thị kết quả chẩn đoán cùng danh sách thuốc phù hợp tại đây.
+                {t("consultant.emptyDesc")}
               </p>
             </div>
           )}
@@ -468,19 +471,19 @@ export function AIConsultant() {
               <Loader2 size={44} className="animate-spin text-emerald-600" />
 
               <div className="flex flex-col gap-4 w-full max-w-xs font-semibold">
-                <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider text-center">AI Đang Xử Lý Dữ Liệu</h3>
+                <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider text-center">{t("consultant.loadingTitle")}</h3>
                 <div className="flex flex-col gap-2.5 text-xs text-slate-500">
                   <div className="flex items-center gap-2">
                     <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">1</div>
-                    <span>Nhận diện giọng nói (STT)...</span>
+                    <span>{t("consultant.loadingStep1")}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">2</div>
-                    <span>Truy xuất dữ liệu thuốc y khoa (RAG)...</span>
+                    <span>{t("consultant.loadingStep2")}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px] font-bold">3</div>
-                    <span>Kiểm tra số dư tồn kho thuốc...</span>
+                    <span>{t("consultant.loadingStep3")}</span>
                   </div>
                 </div>
               </div>
@@ -502,7 +505,7 @@ export function AIConsultant() {
               {/* Box A: Transcript */}
               <div className="bg-white border border-slate-200 rounded-[24px] p-6 shadow-sm hover:shadow-md transition-shadow">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2">
-                  {inputMode === "voice" ? "Lời khai triệu chứng gốc (STT)" : "Nội dung khai báo"}
+                  {inputMode === "voice" ? t("consultant.transcriptVoiceLabel") : t("consultant.transcriptTextLabel")}
                 </span>
                 <div className="relative bg-slate-50 p-4 rounded-2xl border border-slate-100/80 font-sans italic text-slate-700 text-xs leading-relaxed">
                   <span className="text-2xl text-blue-200 absolute top-0 left-2 font-serif">“</span>
@@ -516,8 +519,8 @@ export function AIConsultant() {
                 {/* Header of Prescription */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
-                    <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest block mb-0.5">Kết Quả Phân Tích</span>
-                    <h3 className="font-black text-slate-900 text-md tracking-tight">Đơn Thuốc Đề Xuất Bằng Trí Tuệ Nhân Tạo</h3>
+                    <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest block mb-0.5">{t("consultant.resultEyebrow")}</span>
+                    <h3 className="font-black text-slate-900 text-md tracking-tight">{t("consultant.resultTitle")}</h3>
                   </div>
 
                   {result.prescription?.recommended_drugs?.length > 0 && (
@@ -525,7 +528,7 @@ export function AIConsultant() {
                       onClick={handleAddAllToCart}
                       className="px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md shadow-blue-100 flex items-center justify-center gap-2 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 shrink-0"
                     >
-                      <ShoppingCart size={13} /> Thêm Tất Cả Vào Giỏ
+                      <ShoppingCart size={13} /> {t("consultant.addAllBtn")}
                     </button>
                   )}
                 </div>
@@ -533,9 +536,9 @@ export function AIConsultant() {
                 {/* Diagnostics */}
                 <div className="flex flex-col gap-2 font-sans bg-blue-50/30 p-4 rounded-2xl border border-blue-100/50">
                   <div className="text-xs text-slate-700 font-semibold flex items-center gap-1.5 flex-wrap">
-                    <span className="text-slate-400 font-bold">Chẩn đoán triệu chứng:</span>
+                    <span className="text-slate-400 font-bold">{t("consultant.symptomsLabel")}</span>
                     <span className="px-2.5 py-1 bg-blue-100 text-blue-800 text-[10px] font-black rounded-lg uppercase tracking-wider">
-                      {result.prescription?.patient_symptoms || "Không xác định"}
+                      {result.prescription?.patient_symptoms || t("consultant.symptomsUnknown")}
                     </span>
                   </div>
                 </div>
@@ -545,7 +548,7 @@ export function AIConsultant() {
                   <div className="bg-amber-50/50 border border-amber-200 rounded-2xl p-4 text-xs font-semibold text-amber-900 flex items-start gap-3 shadow-inner">
                     <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5" />
                     <div className="flex flex-col gap-0.5">
-                      <span className="font-extrabold text-[10px] uppercase tracking-wider text-amber-700">Lưu ý chống chỉ định:</span>
+                      <span className="font-extrabold text-[10px] uppercase tracking-wider text-amber-700">{t("consultant.warningsTitle")}</span>
                       <p className="leading-relaxed">{result.prescription.warnings}</p>
                     </div>
                   </div>
@@ -553,7 +556,7 @@ export function AIConsultant() {
 
                 {/* Suggested Drugs List */}
                 <div className="flex flex-col gap-4">
-                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Danh mục thuốc kê đơn</span>
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t("consultant.drugListLabel")}</span>
 
                   {result.prescription?.recommended_drugs && result.prescription.recommended_drugs.length > 0 ? (
                     <div className="flex flex-col gap-4">
@@ -583,15 +586,15 @@ export function AIConsultant() {
                                 <div className="flex items-center gap-2.5 flex-wrap">
                                   <span className="font-black text-slate-800 text-xs">{drug.name}</span>
                                   {isAvailable && hasStock ? (
-                                    <span className="px-2 py-0.5 bg-sky-100 text-sky-800 text-[8px] font-black rounded-md font-sans uppercase tracking-wider">Sẵn hàng</span>
+                                    <span className="px-2 py-0.5 bg-sky-100 text-sky-800 text-[8px] font-black rounded-md font-sans uppercase tracking-wider">{t("consultant.inStockBadge")}</span>
                                   ) : (
-                                    <span className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[8px] font-black rounded-md font-sans uppercase tracking-wider">Hết hàng</span>
+                                    <span className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[8px] font-black rounded-md font-sans uppercase tracking-wider">{t("consultant.outOfStockBadge")}</span>
                                   )}
                                 </div>
-                                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Hoạt chất: {drug.active_ingredient}</span>
+                                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{t("consultant.activeIngredientLabel", { name: drug.active_ingredient })}</span>
                                 <div className="mt-1.5 flex flex-col gap-0.5 bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-xs">
-                                  <span className="text-slate-600 font-semibold"><span className="text-slate-400 font-bold">Liều lượng:</span> {drug.dosage}</span>
-                                  <span className="text-slate-600 font-semibold"><span className="text-slate-400 font-bold">Cách dùng:</span> {drug.usage}</span>
+                                  <span className="text-slate-600 font-semibold"><span className="text-slate-400 font-bold">{t("consultant.dosageLabel")}</span> {drug.dosage}</span>
+                                  <span className="text-slate-600 font-semibold"><span className="text-slate-400 font-bold">{t("consultant.usageLabel")}</span> {drug.usage}</span>
                                 </div>
                               </div>
                             </div>
@@ -599,12 +602,12 @@ export function AIConsultant() {
                             <div className="shrink-0 flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-3 border-t sm:border-t-0 border-slate-100 pt-3 sm:pt-0">
                               {isAvailable ? (
                                 <div className="text-left sm:text-right">
-                                  <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">Kho: {stockInfo.stock} hộp</span>
-                                  <span className="font-black text-sm text-blue-600">{stockInfo.price.toLocaleString()}₫</span>
+                                  <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">{t("consultant.stockLabel", { count: stockInfo.stock })}</span>
+                                  <span className="font-black text-sm text-blue-600">{formatVND(stockInfo.price, i18n.resolvedLanguage)}</span>
                                 </div>
                               ) : (
                                 <div className="text-left sm:text-right">
-                                  <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">Không có trong kho</span>
+                                  <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">{t("consultant.notInStockLabel")}</span>
                                   <span className="font-black text-sm text-slate-400">---</span>
                                 </div>
                               )}
@@ -616,24 +619,23 @@ export function AIConsultant() {
 
                                     if (!medId) {
                                       showAlert(
-                                        "Thuốc đã được đề xuất nhưng chưa đồng bộ mã kho. Vui lòng phân tích lại hoặc liên hệ dược sĩ.",
-                                        "Chưa đồng bộ mã thuốc"
+                                        t("consultant.errors.unsyncedCodeMsg"),
+                                        t("consultant.errors.unsyncedCodeTitle")
                                       );
                                       return;
                                     }
 
                                     try {
                                       await cartService.addProduct(stockInfo, 1);
-                                      setSuccessMessage(`Đã thêm thuốc ${drug.name} vào giỏ hàng!`);
+                                      setSuccessMessage(t("consultant.addedOneSuccess", { name: drug.name }));
                                     } catch (err: any) {
                                       console.error(err);
-                                      const msg = err.response?.data?.message || err.message || "Không thể thêm thuốc vào giỏ hàng.";
-                                      showAlert(msg);
+                                      showAlert(getLocalizedErrorMessage(err, "ai:consultant.errors.addCartError"));
                                     }
                                   }}
                                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer hover:shadow-md transition-all"
                                 >
-                                  <ShoppingCart size={12} /> Thêm
+                                  <ShoppingCart size={12} /> {t("consultant.addBtn")}
                                 </button>
                               )}
                             </div>
@@ -643,7 +645,7 @@ export function AIConsultant() {
                     </div>
                   ) : (
                     <div className="p-4 bg-slate-50 text-slate-500 border border-slate-100 rounded-xl text-xs font-semibold text-center">
-                      AI không tìm thấy hoặc không kê loại thuốc nào phù hợp với triệu chứng khai báo trong kho hàng.
+                      {t("consultant.noDrugsFound")}
                     </div>
                   )}
                 </div>
@@ -672,7 +674,7 @@ export function AIConsultant() {
               type="button"
               onClick={() => setAlertModal(null)}
               className="absolute right-4 top-4 rounded-full p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              aria-label="Đóng thông báo"
+              aria-label={t("consultant.closeAlertAria")}
             >
               <X size={18} />
             </button>
@@ -681,7 +683,7 @@ export function AIConsultant() {
             </div>
 
             <h3 id="ai-alert-title" className="text-md font-black text-slate-800 tracking-tight mb-2">
-              {alertModal.title || "Thông báo"}
+              {alertModal.title || t("consultant.defaultAlertTitle")}
             </h3>
             <p className="text-slate-500 text-xs font-semibold leading-relaxed max-w-xs mb-6">
               {alertModal.message}
@@ -696,7 +698,7 @@ export function AIConsultant() {
               }}
               className="w-full px-5 py-3 bg-[#0d6efd] hover:bg-[#0a58ca] text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-md shadow-blue-500/10 transition-all cursor-pointer"
             >
-              Đồng ý
+              {t("consultant.agreeBtn")}
             </button>
           </div>
         </div>
@@ -714,7 +716,7 @@ export function AIConsultant() {
         onDecline={() => {
           setShowTermsModal(false);
           if (!hasAcceptedTerms) {
-            setError("Bạn cần đồng ý với Nội quy AI để kích hoạt chức năng tư vấn thuốc.");
+            setError(t("consultant.errors.mustAcceptTermsDecline"));
           }
         }}
       />

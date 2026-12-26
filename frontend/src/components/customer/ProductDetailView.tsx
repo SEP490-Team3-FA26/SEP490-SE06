@@ -1,5 +1,7 @@
 // ProductDetailView.tsx - Reusable Component Chi Tiết Dược Phẩm Chuẩn Nhà Thuốc Long Châu
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatVND } from '../../i18n/format';
 import {
   ShieldCheck,
   Truck,
@@ -31,6 +33,12 @@ interface ProductDetailViewProps {
   onToggleWishlist?: (med: any) => void;
 }
 
+const DETAIL_UNIT_KEYS: Record<string, string> = {
+  'Hộp': 'detail.unitBox',
+  'Vỉ': 'detail.unitBlister',
+  'Viên': 'detail.unitTablet',
+};
+
 export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   medicine,
   onAddToCart,
@@ -39,6 +47,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   isWishlisted = false,
   onToggleWishlist,
 }) => {
+  const { t, i18n } = useTranslation('product');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
+  const formatUnitLabel = (u: string) => (DETAIL_UNIT_KEYS[u] ? t(DETAIL_UNIT_KEYS[u]) : u);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'info' | 'dosage' | 'ingredients' | 'sideEffects'>('info');
 
@@ -101,11 +112,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const countryName =
     med.thong_tin_chi_tiet?.['Nước sản xuất'] ||
     med.thong_tin_chi_tiet?.['Xuất xứ'] ||
-    'Việt Nam';
+    t('detail.defaultOrigin');
   const manufacturerName =
     med.manufacturer ||
     med.thong_tin_chi_tiet?.['Nhà sản xuất'] ||
-    'Dược phẩm chất lượng cao';
+    t('detail.defaultManufacturer');
   const brandName =
     med.brand ||
     med.thong_tin_chi_tiet?.['Thương hiệu'] ||
@@ -144,7 +155,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     : 'bg-blue-50 text-[#0057cd] border-blue-200'
                 }`}
               >
-                {isRx ? 'Thuốc kê đơn (Rx)' : 'Không kê đơn (OTC)'}
+                {isRx ? t('detail.rxBadge') : t('detail.otcBadge')}
               </span>
             </div>
 
@@ -158,7 +169,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     ? 'bg-rose-50 text-rose-500 ring-1 ring-rose-200'
                     : 'bg-white/90 text-slate-400 hover:text-rose-500 hover:bg-white'
                 }`}
-                title={isWishlisted ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'}
+                title={isWishlisted ? t('detail.removeWishlist') : t('detail.addWishlist')}
               >
                 <Heart size={16} className={isWishlisted ? 'fill-rose-500 text-rose-500' : ''} />
               </button>
@@ -194,32 +205,32 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 flex items-start gap-2.5">
               <ShieldCheck size={18} className="text-emerald-600 shrink-0 mt-0.5" />
               <div className="flex flex-col">
-                <span className="text-xs font-black text-slate-800">100% Chính hãng</span>
-                <span className="text-[10px] text-slate-500 leading-tight">Đạt chuẩn GPP Bộ Y Tế</span>
+                <span className="text-xs font-black text-slate-800">{t('detail.trust.authenticTitle')}</span>
+                <span className="text-[10px] text-slate-500 leading-tight">{t('detail.trust.authenticDesc')}</span>
               </div>
             </div>
 
             <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 flex items-start gap-2.5">
               <RefreshCw size={18} className="text-blue-600 shrink-0 mt-0.5" />
               <div className="flex flex-col">
-                <span className="text-xs font-black text-slate-800">Đổi trả 30 ngày</span>
-                <span className="text-[10px] text-slate-500 leading-tight">Lỗi 1 đổi 1 nhanh chóng</span>
+                <span className="text-xs font-black text-slate-800">{t('detail.trust.returnTitle')}</span>
+                <span className="text-[10px] text-slate-500 leading-tight">{t('detail.trust.returnDesc')}</span>
               </div>
             </div>
 
             <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 flex items-start gap-2.5">
               <Truck size={18} className="text-amber-600 shrink-0 mt-0.5" />
               <div className="flex flex-col">
-                <span className="text-xs font-black text-slate-800">Giao siêu tốc 2H</span>
-                <span className="text-[10px] text-slate-500 leading-tight">Bảo quản thùng lạnh GSP</span>
+                <span className="text-xs font-black text-slate-800">{t('detail.trust.deliveryTitle')}</span>
+                <span className="text-[10px] text-slate-500 leading-tight">{t('detail.trust.deliveryDesc')}</span>
               </div>
             </div>
 
             <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 flex items-start gap-2.5">
               <PhoneCall size={18} className="text-indigo-600 shrink-0 mt-0.5" />
               <div className="flex flex-col">
-                <span className="text-xs font-black text-slate-800">Dược sĩ 24/7</span>
-                <span className="text-[10px] text-slate-500 leading-tight">Tư vấn toa miễn phí</span>
+                <span className="text-xs font-black text-slate-800">{t('detail.trust.pharmacistTitle')}</span>
+                <span className="text-[10px] text-slate-500 leading-tight">{t('detail.trust.pharmacistDesc')}</span>
               </div>
             </div>
           </div>
@@ -230,11 +241,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {/* Thương hiệu & Nhãn danh mục */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-[#0057cd] uppercase tracking-wider bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100">
-              Thương hiệu: {brandName}
+              {t('detail.brandLabel', { brand: brandName })}
             </span>
             <span className="text-slate-300">•</span>
             <span className="text-xs font-semibold text-slate-500">
-              Xuất xứ: {countryName}
+              {t('detail.originLabel', { country: countryName })}
             </span>
           </div>
 
@@ -262,13 +273,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               <strong className="font-bold text-slate-800">
                 {(med.averageRating || 5.0).toFixed(1)}
               </strong>
-              <span className="text-slate-400">({med.reviewCount || 0} đánh giá)</span>
+              <span className="text-slate-400">{t('detail.reviewCount', { count: med.reviewCount || 0 })}</span>
             </div>
 
             <span className="text-slate-300">|</span>
 
             <div className="text-slate-500 font-mono text-[11px]">
-              Mã: <strong className="text-slate-800">{med.sku || med.barcode || medId.slice(-8).toUpperCase()}</strong>
+              {t('detail.skuLabel')} <strong className="text-slate-800">{med.sku || med.barcode || medId.slice(-8).toUpperCase()}</strong>
             </div>
 
             <span className="text-slate-300">|</span>
@@ -276,11 +287,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             <div>
               {isOutOfStock ? (
                 <span className="text-rose-600 font-bold flex items-center gap-1">
-                  <AlertCircle size={13} /> Tạm hết hàng
+                  <AlertCircle size={13} /> {t('detail.outOfStockBadge')}
                 </span>
               ) : (
                 <span className="text-emerald-600 font-bold flex items-center gap-1">
-                  <CheckCircle2 size={13} /> Sẵn sàng giao hàng
+                  <CheckCircle2 size={13} /> {t('detail.inStockBadge')}
                 </span>
               )}
             </div>
@@ -290,17 +301,17 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           <div className="bg-slate-50/80 rounded-2xl p-5 border border-slate-100 flex flex-col gap-4">
             <div className="flex items-baseline gap-2">
               <span className="text-3xl sm:text-4xl font-black text-[#0057cd]">
-                {displayPrice.toLocaleString('vi-VN')}₫
+                {formatVND(displayPrice, currentLng)}
               </span>
               <span className="text-sm font-semibold text-slate-500">
-                / {selectedUnit}
+                / {formatUnitLabel(selectedUnit)}
               </span>
             </div>
 
             {/* Bộ chọn đơn vị quy đổi (Hộp / Vỉ / Viên) chuẩn Long Châu */}
             {units.length > 1 && (
               <div className="flex flex-col gap-1.5 pt-1">
-                <span className="text-xs font-bold text-slate-600">Chọn đơn vị đóng gói:</span>
+                <span className="text-xs font-bold text-slate-600">{t('detail.selectUnitLabel')}</span>
                 <div className="flex gap-2">
                   {units.map((u) => (
                     <button
@@ -313,7 +324,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                           : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
                       }`}
                     >
-                      {u}
+                      {formatUnitLabel(u)}
                     </button>
                   ))}
                 </div>
@@ -328,10 +339,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 <ShieldAlert size={22} className="text-amber-600 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p className="text-xs sm:text-sm font-black text-amber-900">
-                    Thuốc kê đơn (Rx) - Bán trực tiếp tại nhà thuốc
+                    {t('detail.rxAlertTitle')}
                   </p>
                   <p className="text-[11px] sm:text-xs text-amber-700 leading-relaxed font-medium">
-                    Theo quy định của Bộ Y Tế, thuốc kê đơn cần có đơn thuốc hợp lệ của bác sĩ và không được phép đặt mua trực tuyến. Quý khách vui lòng mang đơn thuốc đến trực tiếp nhà thuốc ABC Pharmacy gần nhất hoặc liên hệ Dược sĩ để được tư vấn.
+                    {t('detail.rxAlertDesc')}
                   </p>
                 </div>
               </div>
@@ -341,10 +352,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   type="button"
                   disabled
                   className="flex-1 py-3.5 px-6 rounded-2xl font-bold text-xs uppercase tracking-wider bg-slate-100 text-slate-400 border border-slate-200 flex items-center justify-center gap-2 cursor-not-allowed opacity-90"
-                  title="Thuốc kê đơn không được phép mua trực tuyến theo quy định Bộ Y Tế"
+                  title={t('detail.rxDisabledTitle')}
                 >
                   <ShieldAlert size={16} className="text-amber-500" />
-                  <span>Thuốc kê đơn - Mua tại quầy</span>
+                  <span>{t('detail.rxCounterOnly')}</span>
                 </button>
 
                 <a
@@ -352,7 +363,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   className="py-3.5 px-6 rounded-2xl font-black text-xs uppercase tracking-wider bg-[#0057cd] hover:bg-[#0047a5] text-white flex items-center justify-center gap-2 shadow-md shadow-blue-500/25 transition-all active:scale-98 cursor-pointer shrink-0"
                 >
                   <PhoneCall size={16} />
-                  <span>Tư vấn Dược sĩ 24/7</span>
+                  <span>{t('detail.consult247')}</span>
                 </a>
               </div>
             </div>
@@ -395,14 +406,14 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 }`}
               >
                 {isOutOfStock ? (
-                  'Tạm hết hàng'
+                  t('detail.outOfStockBtn')
                 ) : isAdded ? (
                   <>
-                    <CheckCircle2 size={18} /> Đã thêm vào giỏ!
+                    <CheckCircle2 size={18} /> {t('detail.addedToCart')}
                   </>
                 ) : (
                   <>
-                    <ShoppingCart size={18} /> Thêm vào giỏ hàng
+                    <ShoppingCart size={18} /> {t('detail.addToCart')}
                   </>
                 )}
               </button>
@@ -414,7 +425,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   onClick={() => onBuyNow(med, quantity * currentMultiplier, selectedUnit)}
                   className="py-3.5 px-6 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-98 cursor-pointer"
                 >
-                  <Zap size={18} /> Mua ngay
+                  <Zap size={18} /> {t('detail.buyNow')}
                 </button>
               )}
             </div>
@@ -424,34 +435,34 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-100 text-xs">
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
               <span className="text-[10px] font-black text-[#0057cd] uppercase tracking-wider block">
-                Hoạt chất chính
+                {t('detail.spec.activeIngredient')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {med.active_ingredient || 'Đang cập nhật'}
+                {med.active_ingredient || t('detail.spec.updating')}
               </strong>
             </div>
 
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
               <span className="text-[10px] font-black text-[#0057cd] uppercase tracking-wider block">
-                Dạng bào chế
+                {t('detail.spec.dosageForm')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {med.dosage_form || 'Viên nén / Dung dịch'}
+                {med.dosage_form || t('detail.spec.defaultDosageForm')}
               </strong>
             </div>
 
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
               <span className="text-[10px] font-black text-[#0057cd] uppercase tracking-wider block">
-                Quy cách đóng gói
+                {t('detail.spec.packaging')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
-                {packSpec || `${med.unit || 'Hộp'}`}
+                {packSpec || `${med.unit || t('detail.defaultBox')}`}
               </strong>
             </div>
 
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
               <span className="text-[10px] font-black text-[#0057cd] uppercase tracking-wider block">
-                Nhà sản xuất
+                {t('detail.spec.manufacturer')}
               </span>
               <strong className="text-slate-800 line-clamp-1 block mt-0.5">
                 {manufacturerName}
@@ -476,7 +487,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <Info size={16} /> Công dụng & Chỉ định
+            <Info size={16} /> {t('detail.tabs.uses')}
           </button>
 
           <button
@@ -488,7 +499,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <Activity size={16} /> Cách dùng & Liều lượng
+            <Activity size={16} /> {t('detail.tabs.dosage')}
           </button>
 
           <button
@@ -500,7 +511,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <FileText size={16} /> Thành phần hoạt chất
+            <FileText size={16} /> {t('detail.tabs.ingredients')}
           </button>
 
           <button
@@ -512,7 +523,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <ShieldAlert size={16} /> Tác dụng phụ & Thận trọng
+            <ShieldAlert size={16} /> {t('detail.tabs.sideEffects')}
           </button>
         </div>
 
@@ -520,43 +531,43 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         <div className="text-slate-700 text-xs sm:text-sm leading-relaxed space-y-4">
           {activeTab === 'info' && (
             <div className="space-y-3">
-              <h3 className="text-base font-black text-slate-900">Chỉ định và Công dụng thuốc</h3>
-              <p>{med.cong_dung || 'Chưa cập nhật mô tả chi tiết công dụng của thuốc.'}</p>
+              <h3 className="text-base font-black text-slate-900">{t('detail.content.usesHeading')}</h3>
+              <p>{med.cong_dung || t('detail.content.usesEmpty')}</p>
               <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-blue-900 text-xs">
-                💡 <strong>Lời khuyên dược sĩ:</strong> Hãy đọc kỹ hướng dẫn sử dụng trước khi dùng. Nếu các triệu chứng không thuyên giảm sau 3 - 5 ngày dùng thuốc, vui lòng tham khảo ý kiến dược sĩ hoặc bác sĩ chuyên khoa.
+                💡 <strong>{t('detail.content.pharmacistTipLabel')}</strong> {t('detail.content.pharmacistTipText')}
               </div>
             </div>
           )}
 
           {activeTab === 'dosage' && (
             <div className="space-y-3">
-              <h3 className="text-base font-black text-slate-900">Hướng dẫn sử dụng và Liều dùng</h3>
-              <p>{med.cach_dung || 'Dùng theo chỉ định của bác sĩ hoặc hướng dẫn trên tờ rơi sản phẩm.'}</p>
+              <h3 className="text-base font-black text-slate-900">{t('detail.content.dosageHeading')}</h3>
+              <p>{med.cach_dung || t('detail.content.dosageEmpty')}</p>
               <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-100 text-amber-900 text-xs">
-                ⚠️ <strong>Cảnh báo:</strong> Tuyệt đối không tự ý tăng hoặc giảm liều mà không có chỉ định từ nhân viên y tế có chuyên môn.
+                ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {t('detail.content.dosageWarningText')}
               </div>
             </div>
           )}
 
           {activeTab === 'ingredients' && (
             <div className="space-y-3">
-              <h3 className="text-base font-black text-slate-900">Thành phần dược liệu và Hoạt chất</h3>
+              <h3 className="text-base font-black text-slate-900">{t('detail.content.ingredientsHeading')}</h3>
               <p>
-                Hoạt chất chính: <strong>{med.active_ingredient || 'Đang cập nhật'}</strong>
+                {t('detail.content.mainIngredientLabel')} <strong>{med.active_ingredient || t('detail.spec.updating')}</strong>
               </p>
-              {med.strength && <p>Hàm lượng: <strong>{med.strength}</strong></p>}
+              {med.strength && <p>{t('detail.content.strengthLabel')} <strong>{med.strength}</strong></p>}
               <p className="text-slate-500 text-xs">
-                Các tá dược vừa đủ theo tiêu chuẩn Dược thư Quốc gia Việt Nam.
+                {t('detail.content.excipientsNote')}
               </p>
             </div>
           )}
 
           {activeTab === 'sideEffects' && (
             <div className="space-y-3">
-              <h3 className="text-base font-black text-slate-900">Tác dụng phụ cần lưu ý</h3>
-              <p>{med.tac_dung_phu || 'Chưa ghi nhận tác dụng phụ nguy hiểm. Ngưng sử dụng ngay nếu có dấu hiệu phát ban, dị ứng hoặc khó thở.'}</p>
+              <h3 className="text-base font-black text-slate-900">{t('detail.content.sideEffectsHeading')}</h3>
+              <p>{med.tac_dung_phu || t('detail.content.sideEffectsEmpty')}</p>
               <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-100 text-rose-900 text-xs">
-                🛑 <strong>Chống chỉ định:</strong> Người mẫn cảm với bất kỳ thành phần nào của thuốc. Phụ nữ mang thai hoặc cho con bú cần hỏi ý kiến bác sĩ.
+                🛑 <strong>{t('detail.content.contraLabel')}</strong> {t('detail.content.contraText')}
               </div>
             </div>
           )}

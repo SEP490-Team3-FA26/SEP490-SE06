@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import { Loader2, Search, ShoppingCart, Star, Heart, Info, Check,
   ChevronLeft, ChevronRight, XCircle, Activity,
   ShieldAlert, Filter, X, ChevronDown, ChevronUp,
@@ -92,7 +94,51 @@ export const subCategoriesByGroup: {
   }
 };
 
+const SHOP_SUBGROUP_LABEL_KEYS: Record<string, string> = {
+  "Thực phẩm chức năng": "page.subGroup.supplementsParent",
+  "Vitamin & Khoáng chất": "page.subGroup.vitaminsTitle",
+  "Dầu cá - Omega 3": "page.subGroup.fishOil",
+  "Kẽm - Magie": "page.subGroup.zincMag",
+  "Vitamin tổng hợp": "page.subGroup.multivit",
+  "Vitamin C": "page.subGroup.vitaminC",
+  "Canxi & Vitamin D": "page.subGroup.calcium",
+  "Sắt - Axit Folic": "page.subGroup.ironFolic",
+  "Dược mỹ phẩm": "page.subGroup.dermoParent",
+  "Chăm sóc da mặt": "page.subGroup.facialTitle",
+  "Sữa rửa mặt": "page.subGroup.cleanser",
+  "Kem chống nắng da mặt": "page.subGroup.sunscreen",
+  "Dưỡng da mặt": "page.subGroup.moisturizer",
+  "Mặt nạ": "page.subGroup.mask",
+  "Serum, Essence, Ampoule": "page.subGroup.serum",
+  "Tẩy tế bào chết mặt": "page.subGroup.exfoliator",
+  "Xịt khoáng": "page.subGroup.mist",
+  "Nước tẩy trang, dầu tẩy trang": "page.subGroup.makeupRemover",
+  "Miếng dán mụn": "page.subGroup.acnePatch",
+  "Thuốc": "page.subGroup.medicineParent",
+  "Thuốc Kê Đơn & Kháng Sinh (Rx)": "page.subGroup.antibioticsTitle",
+  "Kháng sinh đường uống": "page.subGroup.oralAntibiotics",
+  "Thuốc giảm đau hạ sốt": "page.subGroup.painFever",
+  "Thuốc trị ho cảm & Hô hấp": "page.subGroup.coughCold",
+  "Thuốc dạ dày & Đại tràng": "page.subGroup.stomach",
+  "Thuốc tim mạch & Huyết áp": "page.subGroup.cardio",
+  "Thuốc chống dị ứng": "page.subGroup.allergy",
+  "Thuốc Giảm Đau - Hạ Sốt - Kháng Viêm": "page.subGroup.painTitle",
+  "Paracetamol đơn chất": "page.subGroup.paracetamol",
+  "Giảm đau kết hợp": "page.subGroup.comboPain",
+  "Kháng viêm NSAIDs": "page.subGroup.nsaids",
+  "Hạ sốt dành cho trẻ em": "page.subGroup.kidsFever",
+  "Miếng dán giảm đau": "page.subGroup.painPatch",
+  "Thiết bị y tế": "page.subGroup.devicesParent",
+  "Thiết Bị Y Tế & Dụng Cụ Đo": "page.subGroup.devicesTitle",
+  "Máy đo huyết áp điện tử": "page.subGroup.bpMonitor",
+  "Máy & Que thử đường huyết": "page.subGroup.glucoseMeter",
+  "Nhiệt kế điện tử hồng ngoại": "page.subGroup.thermometer",
+  "Khẩu trang & Băng gạc": "page.subGroup.masksBandages",
+};
+
 export function CustomerShop() {
+  const { t } = useTranslation("shop");
+  const trSub = (label: string) => (SHOP_SUBGROUP_LABEL_KEYS[label] ? t(SHOP_SUBGROUP_LABEL_KEYS[label]) : label);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [medicines, setMedicines] = useState<any[]>([]);
@@ -315,7 +361,7 @@ export function CustomerShop() {
       setAddedItems((prev) => ({ ...prev, [medId]: true }));
       setTimeout(() => setAddedItems((prev) => ({ ...prev, [medId]: false })), 1500);
     } catch (err: any) {
-      showToast(err.response?.data?.message || err.message || "Lỗi kết nối khi thêm vào giỏ");
+      showToast(getLocalizedErrorMessage(err, "shop:page.addToCartError"));
     }
   };
 
@@ -355,6 +401,7 @@ export function CustomerShop() {
       toggleSection={toggleSection}
       handleResetFilters={handleResetFilters}
       hasAnyFilter={hasAnyFilter}
+      enableI18n={true}
     />
   );
 
@@ -427,7 +474,7 @@ export function CustomerShop() {
       {/* 1. BREADCRUMB NAVIGATION (LONG CHÂU STANDARD) */}
       {/* ========================================================================= */}
       <nav className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-        <Link to="/" className="text-[#0057cd] hover:underline">Trang chủ</Link>
+        <Link to="/" className="text-[#0057cd] hover:underline">{t("page.home")}</Link>
         <span className="text-slate-300">/</span>
         <button
           onClick={() => {
@@ -436,10 +483,10 @@ export function CustomerShop() {
           }}
           className="text-[#0057cd] hover:underline cursor-pointer"
         >
-          {currentSubGroupData.parentName}
+          {trSub(currentSubGroupData.parentName)}
         </button>
         <span className="text-slate-300">/</span>
-        <span className="text-slate-800 font-bold">{currentSubGroupData.title}</span>
+        <span className="text-slate-800 font-bold">{trSub(currentSubGroupData.title)}</span>
       </nav>
 
       {/* ========================================================================= */}
@@ -447,7 +494,7 @@ export function CustomerShop() {
       {/* ========================================================================= */}
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-          {currentSubGroupData.title}
+          {trSub(currentSubGroupData.title)}
         </h1>
       </div>
 
@@ -489,12 +536,12 @@ export function CustomerShop() {
                 <span className={`text-xs font-bold leading-snug line-clamp-2 transition-colors ${
                   isSelected ? "text-[#0057cd] font-black" : "text-slate-800 group-hover:text-[#0057cd]"
                 }`}>
-                  {card.name}
+                  {trSub(card.name)}
                 </span>
                 {/* Áp dụng Cách 1: Ẩn số cứng hardcode. Chỉ hiển thị khi có số lượng thực tế query trực tiếp từ MongoDB */}
                 {realCategoryCounts[card.id] !== undefined ? (
                   <span className="text-[11px] text-slate-400 font-medium mt-0.5">
-                    {realCategoryCounts[card.id]} sản phẩm
+                    {t("page.productCount", { count: realCategoryCounts[card.id] })}
                   </span>
                 ) : null}
               </div>
@@ -529,7 +576,7 @@ export function CustomerShop() {
             <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowMobileFilters(false)}></div>
             <div className="relative w-80 max-w-full bg-white h-full p-6 shadow-xl flex flex-col overflow-y-auto no-scrollbar z-10">
               <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-                <span className="font-black text-sm uppercase tracking-wider text-slate-800">Bộ lọc nâng cao</span>
+                <span className="font-black text-sm uppercase tracking-wider text-slate-800">{t("page.advancedFilter")}</span>
                 <button onClick={() => setShowMobileFilters(false)} className="p-1 hover:bg-slate-100 rounded-lg text-slate-500 cursor-pointer">
                   <X size={18} />
                 </button>
@@ -548,11 +595,11 @@ export function CustomerShop() {
           <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-slate-900">Danh sách sản phẩm</h2>
+                <h2 className="text-base font-black text-slate-900">{t("page.productListTitle")}</h2>
                 <span className="text-xs text-slate-400 font-semibold">({totalItems || sortedMedicines.length})</span>
               </div>
               <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                Lưu ý: Thuốc kê đơn và một số sản phẩm sẽ cần tư vấn từ dược sĩ
+                {t("page.rxNotice")}
               </p>
             </div>
 
@@ -563,13 +610,13 @@ export function CustomerShop() {
                 className="lg:hidden px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-full text-xs font-bold text-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Filter size={13} className="text-[#0057cd]" />
-                <span>Bộ lọc</span>
+                <span>{t("page.filterBtn")}</span>
                 {hasActiveFilters && <span className="w-1.5 h-1.5 bg-rose-500 rounded-full"></span>}
               </button>
 
               {/* Sorting Pills */}
               <div className="flex items-center gap-1.5 text-xs font-bold">
-                <span className="text-slate-500 text-xs hidden sm:inline font-medium">Sắp xếp theo:</span>
+                <span className="text-slate-500 text-xs hidden sm:inline font-medium">{t("page.sortBy")}</span>
                 
                 <button
                   onClick={() => setSortBy("bestseller")}
@@ -579,7 +626,7 @@ export function CustomerShop() {
                       : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"
                   }`}
                 >
-                  Bán chạy
+                  {t("page.sortBestSeller")}
                 </button>
 
                 <button
@@ -590,7 +637,7 @@ export function CustomerShop() {
                       : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"
                   }`}
                 >
-                  Giá thấp
+                  {t("page.sortPriceAsc")}
                 </button>
 
                 <button
@@ -601,7 +648,7 @@ export function CustomerShop() {
                       : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"
                   }`}
                 >
-                  Giá cao
+                  {t("page.sortPriceDesc")}
                 </button>
               </div>
             </div>
@@ -610,22 +657,22 @@ export function CustomerShop() {
           {/* Active Filter Pills Tags */}
           {hasActiveFilters && (
             <div className="flex flex-wrap items-center gap-2 mb-4 text-xs">
-              <span className="font-bold text-slate-400 mr-1 uppercase text-[10px]">Đang lọc:</span>
+              <span className="font-bold text-slate-400 mr-1 uppercase text-[10px]">{t("page.activeFilters")}</span>
               {searchQuery && (
                 <span className="px-3 py-1 bg-slate-100 text-slate-700 font-bold rounded-xl flex items-center gap-1.5">
-                  Từ khóa: "{searchQuery}"
+                  {t("page.keywordChip", { query: searchQuery })}
                   <X size={12} className="cursor-pointer text-slate-400 hover:text-slate-650" onClick={() => setSearchQuery("")} />
                 </span>
               )}
               {selectedCategory && (
                 <span className="px-3 py-1 bg-blue-50 text-blue-700 font-bold rounded-xl flex items-center gap-1.5 border border-blue-100">
-                  Nhóm: {selectedCategory}
+                  {t("page.categoryChip", { category: selectedCategory })}
                   <X size={12} className="cursor-pointer text-blue-400 hover:text-blue-700" onClick={() => setSelectedCategory("")} />
                 </span>
               )}
               {selectedPriceRange && (
                 <span className="px-3 py-1 bg-amber-50 text-amber-700 font-bold rounded-xl flex items-center gap-1.5 border border-amber-100">
-                  Giá: {selectedPriceRange}
+                  {t("page.priceChip", { price: selectedPriceRange })}
                   <X size={12} className="cursor-pointer text-amber-400 hover:text-amber-700" onClick={() => setSelectedPriceRange("")} />
                 </span>
               )}
@@ -633,7 +680,7 @@ export function CustomerShop() {
                 onClick={handleResetFilters}
                 className="text-rose-500 hover:text-rose-700 font-black uppercase text-[10px] tracking-wider ml-1 cursor-pointer"
               >
-                Xóa bộ lọc
+                {t("page.clearFilters")}
               </button>
             </div>
           )}
@@ -642,7 +689,7 @@ export function CustomerShop() {
           {loading ? (
             <div className="flex flex-col items-center justify-center py-32 gap-3">
               <Loader2 size={36} className="animate-spin text-emerald-600" />
-              <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Đang tải danh sách dược phẩm...</span>
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t("page.loading")}</span>
             </div>
           ) : sortedMedicines.length > 0 ? (
             <div className="flex flex-col gap-8 flex-1 justify-between">
@@ -658,6 +705,7 @@ export function CustomerShop() {
                       onToggleWishlist={toggleWishlist}
                       onClick={() => { navigate(`/customer/product/${medId}`); }}
                       onAddToCart={(m, qty, _unit) => { handleAddToCart(m, qty); }}
+                      enableI18n={true}
                     />
                   );
                 })}
@@ -669,14 +717,15 @@ export function CustomerShop() {
                 setCurrentPage={setCurrentPage}
                 totalPages={totalPages}
                 totalItems={totalItems}
+                enableI18n={true}
               />
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center flex flex-col items-center justify-center">
               <Info size={40} className="text-slate-300 mb-3" />
-              <h3 className="font-extrabold text-slate-700 text-md">Không tìm thấy sản phẩm phù hợp</h3>
+              <h3 className="font-extrabold text-slate-700 text-md">{t("page.emptyTitle")}</h3>
               <p className="text-slate-400 text-xs mt-1.5 max-w-sm font-semibold">
-                Thử chọn nhóm danh mục con khác hoặc xóa bớt tiêu chí lọc để xem thêm dược phẩm.
+                {t("page.emptyDesc")}
               </p>
             </div>
           )}

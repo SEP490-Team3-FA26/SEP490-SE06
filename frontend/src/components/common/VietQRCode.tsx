@@ -1,11 +1,14 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { useTranslation } from 'react-i18next';
 
 interface VietQRCodeProps {
   value: string;
   size?: number;
   className?: string;
   alt?: string;
+  /** Bật dịch đa ngôn ngữ (chỉ bật ở trang khách hàng; nội bộ giữ mặc định false -> luôn tiếng Việt) */
+  enableI18n?: boolean;
 }
 
 export const VietQRCode: React.FC<VietQRCodeProps> = ({
@@ -13,14 +16,16 @@ export const VietQRCode: React.FC<VietQRCodeProps> = ({
   size = 224,
   className = '',
   alt = 'VietQR Code',
+  enableI18n = false,
 }) => {
+  const { t } = useTranslation('checkout', { lng: enableI18n ? undefined : 'vi' });
   if (!value) {
     return (
       <div
         style={{ width: size, height: size }}
         className={`bg-slate-100 flex items-center justify-center text-slate-400 text-xs font-semibold rounded-xl border border-slate-200 animate-pulse ${className}`}
       >
-        Đang tạo mã QR...
+        {t('qr.generating')}
       </div>
     );
   }

@@ -1,5 +1,6 @@
 import { Check, ChevronDown, ChevronUp, Filter, RotateCcw } from "lucide-react";
 import React from "react";
+import { useTranslation } from "react-i18next";
 
 export interface ShopFilterSidebarProps {
   selectedTargetGroup: string;
@@ -24,6 +25,8 @@ export interface ShopFilterSidebarProps {
   toggleSection: (section: string) => void;
   handleResetFilters: () => void;
   hasAnyFilter: boolean;
+  /** Bật dịch đa ngôn ngữ (chỉ bật ở trang khách hàng; nội bộ giữ mặc định false -> luôn tiếng Việt) */
+  enableI18n?: boolean;
 }
 
 export function ShopFilterSidebar({
@@ -37,14 +40,16 @@ export function ShopFilterSidebar({
   selectedIngredient, setSelectedIngredient,
   selectedClassification, setSelectedClassification,
   expandedSections, toggleSection,
-  handleResetFilters, hasAnyFilter
+  handleResetFilters, hasAnyFilter,
+  enableI18n = false
 }: ShopFilterSidebarProps) {
+  const { t } = useTranslation("shop", { lng: enableI18n ? undefined : "vi" });
   return (
     <div className="flex flex-col gap-5 text-slate-700">
       <div className="flex items-center justify-between border-b border-slate-100 pb-3">
         <div className="flex items-center gap-2 font-black text-xs text-slate-800 uppercase tracking-widest">
           <Filter size={16} className="text-blue-600" />
-          <span>Bộ lọc nâng cao</span>
+          <span>{t("filter.title")}</span>
         </div>
         {hasAnyFilter && (
           <button
@@ -52,7 +57,7 @@ export function ShopFilterSidebar({
             className="text-[10px] font-black uppercase tracking-wider text-rose-500 hover:text-rose-700 flex items-center gap-1 cursor-pointer transition-colors px-2 py-1 bg-rose-50 rounded-lg"
           >
             <RotateCcw size={10} />
-            Xóa tất cả
+            {t("filter.clearAll")}
           </button>
         )}
       </div>
@@ -63,17 +68,17 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("price")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-700 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Giá bán</span>
+          <span>{t("filter.price")}</span>
           {expandedSections.price ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.price && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả mức giá" },
-              { value: "under-100", label: "Dưới 100.000đ" },
-              { value: "100-300", label: "100.000đ đến 300.000đ" },
-              { value: "300-500", label: "300.000đ đến 500.000đ" },
-              { value: "over-500", label: "Trên 500.000đ" }
+              { value: "", label: t("filter.priceAll") },
+              { value: "under-100", label: t("filter.priceUnder100") },
+              { value: "100-300", label: t("filter.price100To300") },
+              { value: "300-500", label: t("filter.price300To500") },
+              { value: "over-500", label: t("filter.priceOver500") }
             ].map(item => (
               <button
                 key={item.value}
@@ -99,15 +104,15 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("classification")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-700 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Loại thuốc</span>
+          <span>{t("filter.classification")}</span>
           {expandedSections.classification ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.classification && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả các loại" },
-              { value: "PRESCRIPTION_ANTIBIOTIC", label: "Thuốc kê đơn (Rx)" },
-              { value: "COMMON_SUPPLEMENT", label: "Thực phẩm bổ sung" }
+              { value: "", label: t("filter.classificationAll") },
+              { value: "PRESCRIPTION_ANTIBIOTIC", label: t("filter.classificationRx") },
+              { value: "COMMON_SUPPLEMENT", label: t("filter.classificationSupplement") }
             ].map(item => (
               <label key={item.value} className={`flex items-center justify-between py-1.5 px-2.5 rounded-xl cursor-pointer text-xs font-bold transition-all ${selectedClassification === item.value ? 'bg-blue-50/70 text-blue-700 border border-blue-100' : 'text-slate-500 hover:bg-slate-50 border border-transparent'}`}>
                 <div className="flex items-center gap-2">
@@ -133,18 +138,18 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("targetGroup")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-700 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Đối tượng sử dụng</span>
+          <span>{t("filter.targetGroup")}</span>
           {expandedSections.targetGroup ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.targetGroup && (
           <div className="flex flex-col gap-2 mt-2.5">
             {[
-              { value: "", label: "Tất cả" },
-              { value: "Người lớn", label: "Người lớn" },
-              { value: "Trẻ em", label: "Trẻ em" },
-              { value: "Trẻ nhỏ", label: "Trẻ nhỏ" },
-              { value: "Trẻ sơ sinh", label: "Trẻ sơ sinh" },
-              { value: "Người cao tuổi", label: "Người cao tuổi" }
+              { value: "", label: t("filter.all") },
+              { value: "Người lớn", label: t("filter.adult") },
+              { value: "Trẻ em", label: t("filter.child") },
+              { value: "Trẻ nhỏ", label: t("filter.toddler") },
+              { value: "Trẻ sơ sinh", label: t("filter.infant") },
+              { value: "Người cao tuổi", label: t("filter.senior") }
             ].map(item => (
               <label key={item.value} className={`flex items-center justify-between py-1.5 px-2.5 rounded-xl cursor-pointer text-xs font-bold transition-all ${selectedTargetGroup === item.value ? 'bg-blue-50/70 text-blue-700 border border-blue-100' : 'text-slate-600 hover:bg-slate-50 border border-transparent'}`}>
                 <div className="flex items-center gap-2.5">
@@ -169,18 +174,18 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("country")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-655 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Nước sản xuất</span>
+          <span>{t("filter.country")}</span>
           {expandedSections.country ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.country && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả" },
-              { value: "Việt Nam", label: "Việt Nam" },
-              { value: "Hoa Kỳ", label: "Hoa Kỳ" },
-              { value: "Pháp", label: "Pháp" },
-              { value: "Đức", label: "Đức" },
-              { value: "Nhật Bản", label: "Nhật Bản" }
+              { value: "", label: t("filter.all") },
+              { value: "Việt Nam", label: t("filter.vietnam") },
+              { value: "Hoa Kỳ", label: t("filter.usa") },
+              { value: "Pháp", label: t("filter.france") },
+              { value: "Đức", label: t("filter.germany") },
+              { value: "Nhật Bản", label: t("filter.japan") }
             ].map(item => (
               <label key={item.value} className={`flex items-center justify-between py-1.5 px-2.5 rounded-xl cursor-pointer text-xs font-bold transition-all ${selectedCountry === item.value ? 'bg-blue-50/70 text-blue-700 border border-blue-100' : 'text-slate-500 hover:bg-slate-50 border border-transparent'}`}>
                 <div className="flex items-center gap-2">
@@ -206,18 +211,18 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("indication")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-655 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Chỉ định</span>
+          <span>{t("filter.indication")}</span>
           {expandedSections.indication ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.indication && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả" },
-              { value: "Giảm đau", label: "Giảm đau / Hạ sốt" },
-              { value: "Kháng sinh", label: "Kháng sinh" },
-              { value: "Dị ứng", label: "Chống dị ứng" },
-              { value: "Ho", label: "Ho / Sổ mũi" },
-              { value: "Dạ dày", label: "Tiêu hóa / Dạ dày" }
+              { value: "", label: t("filter.all") },
+              { value: "Giảm đau", label: t("filter.indicationPain") },
+              { value: "Kháng sinh", label: t("filter.indicationAntibiotic") },
+              { value: "Dị ứng", label: t("filter.indicationAllergy") },
+              { value: "Ho", label: t("filter.indicationCough") },
+              { value: "Dạ dày", label: t("filter.indicationStomach") }
             ].map(item => (
               <label key={item.value} className={`flex items-center justify-between py-1.5 px-2.5 rounded-xl cursor-pointer text-xs font-bold transition-all ${selectedIndication === item.value ? 'bg-blue-50/70 text-blue-700 border border-blue-100' : 'text-slate-500 hover:bg-slate-50 border border-transparent'}`}>
                 <div className="flex items-center gap-2">
@@ -243,13 +248,13 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("brand")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-655 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Thương hiệu</span>
+          <span>{t("filter.brand")}</span>
           {expandedSections.brand ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.brand && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả" },
+              { value: "", label: t("filter.all") },
               { value: "Abbott", label: "Abbott" },
               { value: "Traphaco", label: "Traphaco" },
               { value: "Sanofi", label: "Sanofi" },
@@ -280,18 +285,18 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("brandOrigin")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-655 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Xuất xứ thương hiệu</span>
+          <span>{t("filter.brandOrigin")}</span>
           {expandedSections.brandOrigin ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.brandOrigin && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả" },
-              { value: "Việt Nam", label: "Việt Nam" },
-              { value: "Hoa Kỳ", label: "Hoa Kỳ" },
-              { value: "Pháp", label: "Pháp" },
-              { value: "Đức", label: "Đức" },
-              { value: "Nhật Bản", label: "Nhật Bản" }
+              { value: "", label: t("filter.all") },
+              { value: "Việt Nam", label: t("filter.vietnam") },
+              { value: "Hoa Kỳ", label: t("filter.usa") },
+              { value: "Pháp", label: t("filter.france") },
+              { value: "Đức", label: t("filter.germany") },
+              { value: "Nhật Bản", label: t("filter.japan") }
             ].map(item => (
               <label key={item.value} className={`flex items-center justify-between py-1.5 px-2.5 rounded-xl cursor-pointer text-xs font-bold transition-all ${selectedBrandOrigin === item.value ? 'bg-blue-50/70 text-blue-700 border border-blue-100' : 'text-slate-500 hover:bg-slate-50 border border-transparent'}`}>
                 <div className="flex items-center gap-2">
@@ -317,13 +322,13 @@ export function ShopFilterSidebar({
           onClick={() => toggleSection("ingredient")}
           className="flex items-center justify-between w-full font-extrabold text-[11px] text-slate-655 hover:text-blue-600 uppercase tracking-wider transition-colors cursor-pointer"
         >
-          <span>Thành phần hoạt chất</span>
+          <span>{t("filter.ingredient")}</span>
           {expandedSections.ingredient ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
         {expandedSections.ingredient && (
           <div className="flex flex-col gap-1.5 mt-2.5">
             {[
-              { value: "", label: "Tất cả hoạt chất" },
+              { value: "", label: t("filter.ingredientAll") },
               { value: "Paracetamol", label: "Paracetamol" },
               { value: "Ibuprofen", label: "Ibuprofen" },
               { value: "Amoxicillin", label: "Amoxicillin" },

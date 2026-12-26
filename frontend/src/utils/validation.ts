@@ -10,6 +10,8 @@ export interface ValidationResult {
   valid: boolean;
   normalized: string;
   error?: string;
+  // Mã lỗi tùy chọn để các trang Auth song ngữ ánh xạ sang key i18n mà không làm đổi chuỗi tiếng Việt mặc định ở trang nội bộ
+  errorCode?: string;
 }
 
 /**
@@ -33,20 +35,20 @@ export function normalizePhoneVN(raw: string): string {
 export function validateEmail(raw: string): ValidationResult {
   const trimmed = String(raw || '').trim().toLowerCase();
   if (!trimmed) {
-    return { valid: false, normalized: '', error: 'Vui lòng nhập địa chỉ email.' };
+    return { valid: false, normalized: '', error: 'Vui lòng nhập địa chỉ email.', errorCode: 'emailRequired' };
   }
   if (trimmed.length > 254) {
-    return { valid: false, normalized: trimmed, error: 'Email không được vượt quá 254 ký tự.' };
+    return { valid: false, normalized: trimmed, error: 'Email không được vượt quá 254 ký tự.', errorCode: 'emailTooLong' };
   }
   if (trimmed.includes('..')) {
-    return { valid: false, normalized: trimmed, error: 'Email không được chứa hai dấu chấm liên tiếp.' };
+    return { valid: false, normalized: trimmed, error: 'Email không được chứa hai dấu chấm liên tiếp.', errorCode: 'emailConsecutiveDots' };
   }
   const [, domain] = trimmed.split('@');
   if (domain && (domain.startsWith('.') || domain.startsWith('-') || domain.endsWith('-') || domain.endsWith('.'))) {
-    return { valid: false, normalized: trimmed, error: 'Tên miền email không hợp lệ.' };
+    return { valid: false, normalized: trimmed, error: 'Tên miền email không hợp lệ.', errorCode: 'emailInvalidDomain' };
   }
   if (!EMAIL_REGEX.test(trimmed)) {
-    return { valid: false, normalized: trimmed, error: 'Định dạng email không hợp lệ (ví dụ: ten@domain.com).' };
+    return { valid: false, normalized: trimmed, error: 'Định dạng email không hợp lệ (ví dụ: ten@domain.com).', errorCode: 'emailInvalidFormat' };
   }
   return { valid: true, normalized: trimmed };
 }
@@ -60,17 +62,17 @@ export function validatePhoneVN(raw: string, required = true): ValidationResult 
     if (!required) {
       return { valid: true, normalized: '' };
     }
-    return { valid: false, normalized: '', error: 'Vui lòng nhập số điện thoại.' };
+    return { valid: false, normalized: '', error: 'Vui lòng nhập số điện thoại.', errorCode: 'phoneRequired' };
   }
   const normalized = normalizePhoneVN(trimmed);
   if (!/^\d+$/.test(normalized)) {
-    return { valid: false, normalized, error: 'Số điện thoại chỉ được chứa chữ số.' };
+    return { valid: false, normalized, error: 'Số điện thoại chỉ được chứa chữ số.', errorCode: 'phoneDigitsOnly' };
   }
   if (normalized.length !== 10) {
-    return { valid: false, normalized, error: 'Số điện thoại phải gồm đúng 10 chữ số.' };
+    return { valid: false, normalized, error: 'Số điện thoại phải gồm đúng 10 chữ số.', errorCode: 'phoneInvalidLength' };
   }
   if (!PHONE_VN_REGEX.test(normalized)) {
-    return { valid: false, normalized, error: 'Đầu số điện thoại Việt Nam không hợp lệ (phải là 03, 05, 07, 08 hoặc 09).' };
+    return { valid: false, normalized, error: 'Đầu số điện thoại Việt Nam không hợp lệ (phải là 03, 05, 07, 08 hoặc 09).', errorCode: 'phoneInvalidPrefix' };
   }
   return { valid: true, normalized };
 }
@@ -110,7 +112,7 @@ export function validateBranchContactVN(raw: string, required = true): Validatio
 export function validateLoginIdentifier(raw: string): ValidationResult {
   const trimmed = String(raw || '').trim();
   if (!trimmed) {
-    return { valid: false, normalized: '', error: 'Vui lòng nhập Email hoặc Số điện thoại.' };
+    return { valid: false, normalized: '', error: 'Vui lòng nhập Email hoặc Số điện thoại.', errorCode: 'identifierRequired' };
   }
 
   // Nếu chứa '@' -> kiểm tra theo chuẩn Email
@@ -127,5 +129,6 @@ export function validateLoginIdentifier(raw: string): ValidationResult {
     valid: false,
     normalized: trimmed,
     error: 'Vui lòng nhập đúng định dạng Email hoặc Số điện thoại (10 số).',
+    errorCode: 'identifierInvalid',
   };
 }

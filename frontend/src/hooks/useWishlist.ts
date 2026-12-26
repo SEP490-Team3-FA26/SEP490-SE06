@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { wishlistService, WishlistItem } from '../services/sales/wishlist.service';
+import i18n from '../i18n';
+import { getLocalizedErrorMessage } from '../i18n/errorMessage';
 
 /**
  * Custom Hook useWishlist
@@ -22,7 +24,7 @@ export function useWishlist() {
       const res = await wishlistService.getWishlist();
       setItems(Array.isArray(res?.items) ? res.items : []);
     } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Không thể tải danh sách yêu thích');
+      setError(getLocalizedErrorMessage(err, 'wishlist:hook.loadError'));
     } finally {
       if (!isSilent) setLoading(false);
     }
@@ -60,10 +62,10 @@ export function useWishlist() {
    */
   const addToWishlist = async (med: any) => {
     const medId = med.id || med._id || med.medicineId;
-    if (!medId) return { success: false, error: 'Thiếu ID sản phẩm' };
+    if (!medId) return { success: false, error: i18n.t('wishlist:hook.missingId') };
 
     if (isInWishlist(medId)) {
-      return { success: true, message: 'Sản phẩm đã có trong danh sách' };
+      return { success: true, message: i18n.t('wishlist:hook.alreadyExists') };
     }
 
     // Optimistic UI: Thêm ngay vào state
@@ -71,10 +73,10 @@ export function useWishlist() {
     const newItem: WishlistItem = {
       id: medId,
       _id: medId,
-      name: med.name || 'Sản phẩm',
+      name: med.name || i18n.t('wishlist:hook.defaultProduct'),
       active_ingredient: med.active_ingredient || '',
-      category: med.category || 'Dược phẩm',
-      unit: med.unit || 'Hộp',
+      category: med.category || i18n.t('wishlist:hook.defaultCategory'),
+      unit: med.unit || i18n.t('wishlist:hook.defaultUnit'),
       image: med.image || '',
       price: med.price || 0,
       stock: med.stock !== undefined ? med.stock : 999,
@@ -90,7 +92,7 @@ export function useWishlist() {
     } catch (err: any) {
       // Rollback nếu thất bại
       setItems(previousItems);
-      const msg = err?.response?.data?.message || err?.message || 'Lỗi khi thêm vào yêu thích';
+      const msg = getLocalizedErrorMessage(err, 'wishlist:hook.addError');
       return { success: false, error: msg };
     } finally {
       setSubmitting(false);
@@ -112,7 +114,7 @@ export function useWishlist() {
     } catch (err: any) {
       // Rollback nếu thất bại
       setItems(previousItems);
-      const msg = err?.response?.data?.message || err?.message || 'Lỗi khi xóa khỏi yêu thích';
+      const msg = getLocalizedErrorMessage(err, 'wishlist:hook.removeError');
       return { success: false, error: msg };
     } finally {
       setSubmitting(false);
@@ -145,7 +147,7 @@ export function useWishlist() {
       return { success: true };
     } catch (err: any) {
       setItems(previousItems);
-      const msg = err?.response?.data?.message || err?.message || 'Lỗi khi làm trống danh sách';
+      const msg = getLocalizedErrorMessage(err, 'wishlist:hook.clearError');
       return { success: false, error: msg };
     } finally {
       setSubmitting(false);

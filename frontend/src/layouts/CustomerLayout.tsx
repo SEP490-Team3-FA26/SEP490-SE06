@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Outlet } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { CustomerHeader } from "../components/common/CustomerHeader";
 import { ChatWidget } from "../components/chat";
 import { FirstTimeHealthOnboardingModal } from "../components/health/FirstTimeHealthOnboardingModal";
@@ -7,6 +8,7 @@ import { authService } from "../services/auth/auth.service";
 import { customerService } from "../services/sales/customer.service";
 
 export function CustomerLayout() {
+  const { t } = useTranslation("common");
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [userProfile, setUserProfile] = useState<any>(null);
 
@@ -45,11 +47,11 @@ export function CustomerLayout() {
       {/* Compliant Footer */}
       <footer className="bg-slate-900 text-slate-400 py-6 border-t border-slate-800 text-center text-xs font-semibold">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p>© 2026 ABC Pharmacy. Chuỗi nhà thuốc số 3.0 & Cổng mua sắm Dược phẩm AI an toàn.</p>
+          <p>{t("footer.copyright")}</p>
           <div className="flex gap-4">
-            <span className="text-sky-400 font-bold">● Đạt chuẩn GPP Bộ Y Tế</span>
+            <span className="text-sky-400 font-bold">{t("footer.gppBadge")}</span>
             <span className="text-slate-500">|</span>
-            <span className="text-blue-400">AI-driven prescription & retail</span>
+            <span className="text-blue-400">{t("footer.aiTagline")}</span>
           </div>
         </div>
       </footer>
@@ -62,7 +64,7 @@ export function CustomerLayout() {
         isOpen={isOnboardingOpen}
         isRequired={true}
         onClose={() => setIsOnboardingOpen(false)}
-        userFullName={userProfile?.fullName || userProfile?.email || "Quý khách"}
+        userFullName={userProfile?.fullName || userProfile?.email || t("footer.guestFallback")}
         onSuccess={() => setIsOnboardingOpen(false)}
       />
     </div>
