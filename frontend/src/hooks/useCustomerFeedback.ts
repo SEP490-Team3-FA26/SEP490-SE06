@@ -3,6 +3,8 @@ import {
   feedbackService,
   FeedbackSubmissionResponse,
 } from '../services/sales/feedback.service';
+import i18n from '../i18n';
+import { getLocalizedErrorMessage } from '../i18n/errorMessage';
 
 export function useCustomerFeedback(orderCode: string) {
   const [loadingOrder, setLoadingOrder] = useState<boolean>(true);
@@ -69,13 +71,13 @@ export function useCustomerFeedback(orderCode: string) {
     setErrorMsg('');
 
     if (!phone.trim()) {
-      const err = 'Vui lòng nhập Số điện thoại để hệ thống cộng điểm thưởng và gửi mã giảm giá cho bạn.';
+      const err = i18n.t('feedback:hook.missingPhone');
       setErrorMsg(err);
       return { success: false, error: err };
     }
 
     if (!orderCode) {
-      const err = 'Thiếu mã hóa đơn. Vui lòng quét lại mã QR trên hóa đơn của bạn.';
+      const err = i18n.t('feedback:hook.missingOrderCode');
       setErrorMsg(err);
       return { success: false, error: err };
     }
@@ -85,7 +87,7 @@ export function useCustomerFeedback(orderCode: string) {
       const res = await feedbackService.submitFeedback({
         orderCode,
         branchId: orderData?.branchId || 'BR-001',
-        branchName: orderData?.branchName || 'Chi nhánh ABC Pharmacy',
+        branchName: orderData?.branchName || i18n.t('feedback:hook.defaultBranch'),
         customerPhone: phone.trim(),
         customerName: customerName.trim(),
         rating,
@@ -112,7 +114,7 @@ export function useCustomerFeedback(orderCode: string) {
 
       return { success: true, data: res };
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Có lỗi xảy ra khi gửi đánh giá. Vui lòng thử lại sau.';
+      const msg = getLocalizedErrorMessage(err, 'feedback:hook.submitError');
       setErrorMsg(msg);
       return { success: false, error: msg };
     } finally {
