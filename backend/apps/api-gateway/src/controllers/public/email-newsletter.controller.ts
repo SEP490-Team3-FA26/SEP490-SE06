@@ -8,6 +8,8 @@ import {
   Req,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ClientKafka } from '@nestjs/microservices';
@@ -67,14 +69,14 @@ export class EmailNewsletterController {
     // Xác thực chữ ký Svix/Resend HMAC-SHA256; bắt buộc cấu hình secret ở production (fail-closed)
     const webhookSecret = (process.env.RESEND_WEBHOOK_SECRET || process.env.SVIX_SECRET || '').trim();
     if (!webhookSecret && process.env.NODE_ENV === 'production') {
-      return { received: false, error: 'Webhook secret not configured' };
+      throw new ServiceUnavailableException('Webhook secret not configured');
     }
     if (webhookSecret) {
       const svixId = String(req?.headers?.['svix-id'] || '');
       const svixTimestamp = String(req?.headers?.['svix-timestamp'] || '');
       const svixSignature = String(req?.headers?.['svix-signature'] || '');
       if (!svixId || !svixTimestamp || !svixSignature) {
-        return { received: false, error: 'Missing webhook signature headers' };
+        throw new UnauthorizedException('Missing webhook signature headers');
       }
       const rawBody =
         typeof req?.rawBody === 'string'
@@ -96,7 +98,7 @@ export class EmailNewsletterController {
         return sigBuf.length === expectedBuf.length && timingSafeEqual(sigBuf, expectedBuf);
       });
       if (!isValid) {
-        return { received: false, error: 'Invalid webhook signature' };
+        throw new UnauthorizedException('Invalid webhook signature');
       }
     }
     // Emit bất đồng bộ — không cần chờ kết quả

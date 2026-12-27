@@ -49,7 +49,7 @@ export function ForgotPassword() {
         <p className="text-sm font-medium text-slate-500 mt-2">Nhập email của bạn để nhận mã khôi phục</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
         <div className="space-y-1.5">
           <label className="block text-sm font-bold text-slate-700">Email liên hệ</label>
           <div className="relative group">
@@ -59,7 +59,11 @@ export function ForgotPassword() {
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError("");
+              }}
+              maxLength={150}
               className="w-full pl-11 pr-4 py-3 bg-white/60 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0057cd] focus:bg-white transition-all shadow-sm"
               placeholder="Nhập email của bạn"
               required

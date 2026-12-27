@@ -63,6 +63,30 @@ export class OrderController implements OnModuleInit {
     ]);
   }
 
+  private validateRedirectUrl(rawUrl?: string, fieldName = 'returnUrl') {
+    if (!rawUrl) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new BadRequestException(`${fieldName} không phải URL hợp lệ`);
+    }
+    const allowedOrigins = new Set([
+      'https://abcpharmacy.store',
+      'https://www.abcpharmacy.store',
+      ...(process.env.CORS_ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean),
+    ]);
+    const isDevLocal =
+      process.env.NODE_ENV !== 'production' &&
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(parsed.origin);
+    if (!allowedOrigins.has(parsed.origin) && !isDevLocal) {
+      throw new BadRequestException(`${fieldName} không thuộc danh sách tên miền được phép`);
+    }
+  }
+
   @Post()
   @ApiBearerAuth()
   // Bắt buộc đăng nhập JWT mới được đặt hàng (chặn spam đơn ảo & giữ tồn kho trái phép)
@@ -98,7 +122,18 @@ export class OrderController implements OnModuleInit {
       }
       data.type = 'ONLINE';
       data.paymentMethod = 'QR_PAY';
+      // Chặn user thường dùng SĐT người khác để trừ điểm loyalty trái phép
+      if (data.patientPhone && req.user?.phone && data.patientPhone.trim() !== String(req.user.phone).trim()) {
+        throw new ForbiddenException('Không được phép sử dụng số điện thoại của người khác cho đơn đặt hàng trực tuyến');
+      }
+      if (req.user?.phone) {
+        data.patientPhone = String(req.user.phone).trim();
+      } else if (data.redeemedPoints && data.redeemedPoints > 0) {
+        throw new ForbiddenException('Tài khoản chưa liên kết số điện thoại để quy đổi điểm thưởng');
+      }
     }
+    this.validateRedirectUrl(data.returnUrl, 'returnUrl');
+    this.validateRedirectUrl(data.cancelUrl, 'cancelUrl');
     if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(callerRole)) {
       throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }
@@ -340,7 +375,17 @@ export class OrderController implements OnModuleInit {
       }
       data.type = 'ONLINE';
       data.branchId = 'CENTRAL_WH';
+      if (data.patientPhone && req.user?.phone && data.patientPhone.trim() !== String(req.user.phone).trim()) {
+        throw new ForbiddenException('Không được phép sử dụng số điện thoại của người khác khi tạo link thanh toán');
+      }
+      if (req.user?.phone) {
+        data.patientPhone = String(req.user.phone).trim();
+      } else if (data.redeemedPoints && data.redeemedPoints > 0) {
+        throw new ForbiddenException('Tài khoản chưa liên kết số điện thoại để quy đổi điểm thưởng');
+      }
     }
+    this.validateRedirectUrl(data.returnUrl, 'returnUrl');
+    this.validateRedirectUrl(data.cancelUrl, 'cancelUrl');
     if (data.type === 'PRESCRIPTION' && !['pharmacist', 'admin', 'director', 'head_branch'].includes(linkCallerRole)) {
       throw new ForbiddenException('Chỉ dược sĩ có thẩm quyền mới được duyệt đơn kê đơn');
     }

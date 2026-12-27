@@ -121,7 +121,15 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      expressApp.use(express.json({ limit: '1mb' }));
+      // Lưu rawBody phục vụ xác thực chữ ký HMAC cho webhook (Resend/Svix)
+      expressApp.use(
+        express.json({
+          limit: '1mb',
+          verify: (req: any, _res: Response, buf: Buffer) => {
+            req.rawBody = buf;
+          },
+        }),
+      );
       expressApp.use(express.urlencoded({ limit: '1mb', extended: true }));
       // Bổ sung HTTP Security Headers cơ bản (không cần cài thêm package helmet)
       expressApp.use((_req: Request, res: Response, next: any) => {

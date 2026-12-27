@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Lock, ShieldCheck, Mail } from "lucide-react";
 import { authService } from "../../services/auth/auth.service";
+import { validateEmail } from "../../utils/validation";
 
 export function ResetPassword() {
   const navigate = useNavigate();
@@ -28,8 +29,38 @@ export function ResetPassword() {
     setError("");
     setSuccess("");
 
-    if (!email) {
+    if (!email.trim()) {
       setError("Thiếu thông tin email. Vui lòng quay lại bước gửi mã.");
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || "Định dạng email không hợp lệ.");
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    const cleanToken = token.trim();
+    if (!/^\d{6}$/.test(cleanToken)) {
+      setError("Mã xác nhận (OTP) phải gồm đúng 6 chữ số.");
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    if (newPassword.length < 6) {
+      setError("Mật khẩu mới phải có ít nhất 6 ký tự.");
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    if (newPassword.length > 100) {
+      setError("Mật khẩu mới không được vượt quá 100 ký tự.");
       setLoading(false);
       isSubmitting.current = false;
       return;
@@ -43,7 +74,7 @@ export function ResetPassword() {
     }
 
     try {
-      await authService.resetPassword(email.trim(), token.trim(), newPassword);
+      await authService.resetPassword(emailCheck.normalized, cleanToken, newPassword);
 
       setSuccess("Đặt lại mật khẩu thành công! Đang chuyển hướng...");
       setTimeout(() => {
@@ -64,7 +95,7 @@ export function ResetPassword() {
         <p className="text-sm font-medium text-slate-500 mt-2">Nhập email và mã OTP để đặt lại mật khẩu</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
         <div className="space-y-1.5">
           <label className="block text-sm font-bold text-slate-700">Email liên hệ</label>
           <div className="relative group">

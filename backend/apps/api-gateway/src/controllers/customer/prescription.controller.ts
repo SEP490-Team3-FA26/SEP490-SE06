@@ -73,9 +73,10 @@ export class PrescriptionController implements OnModuleInit {
   }
 
   private getInternalHeaders(includeJsonContentType = true, req?: any): Record<string, string> {
-    const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET;
+    // Bắt buộc INTERNAL_SERVICE_TOKEN riêng biệt khớp với ai-service (bỏ fallback JWT_SECRET)
+    const internalToken = process.env.INTERNAL_SERVICE_TOKEN?.trim();
     if (!internalToken) {
-      throw new Error("Thiếu biến môi trường INTERNAL_SERVICE_TOKEN hoặc JWT_SECRET");
+      throw new Error("Thiếu biến môi trường INTERNAL_SERVICE_TOKEN");
     }
     const headers: Record<string, string> = {
       "X-Internal-Token": internalToken,
