@@ -321,23 +321,36 @@ describe('API Gateway P0/P1 Auth Hardening', () => {
     });
   });
 
-  describe('SensorController - xác thực X-Device-Key khi cấu hình SENSOR_INGEST_KEY', () => {
-    it('[Abnormal Values] chặn 401 khi SENSOR_INGEST_KEY được bật mà thiết bị gửi thiếu hoặc sai key', async () => {
-      process.env = { ...originalEnv, SENSOR_INGEST_KEY: 'super-sensor-key-123' };
-      const ctrl = Object.create(SensorController.prototype) as SensorController;
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const res: any = { status: statusMock };
+  describe('SensorController - Zero-Trust PKI mTLS & Admin RBAC Hardening', () => {
+    it('[Abnormal Values] đã gỡ bỏ HTTP ingestTelemetry và bảo vệ chặt toàn bộ API quản trị PKI bằng JwtAuthGuard + RolesGuard', async () => {
+      // Đảm bảo endpoint ingest HTTP plaintext/PSK cũ đã bị gỡ hoàn toàn (chuyển sang MQTTS mTLS)
+      expect((SensorController.prototype as any).ingestTelemetry).toBeUndefined();
 
-      await ctrl.ingestTelemetry(
-        { headers: { 'x-device-key': 'wrong-key' } } as any,
-        res,
-        'ESP32_001',
-        'false',
-        'false',
-        { device_id: 'ESP32_001' } as any,
+      const adminHandlers: Array<keyof SensorController> = [
+        'adminListDevices',
+        'adminProvisionDevice',
+        'adminUpdateDevice',
+        'adminApproveEnroll',
+        'adminReopenEnroll',
+        'adminRevokeDevice',
+        'adminTriggerOta',
+        'adminDeleteDevice',
+      ];
+      for (const method of adminHandlers) {
+        const guards = Reflect.getMetadata('__guards__', SensorController.prototype[method]) || [];
+        expect(guards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      }
+
+      // Kiểm tra fail-closed khi gọi getLatest với trạm thuộc cơ sở khác
+      const ctrl = new SensorController(
+        { send: jest.fn() } as any,
+        {
+          resolveAuthorizedStation: jest.fn().mockResolvedValue({ forbidden: true }),
+        } as any,
       );
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.UNAUTHORIZED);
+      await expect(
+        ctrl.getLatest('ESP32S3_OTHER', { user: { role: 'branch', branchId: 'BR-001' } }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 });
