@@ -28,12 +28,13 @@ if [ "$CURRENT_SWAP" -eq 0 ]; then
   grep -q '/swapfile none swap' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-# 2. Đảm bảo tường lửa UFW được thiết lập an toàn (Chỉ mở SSH, HTTP, HTTPS)
+# 2. Đảm bảo tường lửa UFW được thiết lập an toàn (Chỉ mở SSH, HTTP, HTTPS và MQTTS mTLS 8883)
 if command -v ufw > /dev/null 2>&1; then
-  echo "🛡️ Cấu hình tường lửa UFW: Chỉ mở SSH (24700), HTTP (80), HTTPS (443)..."
+  echo "🛡️ Cấu hình tường lửa UFW: Mở SSH (24700), HTTP (80), HTTPS (443), MQTTS mTLS (8883)..."
   ufw allow 24700/tcp > /dev/null 2>&1 || true
   ufw allow 80/tcp > /dev/null 2>&1 || true
   ufw allow 443/tcp > /dev/null 2>&1 || true
+  ufw limit 8883/tcp comment 'IoT MQTTS mTLS' > /dev/null 2>&1 || ufw allow 8883/tcp > /dev/null 2>&1 || true
 
   # Thu hồi triệt để các cổng nội bộ nếu từng mở trước đây
   ufw delete allow 3000/tcp > /dev/null 2>&1 || true
@@ -80,6 +81,7 @@ docker compose -f docker-compose.prod.yml up -d --remove-orphans
 # 6.1. Tự động đồng bộ Firebase FCM key và reload Nginx (Triệt tiêu vĩnh viễn lỗi 502 Bad Gateway)
 echo "🔄 Đồng bộ Firebase credentials và làm mới Nginx Reverse Proxy..."
 if [ -f "$APP_DIR/backend/service-account-key.json" ]; then
+  chmod 644 "$APP_DIR/backend/service-account-key.json" || true
   docker cp "$APP_DIR/backend/service-account-key.json" wdp301-gateway:/app/service-account-key.json || true
   docker compose -f docker-compose.prod.yml restart api-gateway || true
 fi

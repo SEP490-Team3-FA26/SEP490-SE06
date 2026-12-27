@@ -125,8 +125,7 @@ jobs:
               ufw allow 24700/tcp || true
               ufw allow 80/tcp || true
               ufw allow 443/tcp || true
-              ufw allow 3000/tcp || true
-              ufw allow 4000/tcp || true
+              ufw limit 8883/tcp || ufw allow 8883/tcp || true
             fi
 
             # 4. Quản lý source code qua Git
