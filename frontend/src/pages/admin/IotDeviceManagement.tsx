@@ -144,6 +144,7 @@ export function IotDeviceManagement() {
   // Modal xác nhận Duyệt & Ký chứng chỉ X.509 từ CSR đang chờ
   const [approveTarget, setApproveTarget] = useState<SensorStation | null>(null);
   const [selectedApproveFingerprint, setSelectedApproveFingerprint] = useState<string>("");
+  const [approveConfirmInput, setApproveConfirmInput] = useState<string>("");
 
   // Modal Signed HTTPS OTA
   const [otaTargetDevice, setOtaTargetDevice] = useState<SensorStation | null>(null);
@@ -194,17 +195,21 @@ export function IotDeviceManagement() {
     fetchData();
   }, []);
 
-  // Cập nhật bộ đếm thời gian cửa sổ đăng ký 15 phút khi có trạm đang AWAITING_ENROLL
-  const hasAwaitingEnroll = useMemo(
-    () => devices.some((d) => normalizeStatus(d) === "AWAITING_ENROLL"),
+  // Cập nhật bộ đếm thời gian cửa sổ đăng ký 15 phút khi có trạm đang AWAITING_ENROLL hoặc PENDING_APPROVAL
+  const hasOpenEnrollWindow = useMemo(
+    () =>
+      devices.some((d) => {
+        const st = normalizeStatus(d);
+        return st === "AWAITING_ENROLL" || st === "PENDING_APPROVAL";
+      }),
     [devices],
   );
 
   useEffect(() => {
-    if (!hasAwaitingEnroll && !enrolledGuideDevice) return;
+    if (!hasOpenEnrollWindow && !enrolledGuideDevice) return;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [hasAwaitingEnroll, enrolledGuideDevice]);
+  }, [hasOpenEnrollWindow, enrolledGuideDevice]);
 
   const handleCopyText = async (value: string, key: string) => {
     try {
@@ -361,10 +366,34 @@ export function IotDeviceManagement() {
             ? [approveTarget.pendingFingerprint]
             : [];
       setSelectedApproveFingerprint(candidates.length === 1 ? candidates[0] : "");
+      setApproveConfirmInput("");
     } else {
       setSelectedApproveFingerprint("");
+      setApproveConfirmInput("");
     }
   }, [approveTarget]);
+
+  const normalizeFpHex = (value: string) =>
+    String(value || "")
+      .toUpperCase()
+      .replace(/[^A-F0-9]/g, "");
+
+  const isApproveFingerprintConfirmed = useMemo(() => {
+    if (!approveTarget) return false;
+    const candidates =
+      approveTarget.pendingCandidateFingerprints &&
+      approveTarget.pendingCandidateFingerprints.length > 0
+        ? approveTarget.pendingCandidateFingerprints
+        : approveTarget.pendingFingerprint
+          ? [approveTarget.pendingFingerprint]
+          : [];
+    const targetFp =
+      selectedApproveFingerprint.trim() || (candidates.length === 1 ? candidates[0] : "");
+    const normTarget = normalizeFpHex(targetFp);
+    const normInput = normalizeFpHex(approveConfirmInput);
+    if (normTarget.length !== 16 || normInput.length < 4) return false;
+    return normInput === normTarget || (normInput.length === 4 && normTarget.endsWith(normInput));
+  }, [approveTarget, selectedApproveFingerprint, approveConfirmInput]);
 
   const handleApproveEnroll = async () => {
     if (!approveTarget) return;
@@ -378,6 +407,13 @@ export function IotDeviceManagement() {
     const targetFp = selectedApproveFingerprint.trim() || (candidates.length === 1 ? candidates[0] : "");
     if (!targetFp) {
       showToast("Vui lòng chọn chính xác Key Fingerprint khớp với phần cứng ESP32-S3!", "error");
+      return;
+    }
+    if (!isApproveFingerprintConfirmed) {
+      showToast(
+        "Vui lòng nhập chính xác 4 ký tự cuối (hoặc đủ 16 ký tự) của Key Fingerprint từ phần cứng để xác nhận!",
+        "error",
+      );
       return;
     }
     try {
@@ -433,7 +469,7 @@ export function IotDeviceManagement() {
     const signature = otaForm.signature.trim();
 
     if (!version) {
-      setOtaError("Vui lòng nhập phiên bản firmware (ví dụ: 1.2.0).");
+      setOtaError("Vui lòng nhập phiên bản firmware (ví dụ: 5.0.1).");
       return;
     }
     if (!/^https:\/\/.+/i.test(url)) {
@@ -707,12 +743,13 @@ export function IotDeviceManagement() {
                 filteredDevices.map((d) => {
                   const status = normalizeStatus(d);
                   const enrollWindow =
-                    status === "AWAITING_ENROLL"
+                    status === "AWAITING_ENROLL" || status === "PENDING_APPROVAL"
                       ? getEnrollWindowRemaining(d.enrollExpiresAt, nowMs)
                       : null;
                   const canReopen =
                     status === "REVOKED" ||
                     status === "ACTIVE" ||
+                    status === "PENDING_APPROVAL" ||
                     (status === "AWAITING_ENROLL" && Boolean(enrollWindow?.expired));
 
                   return (
@@ -834,14 +871,39 @@ export function IotDeviceManagement() {
                                   </div>
                                 )}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setApproveTarget(d)}
-                              className="w-full px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                            >
-                              <ShieldCheck className="w-4 h-4" />
-                              Duyệt &amp; Cấp Cert X.509
-                            </button>
+                            {enrollWindow && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                    enrollWindow.expired
+                                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                                      : "bg-amber-50 text-amber-800 border-amber-200"
+                                  }`}
+                                >
+                                  <Clock className="w-3 h-3" />
+                                  {enrollWindow.label}
+                                </span>
+                              </div>
+                            )}
+                            {enrollWindow?.expired ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ type: "reopen", device: d })}
+                                className="w-full px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                                Mở lại cửa sổ 15 phút (Re-enroll)
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setApproveTarget(d)}
+                                className="w-full px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                              >
+                                <ShieldCheck className="w-4 h-4" />
+                                Duyệt &amp; Cấp Cert X.509
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -878,6 +940,22 @@ export function IotDeviceManagement() {
                                 HSD: <strong className="text-slate-700">{formatDateOnly(d.certExpiresAt)}</strong>
                               </span>
                             </div>
+                            {d.certExpiringSoon && (
+                              <div
+                                className={`text-[11px] font-semibold rounded-md px-2 py-0.5 inline-flex items-center gap-1 mt-0.5 border ${
+                                  (d.certDaysRemaining ?? 0) <= 0
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                <span>
+                                  {(d.certDaysRemaining ?? 0) <= 0
+                                    ? "Chứng chỉ đã hết hạn — cần Re-enroll"
+                                    : `Sắp hết hạn (còn ${d.certDaysRemaining} ngày) — nên Re-enroll`}
+                                </span>
+                              </div>
+                            )}
                             {d.otaTarget?.version && (
                               <div className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md px-2 py-0.5 inline-flex items-center gap-1 mt-0.5">
                                 <UploadCloud className="w-3 h-3" />
@@ -964,7 +1042,7 @@ export function IotDeviceManagement() {
                       {/* Cột 6: Hành động */}
                       <td className="py-3.5 px-4 align-top">
                         <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {status === "PENDING_APPROVAL" && (
+                          {status === "PENDING_APPROVAL" && !enrollWindow?.expired && (
                             <button
                               onClick={() => setApproveTarget(d)}
                               title="Duyệt CSR & Cấp chứng chỉ X.509"
@@ -1257,7 +1335,7 @@ export function IotDeviceManagement() {
                 Mở ứng dụng chính chủ <strong>ESP BLE Provisioning</strong> (Espressif) trên điện thoại và ghép nối Bluetooth (SECURITY_1 + PoP in trên thiết bị) để nạp Wi-Fi cho mạch ESP32-S3.
               </li>
               <li>
-                Mạch ESP32 tự sinh cặp khóa <strong>ECDSA P-256</strong> trong NVS và gửi yêu cầu ký chứng chỉ (<strong>CSR</strong>) lên Gateway qua HTTPS.
+                Mạch ESP32 tự sinh cặp khóa <strong>ECDSA P-256</strong> trực tiếp trên chip, gửi yêu cầu ký chứng chỉ (<strong>CSR</strong>) qua HTTPS và chỉ lưu vào Flash NVS sau khi xác thực mTLS thành công.
               </li>
               <li>
                 Bấm <strong>Làm mới</strong> trên trang này: trạng thái thiết bị sẽ chuyển sang{" "}
@@ -1374,6 +1452,32 @@ export function IotDeviceManagement() {
               </p>
             </div>
 
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Nhập 4 ký tự cuối (hoặc đủ 16 ký tự) của Fingerprint đọc từ mạch ESP32-S3 *
+              </label>
+              <input
+                type="text"
+                value={approveConfirmInput}
+                onChange={(e) => setApproveConfirmInput(e.target.value)}
+                placeholder="Ví dụ: A1B2 hoặc XXXX-XXXX-XXXX-XXXX"
+                autoComplete="off"
+                spellCheck={false}
+                className={`w-full px-3 py-2 rounded-xl border font-mono text-sm uppercase tracking-wider ${
+                  approveConfirmInput.trim().length === 0
+                    ? "border-slate-300"
+                    : isApproveFingerprintConfirmed
+                      ? "border-emerald-500 bg-emerald-50/40 text-emerald-900"
+                      : "border-rose-300 bg-rose-50/40 text-rose-900"
+                }`}
+              />
+              {approveConfirmInput.trim().length > 0 && !isApproveFingerprintConfirmed && (
+                <p className="text-[11px] text-rose-600 font-medium">
+                  Chuỗi xác nhận chưa khớp với 4 ký tự cuối hoặc đủ 16 ký tự của Fingerprint đang chọn.
+                </p>
+              )}
+            </div>
+
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1385,9 +1489,9 @@ export function IotDeviceManagement() {
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || !isApproveFingerprintConfirmed}
                 onClick={handleApproveEnroll}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {submitting ? "Đang ký chứng chỉ..." : "Xác nhận ký & Cấp Cert X.509"}
@@ -1441,7 +1545,7 @@ export function IotDeviceManagement() {
                   rows={2}
                   value={otaJsonHelper}
                   onChange={(e) => handleParseOtaJson(e.target.value)}
-                  placeholder='{"version":"1.2.0","sha256":"...","signature":"..."}'
+                  placeholder='{"version":"5.0.1","sha256":"...","signature":"..."}'
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-xs bg-slate-50"
                 />
               </div>
@@ -1456,7 +1560,7 @@ export function IotDeviceManagement() {
                     required
                     value={otaForm.version}
                     onChange={(e) => setOtaForm((p) => ({ ...p, version: e.target.value }))}
-                    placeholder="1.2.0"
+                    placeholder="5.0.1"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-sm"
                   />
                 </div>
@@ -1469,7 +1573,7 @@ export function IotDeviceManagement() {
                     required
                     value={otaForm.url}
                     onChange={(e) => setOtaForm((p) => ({ ...p, url: e.target.value }))}
-                    placeholder="https://abcpharmacy.store/firmware/esp32s3-v1.2.0.bin"
+                    placeholder="https://abcpharmacy.store/wdp-report/firmware/esp32s3-v5.0.1.bin"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-xs"
                   />
                 </div>

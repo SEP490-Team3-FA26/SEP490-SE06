@@ -352,7 +352,7 @@ export class IotPkiService implements OnModuleInit {
     const caCert = new x509.X509Certificate(caCertPem);
     const { cryptoKey: caSigningKey, signingAlgorithm } = await this.loadSigningKeyFromPem(caKeyPem);
 
-    // 2. Bootstrap Mosquitto Broker Server Certificate (SAN: mqtt.abcpharmacy.store, mosquitto, localhost, 127.0.0.1)
+    // 2. Bootstrap Mosquitto Broker Server Certificate (SAN linh hoạt theo IOT_MQTT_DOMAIN / IOT_MQTT_PUBLIC_URI)
     const serverCertPath = this.getServerCertPath();
     const serverKeyPath = this.getServerKeyPath();
     if (!fs.existsSync(serverCertPath) || !fs.existsSync(serverKeyPath)) {
@@ -364,10 +364,41 @@ export class IotPkiService implements OnModuleInit {
       const notBefore = new Date(now.getTime() - 5 * 60 * 1000);
       const notAfter = new Date(now.getTime() + 3 * 365 * 24 * 60 * 60 * 1000);
 
+      let mqttDomain = (process.env.IOT_MQTT_DOMAIN || '').trim();
+      if (!mqttDomain && process.env.IOT_MQTT_PUBLIC_URI) {
+        try {
+          mqttDomain = new URL(process.env.IOT_MQTT_PUBLIC_URI.trim()).hostname;
+        } catch {
+          // fallback below
+        }
+      }
+      if (!mqttDomain) {
+        mqttDomain = 'mqtt.abcpharmacy.store';
+      }
+
+      const isIpLiteral = (val: string) =>
+        /^(\d{1,3}\.){3}\d{1,3}$/.test(val) || val.includes(':');
+      const sanMap = new Map<string, { type: 'dns' | 'ip'; value: string }>();
+      const addSan = (val: string) => {
+        const clean = val.trim();
+        if (!clean) return;
+        const type: 'dns' | 'ip' = isIpLiteral(clean) ? 'ip' : 'dns';
+        sanMap.set(`${type}:${clean.toLowerCase()}`, { type, value: clean });
+      };
+      addSan(mqttDomain);
+      addSan('mosquitto');
+      addSan('localhost');
+      addSan('127.0.0.1');
+      if (process.env.IOT_MQTT_EXTRA_SANS) {
+        for (const item of process.env.IOT_MQTT_EXTRA_SANS.split(',')) {
+          addSan(item);
+        }
+      }
+
       const serverCert = await x509.X509CertificateGenerator.create(
         {
           serialNumber: this.generateSerialNumber(),
-          subject: 'CN=mqtt.abcpharmacy.store, O=ABC Pharmacy, C=VN',
+          subject: `CN=${mqttDomain}, O=ABC Pharmacy, C=VN`,
           issuer: caCert.subjectName,
           notBefore,
           notAfter,
@@ -378,12 +409,7 @@ export class IotPkiService implements OnModuleInit {
             new x509.BasicConstraintsExtension(false, undefined, true),
             new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
             new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
-            new x509.SubjectAlternativeNameExtension([
-              { type: 'dns', value: 'mqtt.abcpharmacy.store' },
-              { type: 'dns', value: 'mosquitto' },
-              { type: 'dns', value: 'localhost' },
-              { type: 'ip', value: '127.0.0.1' },
-            ]),
+            new x509.SubjectAlternativeNameExtension(Array.from(sanMap.values())),
             await x509.SubjectKeyIdentifierExtension.create(serverKeys.publicKey, false, webcrypto),
             await x509.AuthorityKeyIdentifierExtension.create(caCert.publicKey, false, webcrypto),
           ],

@@ -21,6 +21,7 @@ export interface PendingCsrCandidate {
   fingerprint: string;
   csrPem: string;
   fwVersion?: string;
+  submittedIpHash?: string;
   submittedAt: Date;
 }
 
@@ -83,6 +84,7 @@ export class SensorStation {
         fingerprint: { type: String, required: true },
         csrPem: { type: String, required: true },
         fwVersion: { type: String },
+        submittedIpHash: { type: String },
         submittedAt: { type: Date, required: true },
       },
     ],

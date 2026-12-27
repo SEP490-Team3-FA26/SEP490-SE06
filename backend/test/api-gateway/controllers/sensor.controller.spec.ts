@@ -104,6 +104,12 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expire: jest.fn(async () => 1),
       del: jest.fn(async (k: string) => (redisStore.delete(k) ? 1 : 0)),
       eval: jest.fn(async (script: string, _numKeys: number, key: string, ...args: string[]) => {
+        if (script.includes('VIOLATION_INCR_EXPIRE')) {
+          const step = Number(args[0]) || 1;
+          const next = Number(redisStore.get(key) || '0') + step;
+          redisStore.set(key, String(next));
+          return next;
+        }
         if (script.includes("redis.call('INCR'")) {
           const next = Number(redisStore.get(key) || '0') + 1;
           redisStore.set(key, String(next));
@@ -225,7 +231,7 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload2);
 
       expect(mockRedisClient.set).toHaveBeenCalledWith(
-        'iot:alert:cd:ESP32S3_A1B2C3',
+        'iot:alert:cd:fire:ESP32S3_A1B2C3',
         '1',
         'EX',
         30,
@@ -236,7 +242,7 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToRole).not.toHaveBeenCalled();
     });
 
-    it('TC-SENSOR-NORM-03: Quá nhiệt GSP (>30°C) dùng Redis INCR debounce đủ 3 mẫu liên tiếp mới bắn cảnh báo', async () => {
+    it('TC-SENSOR-NORM-03: Quá nhiệt GSP (>30°C) dùng Redis INCR debounce đủ 3 mẫu liên tiếp mới bắn cảnh báo và KHÔNG chặn báo cháy ngay sau đó', async () => {
       for (const seq of [31, 32, 33]) {
         await mqttService.handleMqttMessage(
           'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
@@ -244,8 +250,36 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
         );
       }
 
-      expect(mockRedisClient.incr).toHaveBeenCalledWith('iot:alert:viol:ESP32S3_A1B2C3');
+      expect(mockRedisClient.eval).toHaveBeenCalledWith(
+        expect.stringContaining('VIOLATION_INCR_EXPIRE'),
+        1,
+        'iot:alert:viol:ESP32S3_A1B2C3',
+        '1',
+        '60',
+      );
+      expect(mockRedisClient.set).toHaveBeenCalledWith(
+        'iot:alert:cd:gsp:ESP32S3_A1B2C3',
+        '1',
+        'EX',
+        30,
+        'NX',
+      );
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
+
+      // Ngay 1 giây sau nếu nhiệt độ vọt lên >= 50°C cháy thật -> PHẢI bắn báo cháy ngay, không bị cooldown GSP nuốt!
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 34, metrics: { temperature: 55.5, humidity: 35.0 } })),
+      );
+      expect(mockRedisClient.set).toHaveBeenCalledWith(
+        'iot:alert:cd:fire:ESP32S3_A1B2C3',
+        '1',
+        'EX',
+        30,
+        'NX',
+      );
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(2);
+      expect(mockWsGateway.server.to).toHaveBeenCalledWith('branch-manager-BR-001');
     });
 
     it('TC-SENSOR-NORM-07: Quá lạnh (<tempMin), quá ẩm (>humMax) và batch quá nhiệt liên tiếp đều kích hoạt cảnh báo GSP', async () => {
@@ -260,7 +294,7 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager.mock.calls[0][2].title).toContain('NHIỆT ĐỘ THẤP');
 
       // Xóa cooldown để kiểm tra tiếp kịch bản quá ẩm và batch
-      redisStore.delete('iot:alert:cd:ESP32S3_A1B2C3');
+      redisStore.delete('iot:alert:cd:gsp:ESP32S3_A1B2C3');
       redisStore.delete('iot:alert:viol:ESP32S3_A1B2C3');
 
       // 2. Độ ẩm > 70% 3 mẫu liên tiếp -> bắn cảnh báo độ ẩm cao GSP
@@ -273,7 +307,7 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(2);
       expect(mockPushService.sendToFacilityManager.mock.calls[1][2].title).toContain('ĐỘ ẨM CAO');
 
-      redisStore.delete('iot:alert:cd:ESP32S3_A1B2C3');
+      redisStore.delete('iot:alert:cd:gsp:ESP32S3_A1B2C3');
       redisStore.delete('iot:alert:viol:ESP32S3_A1B2C3');
 
       // 3. Batch offline gần đây gồm 3 mẫu quá nhiệt liên tiếp (35°C) -> phải đạt ngưỡng debounce >= 3 và bắn push + sensor:alert
@@ -380,6 +414,59 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
     });
 
+    it('TC-SENSOR-NORM-08: fire_override=true bắn báo cháy 0s bằng watermark iot:fire_seq độc lập, KHÔNG làm rớt backlog GSP phía sau và vẫn chống replay', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      // 1. Thiết lập watermark hiện tại boot=1, seq=100
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ boot: 1, seq: 100, metrics: { temperature: 25.0, humidity: 55.0 } })),
+      );
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:100');
+
+      // 2. Mạch đang còn backlog 101..103 nhưng phát hiện cháy tại seq=104 -> gửi fire_override=true 0s
+      const fireOverrideMsg = Buffer.from(
+        JSON.stringify({
+          boot: 1,
+          seq: 104,
+          fire_override: true,
+          metrics: { temperature: 56.5, humidity: 32.0 },
+        }),
+      );
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', fireOverrideMsg);
+
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
+      expect(redisStore.get('iot:fire_seq:ESP32S3_A1B2C3')).toBe('1:104');
+      // Watermark chính iot:seq PHẢI giữ nguyên 1:100 để backlog tiền hỏa hoạn không bị từ chối!
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:100');
+      // Không emit Kafka trùng cho fire_override (sẽ lưu qua batch tuần tự)
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+
+      // 3. Replay lại đúng gói fire_override seq=104 -> bị chặn bởi iot:fire_seq
+      redisStore.delete('iot:alert:cd:fire:ESP32S3_A1B2C3');
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', fireOverrideMsg);
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
+
+      // 4. Backlog tiền hỏa hoạn 101..104 xả tiếp theo -> được chấp nhận đầy đủ vào Kafka & nâng iot:seq lên 1:104
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(
+          JSON.stringify({
+            batch: true,
+            records: [
+              { boot: 1, seq: 101, timestamp: nowSec - 10, metrics: { temperature: 28.0, humidity: 55.0 } },
+              { boot: 1, seq: 102, timestamp: nowSec - 9, metrics: { temperature: 36.0, humidity: 50.0 } },
+              { boot: 1, seq: 103, timestamp: nowSec - 8, metrics: { temperature: 45.0, humidity: 42.0 } },
+              { boot: 1, seq: 104, timestamp: nowSec - 7, metrics: { temperature: 56.5, humidity: 32.0 } },
+            ],
+          }),
+        ),
+      );
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
+      const savedBatch = JSON.parse(mockInventoryClient.emit.mock.calls[1][1]);
+      expect(savedBatch.records.map((r: any) => r.seq)).toEqual([101, 102, 103, 104]);
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:104');
+    });
+
     it('TC-SENSOR-NORM-04: Endpoint Admin IT provisionDevice KHÔNG trả deviceSecret và getStations lấy trực tiếp từ Gateway', async () => {
       mockIotDeviceService.provisionDevice.mockResolvedValueOnce({
         deviceId: 'ESP32S3_NEW_01',
@@ -406,6 +493,41 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       });
       expect(stationsRes).toEqual({ success: true, data: [defaultBranchStation] });
       expect(mockInventoryClient.send).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-NORM-09: Tự động phát lại lệnh Signed OTA khi thiết bị online lại với fw_version cũ hơn otaTarget', async () => {
+      const pendingOta = {
+        version: '5.1.0',
+        url: 'https://abcpharmacy.store/ota/fw-5.1.0.bin',
+        sha256: 'a'.repeat(64),
+        signature: 'MEUCIQDemoSignature',
+        issuedAt: new Date(),
+      };
+      const otaSpy = jest.spyOn(mqttService, 'publishOtaCommand').mockImplementation(() => {});
+      mockIotDeviceService.getStationContext.mockResolvedValueOnce({
+        ...defaultBranchStation,
+        otaTarget: pendingOta,
+      });
+
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/status',
+        Buffer.from(JSON.stringify({ online: true, fw_version: '5.0.0' })),
+        false,
+      );
+      expect(otaSpy).toHaveBeenCalledWith('ESP32S3_A1B2C3', pendingOta);
+
+      // Khi thiết bị đã nâng cấp lên 5.1.0 -> KHÔNG gửi lại OTA nữa
+      otaSpy.mockClear();
+      mockIotDeviceService.getStationContext.mockResolvedValueOnce({
+        ...defaultBranchStation,
+        otaTarget: pendingOta,
+      });
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/status',
+        Buffer.from(JSON.stringify({ online: true, fw_version: '5.1.0' })),
+        false,
+      );
+      expect(otaSpy).not.toHaveBeenCalled();
     });
   });
 

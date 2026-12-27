@@ -241,7 +241,7 @@ time_t PkiEnrollmentService::fetchDateViaMbedTlsTimeBootstrap(const String &host
         }
         if (sent < static_cast<size_t>(reqLen)) break;
 
-        char respBuf[1024];
+        char respBuf[2048];
         size_t totalRead = 0;
         while (totalRead < sizeof(respBuf) - 1) {
             ret = mbedtls_ssl_read(&ssl, reinterpret_cast<unsigned char *>(respBuf) + totalRead,
@@ -300,7 +300,7 @@ time_t PkiEnrollmentService::fetchDateViaMbedTlsTimeBootstrap(const String &host
     return parsedEpoch;
 }
 
-bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
+bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl, bool enforceMonotonic) {
     if (WiFi.status() != WL_CONNECTED || healthUrl == nullptr) {
         return false;
     }
@@ -312,77 +312,92 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
         return false;
     }
 
+    static constexpr time_t MIN_VALID_RTC_EPOCH = 1735689600; // 2025-01-01T00:00:00Z
     time_t parsedEpoch = 0;
     bool httpStatusOk = false;
 
-    WiFiClientSecure client;
-    client.setCACert(ROOT_CA_BUNDLE);
-    client.setTimeout(5);
+    // Neu RTC da co moc gio hop le (>= 2025), dung strict TLS truoc;
+    // neu RTC chua tung sync (< 2025, lan boot dau tien), chay thang bootstrap TLS (xac thuc du Root CA + CN/SAN, bo qua BADCERT_FUTURE)
+    if (time(nullptr) >= MIN_VALID_RTC_EPOCH) {
+        WiFiClientSecure client;
+        client.setCACert(ROOT_CA_BUNDLE);
+        client.setTimeout(5);
 
-    if (client.connect(host.c_str(), port, 5000)) {
-        String hostHeader = (port == 443) ? host : (host + ":" + String(port));
-        client.printf(
-            "HEAD %s HTTP/1.1\r\n"
-            "Host: %s\r\n"
-            "User-Agent: ESP32-S3-ZeroTrust/%s\r\n"
-            "Connection: close\r\n\r\n",
-            path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
-        );
+        if (client.connect(host.c_str(), port, 5000)) {
+            String hostHeader = (port == 443) ? host : (host + ":" + String(port));
+            client.printf(
+                "HEAD %s HTTP/1.1\r\n"
+                "Host: %s\r\n"
+                "User-Agent: ESP32-S3-ZeroTrust/%s\r\n"
+                "Connection: close\r\n\r\n",
+                path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
+            );
 
-        uint32_t waitStart = millis();
-        while (!client.available() && client.connected() && (millis() - waitStart < 4000)) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
-
-        bool statusLineChecked = false;
-        uint32_t readDeadline = millis() + 4000;
-        while ((client.connected() || client.available()) && millis() < readDeadline) {
-            if (!client.available()) {
-                vTaskDelay(pdMS_TO_TICKS(5));
-                continue;
+            uint32_t waitStart = millis();
+            while (!client.available() && client.connected() && (millis() - waitStart < 4000)) {
+                vTaskDelay(pdMS_TO_TICKS(10));
             }
-            String line = client.readStringUntil('\n');
-            line.trim();
-            if (line.length() == 0) break;
-            if (!statusLineChecked) {
-                statusLineChecked = true;
-                // Bat buoc HTTP/1.x 200 OK truoc khi tin tuong header Date (tranh trang loi/proxy 5xx)
-                if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
-                    httpStatusOk = true;
-                } else {
-                    Serial.printf("[RTC-HTTPS] Tu choi dong bo gio: trang thai HTTP khong hop le (%s)\n", line.c_str());
+
+            bool statusLineChecked = false;
+            uint32_t readDeadline = millis() + 4000;
+            while ((client.connected() || client.available()) && millis() < readDeadline) {
+                if (!client.available()) {
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                    continue;
+                }
+                String line = client.readStringUntil('\n');
+                line.trim();
+                if (line.length() == 0) break;
+                if (!statusLineChecked) {
+                    statusLineChecked = true;
+                    // Bat buoc HTTP/1.x 200 OK truoc khi tin tuong header Date (tranh trang loi/proxy 5xx)
+                    if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
+                        httpStatusOk = true;
+                    } else {
+                        Serial.printf("[RTC-HTTPS] Tu choi dong bo gio: trang thai HTTP khong hop le (%s)\n", line.c_str());
+                        break;
+                    }
+                    continue;
+                }
+                String lower = line;
+                lower.toLowerCase();
+                if (lower.startsWith("date:")) {
+                    String dateVal = line.substring(5);
+                    dateVal.trim();
+                    parsedEpoch = parseHttpDateHeader(dateVal);
                     break;
                 }
-                continue;
             }
-            String lower = line;
-            lower.toLowerCase();
-            if (lower.startsWith("date:")) {
-                String dateVal = line.substring(5);
-                dateVal.trim();
-                parsedEpoch = parseHttpDateHeader(dateVal);
-                break;
-            }
+            client.stop();
         }
-        client.stop();
-    } else {
-        // Fallback an toan cho tinh huong mach tat nguon > 90 ngay va Cloudflare xoay cert:
-        // van xac thuc du chu ky Root CA + CN/SAN, chi bo qua co EXPIRED/FUTURE cho rieng buoc HEAD /health
-        Serial.printf("[RTC-HTTPS] Strict TLS toi %s:%u that bai -> Thu bootstrap RTC (xac thuc Root CA + CN)...\n",
+    }
+
+    if (!httpStatusOk || parsedEpoch < MIN_VALID_RTC_EPOCH) {
+        // Bootstrap an toan cho lan khoi dong dau hoac mach tat nguon > 90 ngay va Cloudflare xoay cert:
+        // van xac thuc du chu ky Root CA + CN/SAN + het han (KHONG bo qua BADCERT_EXPIRED),
+        // chi bo qua co BADCERT_FUTURE cho rieng buoc HEAD /health
+        Serial.printf("[RTC-HTTPS] Bootstrap RTC qua TLS toi %s:%u (xac thuc Root CA + CN)...\n",
                       host.c_str(), port);
         parsedEpoch = fetchDateViaMbedTlsTimeBootstrap(host, port, path);
-        httpStatusOk = (parsedEpoch >= 1700000000);
+        httpStatusOk = (parsedEpoch >= MIN_VALID_RTC_EPOCH);
     }
 
     time_t minFloor = getCompileTimeEpoch();
-    if (httpStatusOk && parsedEpoch >= 1700000000) {
+    if (httpStatusOk && parsedEpoch >= MIN_VALID_RTC_EPOCH) {
         if (parsedEpoch + 86400 < minFloor) {
+#ifdef FW_ENV_PROD_HARDENED
             Serial.printf("[RTC-HTTPS] CANH BAO: Tu choi moc gio cu hon thoi diem build (%lld < %lld)!\n",
                           (long long)parsedEpoch, (long long)minFloor);
             return false;
+#else
+            // O moi truong dev, neu dong ho may build bi dat sai ve tuong lai, van tin tuong header Date
+            // da xac thuc TLS Root CA cua Cloudflare de tranh ket dong bo RTC vinh vien.
+            Serial.printf("[RTC-HTTPS] LUU Y: Dong ho may build (%lld) nhanh hon gio server TLS (%lld) -> Dung gio server TLS.\n",
+                          (long long)minFloor, (long long)parsedEpoch);
+#endif
         }
         time_t curEpoch = time(nullptr);
-        if (curEpoch >= 1700000000 && parsedEpoch + 300 < curEpoch) {
+        if (enforceMonotonic && curEpoch >= MIN_VALID_RTC_EPOCH && parsedEpoch + 300 < curEpoch) {
             Serial.printf("[RTC-HTTPS] CANH BAO: Tu choi giat lui dong ho (%lld < %lld)!\n",
                           (long long)parsedEpoch, (long long)curEpoch);
             return false;

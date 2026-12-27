@@ -56,8 +56,9 @@ struct TelemetryPayload {
 class TelemetryService {
 public:
     static constexpr const char *OFFLINE_FILE = "/telemetry_offline.bin";
+    static constexpr const char *OFFLINE_IDX_FILE = "/telemetry_idx.bin";
     static constexpr size_t MAX_OFFLINE_RECORDS = 3600; // 1 gio mat mang @ 1Hz tren Flash
-    static constexpr size_t BATCH_CHUNK_SIZE = 20;      // Moi batch MQTT gui 20 ban ghi
+    static constexpr size_t BATCH_CHUNK_SIZE = 15;      // Moi batch MQTT gui 15 ban ghi (~5KB, an toan trong 10KB buffer)
     static constexpr size_t PSRAM_BUFFER_CAPACITY = 60; // Gom 60 mau tren PSRAM truoc khi flush LittleFS
 
     TelemetryService(WiFiService &wifiService,
@@ -103,6 +104,9 @@ private:
     volatile bool clearCertsOnRevoke;
     volatile bool otaRollbackConfirmed;
     uint8_t consecutiveTlsErrors;
+    uint32_t tlsBackoffUntilMs;
+    volatile bool enrollMtlsFatalAlert;
+    uint8_t mtlsEnrollAttempts;
     bool rtcSynced;
 
     // Giu nguyen bo chung chi da duoc Admin duyet trong RAM de retry mTLS handshake
@@ -147,6 +151,12 @@ private:
     TelemetryRecord *psramBuffer;
     size_t psramCount;
     bool psramAvailable;
+    size_t flashReadOffsetRecords;
+
+    void clearApprovedBundleRam();
+    size_t getFlashTotalRecordsRaw();
+    size_t loadFlashReadOffset();
+    void saveFlashReadOffset(size_t offsetRecords);
 
     // Quan ly vong doi Enrollment & MQTTS mTLS
     void runEnrollmentStep();
@@ -167,6 +177,7 @@ private:
 
     // Publish QoS 1 + doi PUBACK (an toan cho offline batch)
     bool publishMqttQos1(const String &topic, const String &payload, int retain, uint32_t ackTimeoutMs);
+    String buildTelemetryJson(const TelemetryPayload &data, bool fireOverride) const;
 
     // PSRAM & LittleFS offline backlog
     bool appendRecordToBuffer(const TelemetryRecord &rec);

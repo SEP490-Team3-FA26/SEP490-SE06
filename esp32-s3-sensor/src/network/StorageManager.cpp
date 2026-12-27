@@ -430,6 +430,7 @@ void StorageManager::factoryReset() {
     StorageManager::lockFs();
     const char *staleFiles[] = {
         "/telemetry_offline.bin",
+        "/telemetry_idx.bin",
         "/telemetry_temp.bin",
         "/telemetry_fifo.bin",
         "/history.bin",

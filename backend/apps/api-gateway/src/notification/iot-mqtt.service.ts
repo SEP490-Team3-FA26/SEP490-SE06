@@ -122,6 +122,16 @@ redis.call('SET', key, tostring(prevB) .. ':' .. tostring(prevS))
 return firstFreshIdx
 `;
 
+/**
+ * Redis Lua script nguyên tử đếm vi phạm GSP liên tiếp (INCRBY + EXPIRE) tránh rơi TTL khi lỗi mạng giữa 2 lệnh.
+ */
+const ATOMIC_INCR_VIOLATION_LUA = `
+-- VIOLATION_INCR_EXPIRE
+local c = redis.call('INCRBY', KEYS[1], tonumber(ARGV[1]))
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+return c
+`;
+
 @Injectable()
 export class IotMqttService
   implements OnModuleInit, OnModuleDestroy, IotCommandPublisher
@@ -129,15 +139,20 @@ export class IotMqttService
   private readonly logger = new Logger(IotMqttService.name);
   private client: mqtt.MqttClient | null = null;
   private lastBrokerErrorLogAt = 0;
-  // Bộ nhớ dự phòng watermark (boot, seq), cooldown & violation count khi Redis tạm mất kết nối
+  // Bộ nhớ dự phòng watermark (boot, seq), fire_override watermark, cooldown & violation count khi Redis tạm mất kết nối
   private readonly localSeqWatermark = new Map<string, { boot: number; seq: number }>();
+  private readonly localFireSeqWatermark = new Map<string, { boot: number; seq: number }>();
   private readonly localAlertCooldown = new Map<string, number>();
+  private readonly localWsAlertCooldown = new Map<string, number>();
   private readonly localViolationCount = new Map<string, { count: number; expireAt: number }>();
 
   public onDeviceLifecycleReset(deviceId: string): void {
     if (!deviceId) return;
     this.localSeqWatermark.delete(deviceId);
-    this.localAlertCooldown.delete(deviceId);
+    this.localFireSeqWatermark.delete(deviceId);
+    this.localAlertCooldown.delete(`fire:${deviceId}`);
+    this.localAlertCooldown.delete(`gsp:${deviceId}`);
+    this.localWsAlertCooldown.delete(deviceId);
     this.localViolationCount.delete(deviceId);
   }
 
@@ -286,8 +301,41 @@ export class IotMqttService
     });
   }
 
-  public publishRevokedNotice(deviceId: string, reason: string): void {
-    if (!this.client?.connected) return;
+  public clearRetainedDeviceTopics(deviceId: string): void {
+    if (!this.client?.connected || !deviceId) return;
+    const topics = [
+      `abcpharmacy/devices/${deviceId}/cmd`,
+      `abcpharmacy/devices/${deviceId}/status`,
+    ];
+    for (const topic of topics) {
+      this.client.publish(topic, '', { qos: 1, retain: true }, (err) => {
+        if (err) {
+          this.logger.warn(`[IoT-MQTT] Loi xoa retained topic ${topic}: ${err.message}`);
+        }
+      });
+    }
+  }
+
+  private compareSemver(a: string, b: string): number {
+    const parse = (v: string) => {
+      const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(String(v || '').trim());
+      if (!m) return null;
+      return { maj: Number(m[1]), min: Number(m[2]), pat: Number(m[3]), pre: m[4] || '' };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    if (!pa || !pb) return -1;
+    if (pa.maj !== pb.maj) return pa.maj > pb.maj ? 1 : -1;
+    if (pa.min !== pb.min) return pa.min > pb.min ? 1 : -1;
+    if (pa.pat !== pb.pat) return pa.pat > pb.pat ? 1 : -1;
+    if (!pa.pre && pb.pre) return 1;
+    if (pa.pre && !pb.pre) return -1;
+    if (pa.pre !== pb.pre) return pa.pre > pb.pre ? 1 : -1;
+    return 0;
+  }
+
+  public publishRevokedNotice(deviceId: string, reason: string): Promise<void> {
+    if (!this.client?.connected) return Promise.resolve();
     const topic = `abcpharmacy/devices/${deviceId}/cmd`;
     const payload = JSON.stringify({
       type: 'revoked',
@@ -295,10 +343,24 @@ export class IotMqttService
     });
     // Tuyệt đối KHÔNG dùng retain: true cho thông báo revoked để tránh kẹt tin cũ trên broker
     // làm khóa nhầm thiết bị sau khi Admin IT re-enroll; thiết bị offline đã bị chặn ở tầng TLS bởi CRL.
-    this.client.publish(topic, payload, { qos: 1, retain: false }, (err) => {
-      if (err) {
-        this.logger.warn(`[IoT-MQTT] Loi gui thong bao revoked toi ${deviceId}: ${err.message}`);
-      }
+    // Đợi tối đa 300ms để Broker nhận xong gói QoS 1 trước khi ghi CRL kích hoạt restart Mosquitto.
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      const timer = setTimeout(done, 300);
+      timer.unref?.();
+      this.client!.publish(topic, payload, { qos: 1, retain: false }, (err) => {
+        clearTimeout(timer);
+        if (err) {
+          this.logger.warn(`[IoT-MQTT] Loi gui thong bao revoked toi ${deviceId}: ${err.message}`);
+        }
+        done();
+      });
     });
   }
 
@@ -405,6 +467,21 @@ export class IotMqttService
         await this.iotDeviceService.markCertProvisionedOnline(station.deviceId);
       }
       this.publishDeviceConfig(station);
+
+      // Nếu thiết bị vừa online lại mà đang có lệnh Signed OTA mới hơn phiên bản firmware hiện tại -> tự động phát lại (chống rơi gói khi offline)
+      if (
+        !isRetained &&
+        station.otaTarget?.version &&
+        station.otaTarget?.url &&
+        station.otaTarget?.sha256 &&
+        station.otaTarget?.signature
+      ) {
+        const needsOta =
+          !fwVersion || this.compareSemver(station.otaTarget.version, String(fwVersion)) > 0;
+        if (needsOta) {
+          this.publishOtaCommand(station.deviceId, station.otaTarget);
+        }
+      }
     }
   }
 
@@ -484,12 +561,13 @@ export class IotMqttService
   private checkAndAdvanceLocalSeq(
     deviceId: string,
     pairs: Array<{ boot: number; seq: number }>,
+    watermarkMap: Map<string, { boot: number; seq: number }> = this.localSeqWatermark,
   ): boolean {
-    if (this.localSeqWatermark.size >= MAX_LOCAL_SEQ_ENTRIES && !this.localSeqWatermark.has(deviceId)) {
-      const oldest = this.localSeqWatermark.keys().next().value;
-      if (oldest) this.localSeqWatermark.delete(oldest);
+    if (watermarkMap.size >= MAX_LOCAL_SEQ_ENTRIES && !watermarkMap.has(deviceId)) {
+      const oldest = watermarkMap.keys().next().value;
+      if (oldest) watermarkMap.delete(oldest);
     }
-    const prev = this.localSeqWatermark.get(deviceId) || { boot: 0, seq: 0 };
+    const prev = watermarkMap.get(deviceId) || { boot: 0, seq: 0 };
     let curBoot = prev.boot;
     let curSeq = prev.seq;
     for (const p of pairs) {
@@ -502,13 +580,14 @@ export class IotMqttService
       curBoot = p.boot;
       curSeq = p.seq;
     }
-    this.localSeqWatermark.set(deviceId, { boot: curBoot, seq: curSeq });
+    watermarkMap.set(deviceId, { boot: curBoot, seq: curSeq });
     return true;
   }
 
   private async checkAndAdvanceSeq(
     deviceId: string,
     pairs: Array<{ boot: number; seq: number }>,
+    options?: { keyPrefix?: string; localMap?: Map<string, { boot: number; seq: number }> },
   ): Promise<boolean> {
     if (!Array.isArray(pairs) || pairs.length === 0) return false;
     for (const p of pairs) {
@@ -520,9 +599,12 @@ export class IotMqttService
       }
     }
 
+    const keyPrefix = options?.keyPrefix || 'iot:seq';
+    const localMap = options?.localMap || this.localSeqWatermark;
+
     const client = this.redisService?.getClient?.();
     if (!client || client.status !== 'ready') {
-      const localOk = this.checkAndAdvanceLocalSeq(deviceId, pairs);
+      const localOk = this.checkAndAdvanceLocalSeq(deviceId, pairs, localMap);
       if (!localOk) {
         this.logger.warn(
           `[IoT-MQTT-SEC] Phat hien Replay (local fallback) tu ${deviceId} -> Loai bo`,
@@ -531,7 +613,7 @@ export class IotMqttService
       return localOk;
     }
 
-    const key = `iot:seq:${deviceId}`;
+    const key = `${keyPrefix}:${deviceId}`;
     try {
       if (typeof (client as any).eval === 'function') {
         const argv: string[] = [];
@@ -546,7 +628,7 @@ export class IotMqttService
           return false;
         }
         const last = pairs[pairs.length - 1];
-        this.localSeqWatermark.set(deviceId, { boot: last.boot, seq: last.seq });
+        localMap.set(deviceId, { boot: last.boot, seq: last.seq });
         return true;
       }
 
@@ -574,11 +656,11 @@ export class IotMqttService
         curSeq = p.seq;
       }
       await client.set(key, `${curBoot}:${curSeq}`);
-      this.localSeqWatermark.set(deviceId, { boot: curBoot, seq: curSeq });
+      localMap.set(deviceId, { boot: curBoot, seq: curSeq });
       return true;
     } catch (err: any) {
       this.logger.warn(`[IoT-MQTT] Loi kiem tra Redis seq cho ${deviceId}, dung local fallback: ${err?.message}`);
-      return this.checkAndAdvanceLocalSeq(deviceId, pairs);
+      return this.checkAndAdvanceLocalSeq(deviceId, pairs, localMap);
     }
   }
 
@@ -712,13 +794,24 @@ export class IotMqttService
   }
 
   /**
-   * Lấy cờ cooldown 30s bằng Redis nguyên tử (`SET key 1 EX 30 NX`), fallback sang local bounded Map khi Redis tạm mất kết nối (chống Alert Storm 1Hz)
+   * Lấy cờ cooldown 30s tách biệt theo loại cảnh báo ('fire' vs 'gsp') bằng Redis nguyên tử (`SET key 1 EX 30 NX`),
+   * fallback sang local bounded Map khi Redis tạm mất kết nối.
+   * Tách key riêng đảm bảo cảnh báo quá nhiệt GSP vừa bắn KHÔNG BAO GIỜ chặn mất cuộc gọi báo cháy khẩn cấp!
    */
-  private async acquireAlertCooldown(deviceId: string): Promise<boolean> {
+  private async acquireAlertCooldown(
+    deviceId: string,
+    scope: 'fire' | 'gsp' = 'gsp',
+  ): Promise<boolean> {
     const client = this.redisService?.getClient?.();
     if (client && client.status === 'ready') {
       try {
-        const res = await client.set(`iot:alert:cd:${deviceId}`, '1', 'EX', ALERT_COOLDOWN_SEC, 'NX');
+        const res = await client.set(
+          `iot:alert:cd:${scope}:${deviceId}`,
+          '1',
+          'EX',
+          ALERT_COOLDOWN_SEC,
+          'NX',
+        );
         return res === 'OK';
       } catch {
         // Fallback sang local bounded map
@@ -730,9 +823,27 @@ export class IotMqttService
         if (now >= exp) this.localAlertCooldown.delete(k);
       }
     }
-    const exp = this.localAlertCooldown.get(deviceId) || 0;
+    const localKey = `${scope}:${deviceId}`;
+    const exp = this.localAlertCooldown.get(localKey) || 0;
     if (now < exp) return false;
-    this.localAlertCooldown.set(deviceId, now + ALERT_COOLDOWN_SEC * 1000);
+    this.localAlertCooldown.set(localKey, now + ALERT_COOLDOWN_SEC * 1000);
+    return true;
+  }
+
+  /**
+   * Giãn cách phát sự kiện WebSocket `sensor:alert` tối thiểu 10s mỗi thiết bị để chống spam UI ở tần suất 1Hz
+   * (không áp dụng cho `sensor:telemetry` và `fire:emergency`).
+   */
+  private shouldEmitWsAlert(deviceId: string): boolean {
+    const now = Date.now();
+    if (this.localWsAlertCooldown.size >= MAX_LOCAL_SEQ_ENTRIES) {
+      for (const [k, exp] of this.localWsAlertCooldown.entries()) {
+        if (now >= exp) this.localWsAlertCooldown.delete(k);
+      }
+    }
+    const exp = this.localWsAlertCooldown.get(deviceId) || 0;
+    if (now < exp) return false;
+    this.localWsAlertCooldown.set(deviceId, now + 10_000);
     return true;
   }
 
@@ -746,6 +857,20 @@ export class IotMqttService
     if (client && client.status === 'ready') {
       try {
         const key = `iot:alert:viol:${deviceId}`;
+        if (typeof (client as any).eval === 'function') {
+          const count = Number(
+            await (client as any).eval(
+              ATOMIC_INCR_VIOLATION_LUA,
+              1,
+              key,
+              String(safeStep),
+              String(ALERT_VIOLATION_WINDOW_SEC),
+            ),
+          );
+          if (Number.isFinite(count) && count > 0) {
+            return count;
+          }
+        }
         let count = 0;
         for (let i = 0; i < safeStep; i++) {
           count = await client.incr(key);
@@ -800,7 +925,7 @@ export class IotMqttService
       facilityName || (targetType === 'BRANCH' ? `Chi nhánh ${targetId}` : 'Kho Tổng Trung Tâm');
 
     if (isFireEmergency) {
-      const cooldownAcquired = await this.acquireAlertCooldown(deviceId);
+      const cooldownAcquired = await this.acquireAlertCooldown(deviceId, 'fire');
       if (!cooldownAcquired) return;
 
       const nowMs = Date.now();
@@ -875,7 +1000,7 @@ export class IotMqttService
       const count = await this.incrementViolationCount(deviceId, violationStep);
       if (count < 3) return;
 
-      const cooldownAcquired = await this.acquireAlertCooldown(deviceId);
+      const cooldownAcquired = await this.acquireAlertCooldown(deviceId, 'gsp');
       if (!cooldownAcquired) return;
 
       let title: string;
@@ -1029,7 +1154,11 @@ export class IotMqttService
       );
       if (recentFreshRecords.length > 0) {
         const recentAlerts = recentFreshRecords.filter((r: any) => r.status.alert);
-        if (recentAlerts.length > 0 && this.wsGateway?.server) {
+        if (
+          recentAlerts.length > 0 &&
+          this.wsGateway?.server &&
+          this.shouldEmitWsAlert(station.deviceId)
+        ) {
           const alertRec = recentAlerts[recentAlerts.length - 1];
           this.wsGateway.server.to(facilityRoom).emit('sensor:alert', {
             deviceId: station.deviceId,
@@ -1101,9 +1230,20 @@ export class IotMqttService
     }
 
     const normalizedRecord = this.validateAndNormalizeRecord(data, nowSec, false);
-    const seqOk = await this.checkAndAdvanceSeq(station.deviceId, [
-      { boot: normalizedRecord.boot, seq: normalizedRecord.seq },
-    ]);
+    const isFireOverride =
+      data.fire_override === true && normalizedRecord.metrics.temperature >= station.fireThreshold;
+
+    // Kênh báo cháy ưu tiên 0s khi mạch đang còn backlog offline:
+    // - Dùng watermark chống replay độc lập `iot:fire_seq:<deviceId>` để KHÔNG làm nhảy `iot:seq:<deviceId>`,
+    //   giúp toàn bộ backlog GSP tiền sự cố vẫn xả tuần tự lên MongoDB mà không bị loại bỏ!
+    // - Chỉ kích hoạt khi nhiệt độ thực sự >= fireThreshold (không thể bị lợi dụng gửi gói thường bypass seq).
+    const seqOk = await this.checkAndAdvanceSeq(
+      station.deviceId,
+      [{ boot: normalizedRecord.boot, seq: normalizedRecord.seq }],
+      isFireOverride
+        ? { keyPrefix: 'iot:fire_seq', localMap: this.localFireSeqWatermark }
+        : undefined,
+    );
     if (!seqOk) return;
 
     const temp = normalizedRecord.metrics.temperature;
@@ -1129,7 +1269,7 @@ export class IotMqttService
       for (const room of viewerRooms) {
         this.wsGateway.server.to(room).emit('sensor:telemetry', telemetryEvent);
       }
-      if (isAlert) {
+      if (isAlert && this.shouldEmitWsAlert(station.deviceId)) {
         this.wsGateway.server.to(facilityRoom).emit('sensor:alert', {
           deviceId: station.deviceId,
           stationName: station.name,
@@ -1147,15 +1287,18 @@ export class IotMqttService
     await this.evaluateTemperatureAlerts(station, temp, hum, 1);
     this.iotDeviceService.touchLastSeen(station.deviceId, normalizedRecord.metrics);
 
-    this.inventoryClient.emit(
-      'sensor.telemetry.ingest',
-      JSON.stringify({
-        deviceId: station.deviceId,
-        isBatch: false,
-        record: normalizedRecord,
-        stationMeta,
-        receivedAt: new Date().toISOString(),
-      }),
-    );
+    // Gói fire_override đã được ESP32 ghi vào cuối backlog để xả tuần tự qua batch, tránh ghi trùng vào MongoDB
+    if (!isFireOverride) {
+      this.inventoryClient.emit(
+        'sensor.telemetry.ingest',
+        JSON.stringify({
+          deviceId: station.deviceId,
+          isBatch: false,
+          record: normalizedRecord,
+          stationMeta,
+          receivedAt: new Date().toISOString(),
+        }),
+      );
+    }
   }
 }

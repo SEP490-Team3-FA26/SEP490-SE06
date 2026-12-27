@@ -43,10 +43,11 @@ export class AuditLogInterceptor implements NestInterceptor {
     const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
     const recordRead = options?.recordRead === true;
 
-    // Chỉ bỏ qua log tần suất cao cho luồng ingest telemetry 1Hz (/api/sensor, /api/sensors), VẪN ghi AuditLog cho /api/sensor/admin/*
+    // Bỏ qua log tần suất cao cho luồng ingest telemetry 1Hz & CSR enrollment retry từ thiết bị (chưa auth),
+    // VẪN ghi đầy đủ AuditLog cho toàn bộ API quản trị /api/sensor/admin/*
     const cleanPath = String(url || '').split('?')[0];
     const isHighFrequencyEndpoint =
-      (method === 'POST' && /^\/api\/sensors?$/.test(cleanPath)) ||
+      (method === 'POST' && /^\/api\/sensors?(?:\/enroll\/request)?$/i.test(cleanPath)) ||
       cleanPath.includes('/health') ||
       cleanPath.includes('/metrics');
 

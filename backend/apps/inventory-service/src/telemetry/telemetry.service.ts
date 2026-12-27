@@ -127,10 +127,34 @@ export class TelemetryService implements OnModuleInit {
 
     try {
       if (isBatch) {
-        await this.telemetryModel.insertMany(docs, { ordered: false });
-        this.logger.log(
-          `[Storage-Batch] Đã lưu ${docs.length} bản ghi offline từ ${deviceId} vào MongoDB`,
-        );
+        // Giãn cách lưu trữ cho batch offline giống luồng online (60s bình thường, 30s khi cảnh báo, luôn giữ điểm chuyển trạng thái & điểm cuối)
+        // để tránh 1 giờ mất mạng ở tần suất 1Hz ghi phình 3.600 document vào MongoDB
+        let lastBatchSaved = this.lastSavedMap.get(deviceId) || 0;
+        let lastBatchAlert = this.lastAlertMap.get(deviceId);
+        const docsToPersist = docs.filter((doc, idx) => {
+          const isLast = idx === docs.length - 1;
+          const isAlertTransition =
+            lastBatchAlert !== undefined && lastBatchAlert !== doc.status.alert;
+          const interval = doc.status.alert ? 30 : 60;
+          const shouldKeep =
+            isLast || isAlertTransition || doc.timestamp - lastBatchSaved >= interval;
+          if (shouldKeep) {
+            lastBatchSaved = doc.timestamp;
+            lastBatchAlert = doc.status.alert;
+          }
+          return shouldKeep;
+        });
+
+        if (docsToPersist.length > 0) {
+          await this.telemetryModel.insertMany(docsToPersist, { ordered: false });
+          this.lastSavedMap.set(deviceId, lastBatchSaved);
+          if (lastBatchAlert !== undefined) {
+            this.lastAlertMap.set(deviceId, lastBatchAlert);
+          }
+          this.logger.log(
+            `[Storage-Batch] Đã lưu ${docsToPersist.length}/${docs.length} bản ghi offline từ ${deviceId} vào MongoDB`,
+          );
+        }
       } else {
         const lastSaved = this.lastSavedMap.get(deviceId) || 0;
         const lastAlert = this.lastAlertMap.get(deviceId);

@@ -35,6 +35,9 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       clearCertsOnRevoke(false),
       otaRollbackConfirmed(false),
       consecutiveTlsErrors(0),
+      tlsBackoffUntilMs(0),
+      enrollMtlsFatalAlert(false),
+      mtlsEnrollAttempts(0),
       rtcSynced(false),
       hasApprovedBundle(false),
       lastMtlsEnrollRetryMs(0),
@@ -59,7 +62,8 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       telemetryTaskHandle(nullptr),
       psramBuffer(nullptr),
       psramCount(0),
-      psramAvailable(false) {}
+      psramAvailable(false),
+      flashReadOffsetRecords(0) {}
 
 TelemetryService::~TelemetryService() {
     this->stopAndDestroyMqttClient();
@@ -92,16 +96,21 @@ TelemetryService::~TelemetryService() {
 void TelemetryService::init(bool alreadyEnrolled) {
     this->enrolledMode = alreadyEnrolled;
     this->bootCount = this->storage.incrementBootCount();
-    // Khoi tao RTC tu moc lon nhat giua (last_epoch trong NVS, thoi diem build firmware)
-    // de mbedTLS CONFIG_MBEDTLS_HAVE_TIME_DATE=y xac thuc duoc cert 90 ngay cua Cloudflare
-    if (time(nullptr) < 1700000000) {
+    // Khoi tao RTC tu last_epoch da sync that qua TLS trong NVS (neu co).
+    // Chi fallback sang __DATE__ o ban FW_ENV_PROD_HARDENED (CI dong bo NTP chuan);
+    // o ban DEV khong nap __DATE__ truoc khi sync HTTPS /health de tranh may build lech ngay ve tuong lai gay BADCERT_EXPIRED!
+    if (time(nullptr) < 1735689600) {
         time_t seedEpoch = this->storage.loadLastKnownEpoch();
-        time_t compileEpoch = PkiEnrollmentService::getCompileTimeEpoch();
-        if (compileEpoch > seedEpoch) {
-            seedEpoch = compileEpoch;
+#ifdef FW_ENV_PROD_HARDENED
+        time_t buildEpoch = PkiEnrollmentService::getCompileTimeEpoch();
+        if (buildEpoch > seedEpoch) {
+            seedEpoch = buildEpoch;
         }
-        struct timeval tv = { .tv_sec = seedEpoch, .tv_usec = 0 };
-        settimeofday(&tv, nullptr);
+#endif
+        if (seedEpoch >= 1735689600) {
+            struct timeval tv = { .tv_sec = seedEpoch, .tv_usec = 0 };
+            settimeofday(&tv, nullptr);
+        }
     }
     this->cachedDeviceId = this->wifiService.getDeviceId();
     this->activeDeviceId = this->cachedDeviceId;
@@ -116,6 +125,15 @@ void TelemetryService::init(bool alreadyEnrolled) {
     // 1. Mount LittleFS tren phan vung 'littlefs' (giu bootCount tang don dieu chong replay qua reboot)
     this->littleFsMounted = LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL);
     if (this->littleFsMounted) {
+        size_t totalRaw = this->getFlashTotalRecordsRaw();
+        size_t savedOffset = this->loadFlashReadOffset();
+        if (totalRaw == 0 || savedOffset >= totalRaw) {
+            if (totalRaw > 0) LittleFS.remove(OFFLINE_FILE);
+            if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+            this->flashReadOffsetRecords = 0;
+        } else {
+            this->flashReadOffsetRecords = savedOffset;
+        }
         size_t count = this->getFlashBacklogCount();
         Serial.printf("[Telemetry-Flash] LittleFS san sang (Backlog offline: %u ban ghi, bootCount=%u).\n",
                       (unsigned int)count, (unsigned int)this->bootCount);
@@ -194,6 +212,8 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
         case MQTT_EVENT_CONNECTED: {
             this->mqttConnected = true;
             this->consecutiveTlsErrors = 0;
+            this->tlsBackoffUntilMs = 0;
+            this->enrollMtlsFatalAlert = false;
             if (this->mqttEventGroup) {
                 xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
             }
@@ -294,18 +314,26 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
                               (unsigned int)event->error_handle->esp_tls_cert_verify_flags,
                               (int)event->error_handle->connect_return_code);
 
-                // Phat hien Mosquitto CRL tu choi chung chi bi thu hoi (mbedTLS MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE = 0x7780)
-                // khi thiet bi dang offline luc Admin bam Revoke -> ngung spam handshake moi 5s & bat den bao do
+                // Phat hien TLS Fatal Alert tu Broker (mbedTLS MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE = 0x7780):
+                // - Trong luc Enroll: danh dau ngay de huy retry cert chet trong RAM.
+                // - Khi da Enroll: khong khoa cung vinh vien revokedState (vi 0x7780 cung co the la loi tam thoi khi broker restart/xoay cert)
+                //   ma chuyen sang cooldown 5 phut de chong spam handshake ma van giu ghi nhan backlog GSP va tu phuc hoi khi broker khoi phuc!
                 int stackErr = event->error_handle->esp_tls_stack_err;
                 bool isTlsFatalAlert = (stackErr == 0x7780 || stackErr == -0x7780);
-                if (this->enrolledMode && isTlsFatalAlert) {
-                    if (this->consecutiveTlsErrors < 255) {
-                        this->consecutiveTlsErrors++;
-                    }
-                    if (this->consecutiveTlsErrors >= 3) {
-                        Serial.println("[MQTT-SEC] Chung chi mTLS bi Broker tu choi lien tiep (CRL/Revoked) -> Ngung spam reconnect! Giu nut BOOT 5s de Enroll lai.");
-                        this->revokedState = true;
-                        this->stopMqttRequested = true;
+                if (isTlsFatalAlert) {
+                    if (!this->enrolledMode && this->hasApprovedBundle) {
+                        this->enrollMtlsFatalAlert = true;
+                    } else if (this->enrolledMode) {
+                        if (this->consecutiveTlsErrors < 255) {
+                            this->consecutiveTlsErrors++;
+                        }
+                        if (this->consecutiveTlsErrors >= 3) {
+                            static constexpr uint32_t TLS_FATAL_COOLDOWN_MS = 300000UL; // 5 phut
+                            Serial.println("[MQTT-SEC] Broker tu choi TLS 3 lan lien tiep (CRL/TLS alert) -> Tam nghi 5 phut (giu ghi backlog GSP; neu bi thu hoi hay giu nut BOOT 5s).");
+                            this->consecutiveTlsErrors = 0;
+                            this->tlsBackoffUntilMs = millis() + TLS_FATAL_COOLDOWN_MS;
+                            this->stopMqttRequested = true;
+                        }
                     }
                 }
             }
@@ -451,7 +479,7 @@ bool TelemetryService::startMqttClient(const String &mqttUri,
     cfg.lwt_retain = 1;
     cfg.keepalive = 30;
     cfg.buffer_size = 4096;
-    cfg.out_buffer_size = 8192;
+    cfg.out_buffer_size = 10240;
     cfg.task_stack = 8192;
     cfg.reconnect_timeout_ms = 5000;
     cfg.network_timeout_ms = 10000;
@@ -512,11 +540,42 @@ bool TelemetryService::waitForMqttConnected(uint32_t timeoutMs) {
     return (bits & MQTT_BIT_CONNECTED) != 0;
 }
 
+void TelemetryService::clearApprovedBundleRam() {
+    if (this->approvedBundle.clientKeyPem.length() > 0) {
+        mbedtls_platform_zeroize(
+            const_cast<char *>(this->approvedBundle.clientKeyPem.c_str()),
+            this->approvedBundle.clientKeyPem.length()
+        );
+        this->approvedBundle.clientKeyPem = "";
+    }
+    if (this->approvedBundle.wifiPass.length() > 0) {
+        mbedtls_platform_zeroize(
+            const_cast<char *>(this->approvedBundle.wifiPass.c_str()),
+            this->approvedBundle.wifiPass.length()
+        );
+        this->approvedBundle.wifiPass = "";
+    }
+    this->approvedBundle.clientCertPem = "";
+    this->approvedBundle.caCertPem = "";
+    this->approvedBundle.mqttUri = "";
+    this->approvedBundle.deviceId = "";
+    this->approvedBundle.wifiSsid = "";
+    this->approvedBundle.hasConfig = false;
+    this->hasApprovedBundle = false;
+    this->mtlsEnrollAttempts = 0;
+    this->enrollMtlsFatalAlert = false;
+}
+
 void TelemetryService::runEnrollmentStep() {
     static uint32_t lastActionMs = 0;
     static uint32_t lastBannerMs = 0;
     static uint32_t backoffUntilMs = 0;
     static bool wifiAdopted = false;
+    static uint32_t wifiAdoptedAtMs = 0;
+    static uint32_t wifiDisconnectedSinceMs = 0;
+
+    static constexpr uint32_t ENROLL_WIFI_DISCONNECT_TIMEOUT_MS = 60000UL;
+    static constexpr uint32_t ENROLL_RTC_STALL_TIMEOUT_MS = 90000UL;
 
     if (backoffUntilMs != 0 && static_cast<int32_t>(millis() - backoffUntilMs) < 0) {
         return;
@@ -525,6 +584,16 @@ void TelemetryService::runEnrollmentStep() {
 
     // Don dep wifi_prov_mgr an toan ben ngoai event callback sau khi BLE Provisioning ket thuc
     this->bleProv.processPendingDeinit();
+
+    // Neu nguoi dung nap nham mang Wi-Fi Open / mat khau yeu:
+    // Khoi dong lai sach (ESP.restart) de vao lai BLE Provisioning on dinh (tranh loi Bluedroid re-init)
+    if (!wifiAdopted && this->bleProv.needsRestartAfterReject()) {
+        Serial.println("[BLE-SEC] Khoi dong lai mach vao BLE Provisioning sach sau khi tu choi mang Wi-Fi yeu...");
+        WiFi.disconnect(true, true);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        ESP.restart();
+        return;
+    }
 
     // 1. Cho BLE Provisioning hoan tat ket noi Wi-Fi
     if (!wifiAdopted) {
@@ -539,18 +608,40 @@ void TelemetryService::runEnrollmentStep() {
             provPass = "";
         }
         wifiAdopted = true;
+        wifiAdoptedAtMs = millis();
+        wifiDisconnectedSinceMs = 0;
         lastActionMs = 0;
     }
 
     if (!this->wifiService.isConnected()) {
+        if (!this->hasApprovedBundle) {
+            if (wifiDisconnectedSinceMs == 0) {
+                wifiDisconnectedSinceMs = millis();
+            } else if (millis() - wifiDisconnectedSinceMs >= ENROLL_WIFI_DISCONNECT_TIMEOUT_MS) {
+                Serial.println("[BLE-PROV] Mat ket noi Wi-Fi qua 60s trong luc Enroll -> Khoi dong lai vao BLE Provisioning de nap lai Wi-Fi...");
+                this->pkiEnroll.clearRamSecrets();
+                WiFi.disconnect(true, true);
+                vTaskDelay(pdMS_TO_TICKS(500));
+                ESP.restart();
+            }
+        }
         return;
     }
+    wifiDisconnectedSinceMs = 0;
 
     // 2. Dong bo RTC qua HTTPS HEAD /health Date header truoc khi tao/xac thuc TLS Cert
     if (!this->rtcSynced) {
+        if (millis() - wifiAdoptedAtMs >= ENROLL_RTC_STALL_TIMEOUT_MS) {
+            Serial.println("[RTC-HTTPS] Khong dong bo duoc RTC qua HTTPS sau 90s (Wi-Fi khong co Internet / chan cong 443) -> Khoi dong lai vao BLE Provisioning!");
+            this->pkiEnroll.clearRamSecrets();
+            WiFi.disconnect(true, true);
+            vTaskDelay(pdMS_TO_TICKS(500));
+            ESP.restart();
+            return;
+        }
         if (millis() - lastActionMs < 3000 && lastActionMs != 0) return;
         lastActionMs = millis();
-        if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+        if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL, false)) {
             this->storage.saveLastKnownEpoch(time(nullptr));
             this->rtcSynced = true;
             lastActionMs = 0;
@@ -621,16 +712,24 @@ void TelemetryService::runEnrollmentStep() {
         this->approvedBundle.config = bundle.config;
         this->approvedBundle.hasConfig = bundle.hasConfig;
         this->hasApprovedBundle = true;
+        this->mtlsEnrollAttempts = 0;
+        this->enrollMtlsFatalAlert = false;
         this->lastMtlsEnrollRetryMs = 0;
     }
 
     // 6. A6 RULE: Chi ghi Wi-Fi + Private Key + Cert + Root CA vao NVS SAU KHI MQTTS mTLS handshake thanh cong!
+    // Gioi han toi da 10 lan thu (~50s) hoac huy ngay neu broker tra TLS Fatal Alert de tranh ket vong lap vo han voi cert chet.
+    static constexpr uint8_t MAX_MTLS_ENROLL_ATTEMPTS = 10;
     if (this->lastMtlsEnrollRetryMs != 0 && (millis() - this->lastMtlsEnrollRetryMs < 5000)) {
         return;
     }
     this->lastMtlsEnrollRetryMs = millis();
+    this->enrollMtlsFatalAlert = false;
+    this->mtlsEnrollAttempts++;
 
-    Serial.println("[PKI-ENROLL] Dang kiem thu MQTTS mTLS handshake bang chung chi trong RAM (A6 Rule)...");
+    Serial.printf("[PKI-ENROLL] Dang kiem thu MQTTS mTLS handshake bang chung chi trong RAM (lan %u/%u - A6 Rule)...\n",
+                  (unsigned int)this->mtlsEnrollAttempts,
+                  (unsigned int)MAX_MTLS_ENROLL_ATTEMPTS);
     if (this->startMqttClient(this->approvedBundle.mqttUri,
                               this->approvedBundle.caCertPem,
                               this->approvedBundle.clientCertPem,
@@ -650,23 +749,7 @@ void TelemetryService::runEnrollmentStep() {
             }
 
             // Zeroize khoa tam trong approvedBundle RAM, PkiEnrollmentService va tat han BLE!
-            if (this->approvedBundle.clientKeyPem.length() > 0) {
-                mbedtls_platform_zeroize(
-                    const_cast<char *>(this->approvedBundle.clientKeyPem.c_str()),
-                    this->approvedBundle.clientKeyPem.length()
-                );
-                this->approvedBundle.clientKeyPem = "";
-            }
-            if (this->approvedBundle.wifiPass.length() > 0) {
-                mbedtls_platform_zeroize(
-                    const_cast<char *>(this->approvedBundle.wifiPass.c_str()),
-                    this->approvedBundle.wifiPass.length()
-                );
-                this->approvedBundle.wifiPass = "";
-            }
-            this->approvedBundle.clientCertPem = "";
-            this->approvedBundle.caCertPem = "";
-            this->hasApprovedBundle = false;
+            this->clearApprovedBundleRam();
             this->pkiEnroll.clearRamSecrets();
             this->bleProv.shutdownBle();
             this->enrolledMode = true;
@@ -676,8 +759,16 @@ void TelemetryService::runEnrollmentStep() {
             this->stopAndDestroyMqttClient();
         }
     } else {
-        Serial.println("[PKI-ENROLL] MQTTS mTLS handshake THAT BAI -> Giu nguyen cert trong RAM & thu lai sau 5s (A6 Rule)!");
         this->stopAndDestroyMqttClient();
+        if (this->enrollMtlsFatalAlert || this->mtlsEnrollAttempts >= MAX_MTLS_ENROLL_ATTEMPTS) {
+            Serial.println("[PKI-ENROLL] MQTTS mTLS bi tu choi hoac vuot so lan thu toi da -> Huy cert tam trong RAM, cho 15s de Enroll lai!");
+            this->clearApprovedBundleRam();
+            this->pkiEnroll.clearRamSecrets();
+            backoffUntilMs = millis() + 15000;
+            lastActionMs = 0;
+        } else {
+            Serial.println("[PKI-ENROLL] MQTTS mTLS handshake THAT BAI -> Giu nguyen cert trong RAM & thu lai sau 5s (A6 Rule)!");
+        }
     }
 }
 
@@ -737,14 +828,19 @@ void TelemetryService::telemetryTaskLoop() {
             if (!this->rtcSynced) {
                 if (lastTimeSyncRetryMs == 0 || (millis() - lastTimeSyncRetryMs >= 5000)) {
                     lastTimeSyncRetryMs = millis();
-                    if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+                    if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL, false)) {
                         this->storage.saveLastKnownEpoch(time(nullptr));
                         this->rtcSynced = true;
                     }
                 }
             }
 
-            if (this->rtcSynced && this->mqttClient == nullptr) {
+            bool inTlsCooldown = (this->tlsBackoffUntilMs != 0 &&
+                                  static_cast<int32_t>(millis() - this->tlsBackoffUntilMs) < 0);
+            if (!inTlsCooldown && this->tlsBackoffUntilMs != 0) {
+                this->tlsBackoffUntilMs = 0;
+            }
+            if (this->rtcSynced && this->mqttClient == nullptr && !inTlsCooldown) {
                 if (lastMqttStartAttemptMs == 0 || (millis() - lastMqttStartAttemptMs >= 5000)) {
                     lastMqttStartAttemptMs = millis();
                     String keyPem, certPem, caPem, uri;
@@ -841,13 +937,44 @@ bool TelemetryService::isEnrolledAndActive() const {
     return this->enrolledMode && !this->revokedState;
 }
 
-size_t TelemetryService::getFlashBacklogCount() {
+size_t TelemetryService::getFlashTotalRecordsRaw() {
     if (!this->littleFsMounted) return 0;
     struct stat st;
     if (stat("/littlefs/telemetry_offline.bin", &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(TelemetryRecord))) {
         return static_cast<size_t>(st.st_size) / sizeof(TelemetryRecord);
     }
     return 0;
+}
+
+size_t TelemetryService::loadFlashReadOffset() {
+    if (!this->littleFsMounted) return 0;
+    TelemetryFsGuard fsGuard;
+    if (!LittleFS.exists(OFFLINE_IDX_FILE)) return 0;
+    File idxFile = LittleFS.open(OFFLINE_IDX_FILE, "rb");
+    if (!idxFile) return 0;
+    uint32_t offsetVal = 0;
+    size_t readLen = idxFile.read(reinterpret_cast<uint8_t *>(&offsetVal), sizeof(offsetVal));
+    idxFile.close();
+    return (readLen == sizeof(offsetVal)) ? static_cast<size_t>(offsetVal) : 0;
+}
+
+void TelemetryService::saveFlashReadOffset(size_t offsetRecords) {
+    if (!this->littleFsMounted) return;
+    TelemetryFsGuard fsGuard;
+    uint32_t val = static_cast<uint32_t>(offsetRecords);
+    File idxFile = LittleFS.open(OFFLINE_IDX_FILE, "wb");
+    if (idxFile) {
+        idxFile.write(reinterpret_cast<const uint8_t *>(&val), sizeof(val));
+        idxFile.close();
+    }
+}
+
+size_t TelemetryService::getFlashBacklogCount() {
+    size_t total = this->getFlashTotalRecordsRaw();
+    if (total <= this->flashReadOffsetRecords) {
+        return 0;
+    }
+    return total - this->flashReadOffsetRecords;
 }
 
 size_t TelemetryService::getPsramBufferCount() const {
@@ -858,19 +985,30 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
     if (!this->littleFsMounted) return;
     TelemetryFsGuard fsGuard;
     struct stat st;
-    if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) return;
+    if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) {
+        this->flashReadOffsetRecords = 0;
+        if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+        return;
+    }
 
     File f = LittleFS.open(OFFLINE_FILE, "rb");
     if (!f) return;
 
     size_t totalRecords = f.size() / sizeof(TelemetryRecord);
-    if (totalRecords <= recordsToRemove) {
+    // Uu tien bo cac ban ghi da gui (flashReadOffsetRecords) truoc, sau do moi cat them ban ghi cu neu van day
+    size_t dropCount = this->flashReadOffsetRecords;
+    if (totalRecords - dropCount + recordsToRemove > MAX_OFFLINE_RECORDS || dropCount == 0) {
+        dropCount += recordsToRemove;
+    }
+    if (totalRecords <= dropCount) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
+        if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+        this->flashReadOffsetRecords = 0;
         return;
     }
 
-    f.seek(recordsToRemove * sizeof(TelemetryRecord), SeekSet);
+    f.seek(dropCount * sizeof(TelemetryRecord), SeekSet);
 
     const char *TEMP_FILE = "/telemetry_fifo.bin";
     File temp = LittleFS.open(TEMP_FILE, "wb");
@@ -884,8 +1022,10 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
         LittleFS.rename(TEMP_FILE, OFFLINE_FILE);
-        Serial.printf("[Telemetry-FIFO] Da cat bo %u ban ghi cu nhat de duy tri Flash an toan.\n",
-                      (unsigned int)recordsToRemove);
+        if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+        this->flashReadOffsetRecords = 0;
+        Serial.printf("[Telemetry-FIFO] Da don %u ban ghi cu/da gui de duy tri Flash an toan.\n",
+                      (unsigned int)dropCount);
     } else {
         f.close();
     }
@@ -895,9 +1035,9 @@ bool TelemetryService::appendRecordToFlash(const TelemetryRecord &rec) {
     if (!this->littleFsMounted) return false;
     TelemetryFsGuard fsGuard;
 
-    size_t currentCount = this->getFlashBacklogCount();
+    size_t totalRawCount = this->getFlashTotalRecordsRaw();
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
-    if (currentCount >= MAX_OFFLINE_RECORDS || freeBytes < 300000) {
+    if (totalRawCount >= MAX_OFFLINE_RECORDS || freeBytes < 300000) {
         this->pruneOldRecordsFromFlash(100);
     }
 
@@ -914,9 +1054,9 @@ bool TelemetryService::flushPsramToFlash() {
     }
     TelemetryFsGuard fsGuard;
 
-    size_t currentCount = this->getFlashBacklogCount();
+    size_t totalRawCount = this->getFlashTotalRecordsRaw();
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
-    if (currentCount + this->psramCount > MAX_OFFLINE_RECORDS || freeBytes < 300000) {
+    if (totalRawCount + this->psramCount > MAX_OFFLINE_RECORDS || freeBytes < 300000) {
         this->pruneOldRecordsFromFlash(this->psramCount + 50);
     }
 
@@ -951,36 +1091,52 @@ bool TelemetryService::appendRecordToBuffer(const TelemetryRecord &rec) {
 
 bool TelemetryService::flushBatchFromFlash() {
     if (!this->littleFsMounted || !this->mqttConnected) return false;
-    TelemetryFsGuard fsGuard;
-    struct stat st;
-    if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) return true;
 
-    File f = LittleFS.open(OFFLINE_FILE, "rb");
-    if (!f) return false;
+    TelemetryRecord *chunk = nullptr;
+    size_t actualRead = 0;
 
-    size_t totalRecords = f.size() / sizeof(TelemetryRecord);
-    if (totalRecords == 0) {
+    // 1. Giu fsMutex CHI trong luc doc chunk tu Flash -> nha ngay truoc khi goi mang 3s
+    {
+        TelemetryFsGuard fsGuard;
+        struct stat st;
+        if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) {
+            this->flashReadOffsetRecords = 0;
+            if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+            return true;
+        }
+
+        File f = LittleFS.open(OFFLINE_FILE, "rb");
+        if (!f) return false;
+
+        size_t totalRecords = f.size() / sizeof(TelemetryRecord);
+        if (totalRecords <= this->flashReadOffsetRecords) {
+            f.close();
+            LittleFS.remove(OFFLINE_FILE);
+            if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+            this->flashReadOffsetRecords = 0;
+            return true;
+        }
+
+        size_t unreadRecords = totalRecords - this->flashReadOffsetRecords;
+        size_t recordsToRead = (unreadRecords > BATCH_CHUNK_SIZE) ? BATCH_CHUNK_SIZE : unreadRecords;
+        chunk = static_cast<TelemetryRecord *>(malloc(recordsToRead * sizeof(TelemetryRecord)));
+        if (!chunk) {
+            f.close();
+            return false;
+        }
+        f.seek(this->flashReadOffsetRecords * sizeof(TelemetryRecord), SeekSet);
+        actualRead = f.read(reinterpret_cast<uint8_t *>(chunk),
+                            recordsToRead * sizeof(TelemetryRecord)) / sizeof(TelemetryRecord);
         f.close();
-        LittleFS.remove(OFFLINE_FILE);
-        return true;
     }
 
-    size_t recordsToRead = (totalRecords > BATCH_CHUNK_SIZE) ? BATCH_CHUNK_SIZE : totalRecords;
-    TelemetryRecord *chunk = static_cast<TelemetryRecord *>(malloc(recordsToRead * sizeof(TelemetryRecord)));
-    if (!chunk) {
-        f.close();
-        return false;
-    }
-    size_t actualRead = f.read(reinterpret_cast<uint8_t *>(chunk),
-                               recordsToRead * sizeof(TelemetryRecord)) / sizeof(TelemetryRecord);
     if (actualRead == 0) {
         free(chunk);
-        f.close();
         return false;
     }
 
     String json;
-    json.reserve(actualRead * 280 + 120);
+    json.reserve(actualRead * 320 + 128);
     json = "{";
     json += "\"device_id\":\"" + this->activeDeviceId + "\",";
     json += "\"batch\":true,";
@@ -1017,39 +1173,66 @@ bool TelemetryService::flushBatchFromFlash() {
     json += "]}";
     free(chunk);
 
-    // Gui batch qua MQTTS QoS 1 va doi PUBACK truoc khi xoa tren Flash
+    // 2. Gui batch qua MQTTS QoS 1 va doi PUBACK BEN NGOAI fsMutex
     bool pubOk = this->publishMqttQos1(this->topicTelemetry, json, 0, 3000);
     if (!pubOk) {
-        f.close();
         return false;
     }
 
     Serial.printf("[Batch-MQTT] Da gui bu thanh cong %u ban ghi offline qua MQTTS QoS 1!\n",
                   (unsigned int)actualRead);
 
-    size_t remainingRecords = totalRecords - actualRead;
-    if (remainingRecords == 0) {
-        f.close();
-        LittleFS.remove(OFFLINE_FILE);
-        Serial.println("[Batch-MQTT] Da xa sach toan bo du lieu offline tren LittleFS!");
-    } else {
-        const char *TEMP_FILE = "/telemetry_temp.bin";
-        File tempFile = LittleFS.open(TEMP_FILE, "wb");
-        if (tempFile) {
-            uint8_t buffer[256];
-            while (f.available()) {
-                size_t n = f.read(buffer, sizeof(buffer));
-                tempFile.write(buffer, n);
-            }
-            tempFile.close();
-            f.close();
+    // 3. Tien con tro doc O(1) thay vi copy lai toan bo file Flash (tranh mon Flash O(N^2))
+    {
+        TelemetryFsGuard fsGuard;
+        this->flashReadOffsetRecords += actualRead;
+        size_t totalRecordsNow = this->getFlashTotalRecordsRaw();
+        if (totalRecordsNow <= this->flashReadOffsetRecords) {
             LittleFS.remove(OFFLINE_FILE);
-            LittleFS.rename(TEMP_FILE, OFFLINE_FILE);
+            if (LittleFS.exists(OFFLINE_IDX_FILE)) LittleFS.remove(OFFLINE_IDX_FILE);
+            this->flashReadOffsetRecords = 0;
+            Serial.println("[Batch-MQTT] Da xa sach toan bo du lieu offline tren LittleFS!");
         } else {
-            f.close();
+            this->saveFlashReadOffset(this->flashReadOffsetRecords);
         }
     }
     return true;
+}
+
+String TelemetryService::buildTelemetryJson(const TelemetryPayload &data, bool fireOverride) const {
+    String payload;
+    payload.reserve(410);
+    payload = "{";
+    payload += "\"device_id\":\"" + this->activeDeviceId + "\",";
+    payload += "\"batch\":false,";
+    payload += "\"count\":1,";
+    if (fireOverride) {
+        payload += "\"fire_override\":true,";
+    }
+    payload += "\"timestamp\":" + String(data.timestamp) + ",";
+    payload += "\"boot\":" + String(this->bootCount) + ",";
+    payload += "\"seq\":" + String(data.seq) + ",";
+    payload += "\"metrics\":{";
+    payload += "\"temperature\":" + String(data.temperature, 2) + ",";
+    payload += "\"humidity\":" + String(data.humidity, 2) + ",";
+    payload += "\"dew_point\":" + String(data.dewPoint, 2) + ",";
+    payload += "\"vpd\":" + String(data.vpd, 2);
+    payload += "},";
+    payload += "\"diagnostics\":{";
+    payload += "\"chip_temp\":" + String(data.chipTemp, 1) + ",";
+    payload += "\"cpu_load\":" + String(data.cpuLoad, 1) + ",";
+    payload += "\"cpu0\":" + String(data.cpu0, 1) + ",";
+    payload += "\"cpu1\":" + String(data.cpu1, 1) + ",";
+    payload += "\"free_heap\":" + String(data.freeHeap) + ",";
+    payload += "\"uptime_sec\":" + String(data.uptimeSec) + ",";
+    payload += "\"wifi_rssi\":" + String(data.wifiRssi);
+    payload += "},";
+    payload += "\"status\":{";
+    payload += "\"alert\":" + String(data.isAlert ? "true" : "false") + ",";
+    payload += "\"sensor_valid\":" + String(data.sensorValid ? "true" : "false");
+    payload += "}";
+    payload += "}";
+    return payload;
 }
 
 void TelemetryService::processPayloadInternal(TelemetryPayload data) {
@@ -1090,8 +1273,25 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
         return;
     }
 
-    // Co ket noi MQTTS: Xa backlog co gioi han moi nhip (toi da 2 batch thuong / 4 batch khi co canh bao)
-    // de giu thu tu don dieu (boot, seq) ma KHONG chan vong lap hang phut lam rot ban tin chay realtime
+    // Uu tien tuyet doi cho BAO CHAY KHAN CAP (>= fireThreshold):
+    // Gui ngay goi `fire_override: true` (0s) de Gateway bao dong chay qua kenh anti-replay rieng (`iot:fire_seq`)
+    // MA VAN BAO TOAN TOAN BO BACKLOG OFFLINE GSP (khong xoa Flash/PSRAM) de xa tuan tu o cac nhip tiep theo!
+    SensorSettings curCfg = this->getSettingsSnapshot();
+    float fireLimit = (curCfg.fireThreshold > 0.0f) ? curCfg.fireThreshold : FIRE_ALERT_THRESHOLD;
+    bool isFireNow = (data.temperature >= fireLimit);
+
+    if (isFireNow && (this->psramCount > 0 || this->getFlashBacklogCount() > 0)) {
+        Serial.println("[FIRE-PRIORITY] Phat hien HOA HOAN khi dang co backlog -> Gui bao chay uu tien 0s va ghi ngay xuong Flash LittleFS!");
+        String firePayload = this->buildTelemetryJson(data, true);
+        this->publishMqttQos1(this->topicTelemetry, firePayload, 0, 2000);
+        // Luu ban ghi nay vao cuoi backlog va flush ngay xuong Flash (khong giu tren PSRAM de tranh mat du lieu khi chay lam ngat nguon)
+        this->appendRecordToBuffer(rec);
+        this->flushPsramToFlash();
+        return;
+    }
+
+    // Co ket noi MQTTS: Xa backlog co gioi han moi nhip (toi da 2 batch thuong / 4 batch khi co canh bao GSP)
+    // de giu thu tu don dieu (boot, seq) ma KHONG chan vong lap hang phut
     if (this->psramCount > 0) {
         this->flushPsramToFlash();
     }
@@ -1115,35 +1315,7 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     }
 
     // Dong goi Telemetry JSON va gui qua MQTTS QoS 1
-    String payload;
-    payload.reserve(380);
-    payload = "{";
-    payload += "\"device_id\":\"" + this->activeDeviceId + "\",";
-    payload += "\"batch\":false,";
-    payload += "\"count\":1,";
-    payload += "\"timestamp\":" + String(data.timestamp) + ",";
-    payload += "\"boot\":" + String(this->bootCount) + ",";
-    payload += "\"seq\":" + String(data.seq) + ",";
-    payload += "\"metrics\":{";
-    payload += "\"temperature\":" + String(data.temperature, 2) + ",";
-    payload += "\"humidity\":" + String(data.humidity, 2) + ",";
-    payload += "\"dew_point\":" + String(data.dewPoint, 2) + ",";
-    payload += "\"vpd\":" + String(data.vpd, 2);
-    payload += "},";
-    payload += "\"diagnostics\":{";
-    payload += "\"chip_temp\":" + String(data.chipTemp, 1) + ",";
-    payload += "\"cpu_load\":" + String(data.cpuLoad, 1) + ",";
-    payload += "\"cpu0\":" + String(data.cpu0, 1) + ",";
-    payload += "\"cpu1\":" + String(data.cpu1, 1) + ",";
-    payload += "\"free_heap\":" + String(data.freeHeap) + ",";
-    payload += "\"uptime_sec\":" + String(data.uptimeSec) + ",";
-    payload += "\"wifi_rssi\":" + String(data.wifiRssi);
-    payload += "},";
-    payload += "\"status\":{";
-    payload += "\"alert\":" + String(data.isAlert ? "true" : "false") + ",";
-    payload += "\"sensor_valid\":" + String(data.sensorValid ? "true" : "false");
-    payload += "}";
-    payload += "}";
+    String payload = this->buildTelemetryJson(data, false);
 
     if (this->publishMqttQos1(this->topicTelemetry, payload, 0, 2000)) {
         if (data.seq % 10 == 1 || data.isAlert) {

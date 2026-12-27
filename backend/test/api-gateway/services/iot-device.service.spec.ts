@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as x509 from '@peculiar/x509';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { IotDeviceService } from '../../../apps/api-gateway/src/notification/iot-device.service';
 import { SensorStation } from '../../../apps/api-gateway/src/notification/schemas/sensor-station.schema';
 import { IotPkiService } from '../../../apps/api-gateway/src/common/iot-pki.service';
@@ -53,6 +53,7 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
     publishDeviceConfig: jest.fn(),
     publishOtaCommand: jest.fn(),
     publishRevokedNotice: jest.fn(),
+    clearRetainedDeviceTopics: jest.fn(),
   };
 
   const mockStationModel: any = {
@@ -398,14 +399,20 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
         exec: jest.fn().mockResolvedValue(doc),
       });
 
-      // Kẻ tấn công gửi CSR giả trước -> không được khóa thiết bị thật
-      const attackerRes = await service.submitEnrollCsr(deviceId, attackerCsr, '5.0.0');
-      // Thiết bị thật gửi CSR sau trong cửa sổ 15 phút -> vẫn được ghi nhận
-      const legitRes = await service.submitEnrollCsr(deviceId, legitCsr, '5.0.0');
-      expect(doc.pendingCandidateFingerprints).toEqual([
-        attackerRes.fingerprint,
-        legitRes.fingerprint,
-      ]);
+      // Kẻ tấn công từ cùng 1 IP chỉ gửi được tối đa 2 CSR giả -> CSR thứ 3 cùng IP bị chặn, không thể lấp kín 10 slot
+      const attackerCsr2 = await makeCsr(deviceId);
+      const attackerCsr3 = await makeCsr(deviceId);
+      const attackerRes = await service.submitEnrollCsr(deviceId, attackerCsr, '5.0.0', '203.0.113.99');
+      await service.submitEnrollCsr(deviceId, attackerCsr2, '5.0.0', '203.0.113.99');
+      await expect(
+        service.submitEnrollCsr(deviceId, attackerCsr3, '5.0.0', '203.0.113.99'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // Thiết bị thật từ IP nhà thuốc gửi CSR sau trong cửa sổ 15 phút -> vẫn được ghi nhận bình thường
+      const legitRes = await service.submitEnrollCsr(deviceId, legitCsr, '5.0.0', '198.51.100.10');
+      expect(doc.pendingCandidateFingerprints).toContain(attackerRes.fingerprint);
+      expect(doc.pendingCandidateFingerprints).toContain(legitRes.fingerprint);
+      expect(doc.pendingCandidateFingerprints).toHaveLength(3);
 
       // Duyệt mà không chỉ định fingerprint khi có >1 ứng viên -> phải bị chặn
       await expect(
@@ -503,6 +510,58 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
           'admin@vinapharmacy.com',
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('TC-IOT-DEV-ABNORM-05: Chống Race Condition khi duyệt CSR đồng thời và xóa retained MQTT topics khi deleteDevice', async () => {
+      // Giả lập khóa Redis iot:approve:lock đang bị giữ bởi tiến trình khác -> ném ConflictException
+      mockRedisClient.set.mockResolvedValueOnce(null);
+      await expect(
+        service.approveEnroll('ESP32S3_LOCK01', 'admin@vinapharmacy.com', 'AAAA-BBBB-CCCC-DDDD'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      // Xóa thiết bị phải thu hồi serial + dọn sạch retained MQTT topics (/cmd, /status)
+      mockStationModel.findOne.mockReturnValueOnce({
+        lean: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({
+          deviceId: 'ESP32S3_DEL_01',
+          certSerial: '6C112233445566778899AABBCCDDEEFF',
+          revokedCertSerials: [],
+        }),
+      });
+      mockStationModel.deleteOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 1 }),
+      });
+
+      const delRes = await service.deleteDevice('ESP32S3_DEL_01', 'admin@vinapharmacy.com');
+      expect(delRes).toEqual({ deleted: true, deviceId: 'ESP32S3_DEL_01' });
+      expect(mockCommandPublisher.clearRetainedDeviceTopics).toHaveBeenCalledWith('ESP32S3_DEL_01');
+    });
+
+    it('TC-IOT-DEV-ABNORM-06: listDevices tính đúng certDaysRemaining & cảnh báo certExpiringSoon (<=30 ngày)', async () => {
+      const soonDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+      const healthyDate = new Date(Date.now() + 120 * 24 * 60 * 60 * 1000);
+      mockStationModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([
+          { deviceId: 'ESP32S3_SOON', status: 'ACTIVE', certExpiresAt: soonDate },
+          { deviceId: 'ESP32S3_OK', status: 'ACTIVE', certExpiresAt: healthyDate },
+          { deviceId: 'ESP32S3_REV', status: 'REVOKED', certExpiresAt: soonDate },
+        ]),
+      });
+
+      const list = await service.listDevices();
+      const soon = list.find((d: any) => d.deviceId === 'ESP32S3_SOON');
+      const ok = list.find((d: any) => d.deviceId === 'ESP32S3_OK');
+      const rev = list.find((d: any) => d.deviceId === 'ESP32S3_REV');
+
+      expect(soon.certExpiringSoon).toBe(true);
+      expect(soon.certDaysRemaining).toBeGreaterThanOrEqual(14);
+      expect(soon.certDaysRemaining).toBeLessThanOrEqual(16);
+      expect(ok.certExpiringSoon).toBe(false);
+      expect(ok.certDaysRemaining).toBeGreaterThanOrEqual(119);
+      expect(rev.certExpiringSoon).toBe(false);
+      expect(rev.certDaysRemaining).toBeNull();
     });
   });
 });

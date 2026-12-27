@@ -2,7 +2,6 @@
 #include "drivers/Alarm.h"
 #include "drivers/RgbController.h"
 #include "drivers/SHT31Sensor.h"
-#include "drivers/DataLogger.h"
 #include "drivers/PowerManager.h"
 #include "network/StorageManager.h"
 #include "network/BleProvisioningService.h"
@@ -26,11 +25,10 @@ TelemetryService telemetry(wifiService, storage, bleProv, sensorSettings);
 // Bien quan ly thoi gian (Non-blocking)
 uint32_t lastReadTime = 0;
 uint32_t lastTelemetryTime = 0;
-uint32_t lastLogTime = 0;
 
-float currentTemperature = 0.0f;
-float currentHumidity = 0.0f;
-bool hasValidData = false;
+volatile float currentTemperature = 0.0f;
+volatile float currentHumidity = 0.0f;
+volatile bool hasValidData = false;
 
 // Khoi tao LittleFS tap trung voi co che bao ve Watchdog khi format
 static void initLittleFS() {
@@ -93,10 +91,7 @@ void setup() {
   // 3. Khoi tao LittleFS Flash tap trung
   initLittleFS();
 
-  // 4. Khoi tao DataLogger (Circular Ring Buffer 1440 diem tren PSRAM & LittleFS)
-  DataLogger::getInstance().init();
-
-  // 5. Khoi tao cam bien SHT31
+  // 4. Khoi tao cam bien SHT31
   if (!sensor.init(PIN_SDA, PIN_SCL, SHT31_I2C_ADDR)) {
     Serial.println("[LOI] Khong tim thay cam bien SHT31! Kiem tra day I2C (SDA=8, SCL=9).");
   } else {
@@ -146,7 +141,6 @@ void setup() {
 
 void loop() {
   wifiService.loop();
-  DataLogger::getInstance().loop();
 
   uint32_t currentMillis = millis();
   SensorSettings activeCfg = telemetry.getSettingsSnapshot();
@@ -163,14 +157,9 @@ void loop() {
       currentHumidity = h;
       hasValidData = true;
 
-      if (currentMillis - lastLogTime >= 60000 || lastLogTime == 0) {
-        lastLogTime = currentMillis;
-        DataLogger::getInstance().addPoint(currentTemperature, currentHumidity);
-      }
-
-      // Nguong bao dong tai cho (coi + LED do): dung fireThreshold (hoac tempMax neu fireThreshold <= 0) & humMax
+      // Nguong bao dong tai cho (coi + LED do): dung fireThreshold (>=) & humMax (>) khop Backend
       float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
-      bool isLocalAlarm = (t >= alarmTempThreshold || h >= activeCfg.humMax);
+      bool isLocalAlarm = (t >= alarmTempThreshold || h > activeCfg.humMax);
       if (isLocalAlarm) {
         alarmSystem.trigger();
       } else {
@@ -180,8 +169,9 @@ void loop() {
       static uint32_t lastSensorPrintMs = 0;
       if (isLocalAlarm || (currentMillis - lastSensorPrintMs >= 10000)) {
         lastSensorPrintMs = currentMillis;
-        Serial.printf("[Sensor] T: %.2f *C | H: %.2f %% | Chip: %.1f *C | Threshold(T>=%.1f, H>=%.1f) -> %s\n",
-                      t, h, temperatureRead(), alarmTempThreshold, activeCfg.humMax,
+        Serial.printf("[Sensor] T: %.2f *C | H: %.2f %% | Chip: %.1f *C | GSP(%.1f..%.1f) Fire(>=%.1f) H(>%.1f) -> %s\n",
+                      t, h, temperatureRead(),
+                      activeCfg.tempMin, activeCfg.tempMax, alarmTempThreshold, activeCfg.humMax,
                       isLocalAlarm ? "[CANH BAO]" : "[BINH THUONG]");
       }
     } else {
@@ -218,10 +208,11 @@ void loop() {
       payload.uptimeSec = currentMillis / 1000;
       payload.wifiRssi = WiFi.RSSI();
       float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
+      // Dong nhat toan tu voi Backend: bao chay dung >=, vi pham GSP (tempMax/tempMin/humMax) dung > / <
       payload.isAlert = (currentTemperature >= alarmTempThreshold ||
-                         currentTemperature >= activeCfg.tempMax ||
-                         currentTemperature <= activeCfg.tempMin ||
-                         currentHumidity >= activeCfg.humMax);
+                         currentTemperature > activeCfg.tempMax ||
+                         currentTemperature < activeCfg.tempMin ||
+                         currentHumidity > activeCfg.humMax);
       payload.sensorValid = hasValidData;
 
       telemetry.pushPayload(payload);

@@ -70,6 +70,8 @@ export interface SensorStation {
   certSerial?: string;
   certFingerprint?: string;
   certExpiresAt?: string;
+  certDaysRemaining?: number | null;
+  certExpiringSoon?: boolean;
   otaTarget?: IotOtaTarget;
   provisionedBy?: string;
   lastSeenAt?: string;

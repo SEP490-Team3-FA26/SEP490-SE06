@@ -211,7 +211,15 @@ bool SignedOtaService::performSignedOta(const SignedOtaRequest &req) {
 
         if (httpCode == 301 || httpCode == 302 || httpCode == 307 || httpCode == 308) {
             String nextLoc = http.header("Location");
+            nextLoc.trim();
             http.end();
+            // Ho tro relative redirect cung origin (vd: Location: /firmware/v5.0.1.bin)
+            if (nextLoc.startsWith("/")) {
+                int schemeEnd = currentUrl.indexOf("://");
+                int pathStart = (schemeEnd >= 0) ? currentUrl.indexOf('/', schemeEnd + 3) : -1;
+                String origin = (pathStart >= 0) ? currentUrl.substring(0, pathStart) : currentUrl;
+                nextLoc = origin + nextLoc;
+            }
             if (!StorageManager::isAllowedOtaHttpsUrl(nextLoc)) {
                 Serial.printf("[OTA-SEC] TU CHOI redirect ra ngoai domain OTA allowlist: %s\n", nextLoc.c_str());
                 return false;
@@ -337,9 +345,10 @@ bool SignedOtaService::performSignedOta(const SignedOtaRequest &req) {
 
     esp_app_desc_t newAppDesc;
     if (esp_ota_get_partition_description(updatePartition, &newAppDesc) == ESP_OK) {
+        String embeddedVer = String(newAppDesc.version);
+#ifdef FW_ENV_PROD_HARDENED
         int dMaj = 0, dMin = 0, dPat = 0;
         String dPre;
-        String embeddedVer = String(newAppDesc.version);
         if (parseSemver(embeddedVer, dMaj, dMin, dPat, dPre)) {
             if (compareSemver(embeddedVer, String(FIRMWARE_VERSION)) <= 0) {
                 Serial.printf("[OTA-SEC] CANH BAO BAO MAT: Phien ban nhung trong binary (%s) <= hien tai (%s) -> TU CHOI BOOT!\n",
@@ -347,6 +356,12 @@ bool SignedOtaService::performSignedOta(const SignedOtaRequest &req) {
                 return false;
             }
         }
+#else
+        // Tren Arduino-ESP32 dev profile, app_desc.version mac dinh mang version core/IDF (khong phai FIRMWARE_VERSION);
+        // Anti-Downgrade da duoc xac minh mat ma hoc o buoc 2 & 4 bang chu ky ECDSA rang buoc (version + sha256).
+        Serial.printf("[OTA-SEC] Binary app_desc.version='%s' (Manifest da ky ECDSA: v%s)\n",
+                      embeddedVer.c_str(), cleanVersion.c_str());
+#endif
     }
 
     err = esp_ota_set_boot_partition(updatePartition);

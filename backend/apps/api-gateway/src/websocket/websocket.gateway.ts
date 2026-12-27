@@ -10,37 +10,41 @@ import { Server, Socket } from "socket.io";
 import { JwtService } from "@nestjs/jwt";
 import { SseService } from "./sse.service";
 
-const isProdWs = process.env.NODE_ENV === "production";
-const defaultProdWsOrigins = [
+const DEFAULT_PROD_WS_ORIGINS = [
   "https://abcpharmacy.store",
   "https://www.abcpharmacy.store",
 ];
-const configuredWsOrigins = (process.env.CORS_ORIGINS || "")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-const allowedWsOrigins = new Set<string>(
-  configuredWsOrigins.length > 0
-    ? configuredWsOrigins
-    : isProdWs
-      ? defaultProdWsOrigins
-      : [
-          ...defaultProdWsOrigins,
-          "http://localhost:3000",
-          "http://localhost:5173",
-          "http://127.0.0.1:3000",
-        ],
-);
+
+function isAllowedWsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const isProd = process.env.NODE_ENV === "production";
+  const configured = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const allowed = new Set<string>(
+    configured.length > 0
+      ? configured
+      : isProd
+        ? DEFAULT_PROD_WS_ORIGINS
+        : [
+            ...DEFAULT_PROD_WS_ORIGINS,
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+          ],
+  );
+  if (allowed.has(origin)) return true;
+  if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  return false;
+}
 
 @WebSocketGateway({
   cors: {
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-      if (!origin) return callback(null, true);
-      if (allowedWsOrigins.has(origin)) return callback(null, true);
-      if (!isProdWs && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
-        return callback(null, true);
-      }
-      return callback(null, false);
+      return callback(null, isAllowedWsOrigin(origin));
     },
     credentials: true,
   },

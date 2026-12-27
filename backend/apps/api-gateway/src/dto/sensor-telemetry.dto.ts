@@ -143,7 +143,7 @@ export class TriggerOtaDto {
 
   @IsString()
   @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: true })
-  @MaxLength(512)
+  @MaxLength(1024)
   url: string;
 
   @IsString()

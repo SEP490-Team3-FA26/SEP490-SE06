@@ -32,7 +32,8 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { Roles } from '../decorators/roles.decorator';
 
-const ENROLL_RATE_LIMIT_MAX = 30; // Tối đa 30 request / 60s mỗi IP+endpoint (hỗ trợ poll 5s/lần)
+const ENROLL_STATUS_IP_RATE_LIMIT_MAX = 30; // Tối đa 30 request / 60s mỗi IP cho poll status (5s/lần)
+const ENROLL_REQ_IP_RATE_LIMIT_MAX = 3; // Tối đa 3 lần gửi CSR / 60s mỗi IP (chống 1 IP spam lấp slot CSR)
 const ENROLL_DEVICE_RATE_LIMIT_MAX = 6; // Tối đa 6 lần gửi CSR / 60s cho mỗi deviceId
 const ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX = 30; // Tối đa 30 lần poll status / 60s mỗi deviceId
 const ENROLL_RATE_LIMIT_WINDOW_SEC = 60;
@@ -133,10 +134,11 @@ export class SensorController implements OnModuleInit {
     bucket: string,
     deviceId?: string,
     deviceMax: number = ENROLL_DEVICE_RATE_LIMIT_MAX,
-  ): Promise<void> {
+    ipMax: number = ENROLL_STATUS_IP_RATE_LIMIT_MAX,
+  ): Promise<string> {
     // Chỉ tin cậy req.ip (đã chuẩn hóa qua Express trust proxy = 1) hoặc socket.remoteAddress; không đọc thô header x-forwarded-for client gửi lên
     const ip = String(req?.ip || req?.socket?.remoteAddress || 'unknown').trim() || 'unknown';
-    await this.enforceRateBucket(`iot:rl:${bucket}:${ip}`, ENROLL_RATE_LIMIT_MAX);
+    await this.enforceRateBucket(`iot:rl:${bucket}:${ip}`, ipMax);
 
     if (deviceId) {
       const cleanDev = String(deviceId).trim();
@@ -144,6 +146,7 @@ export class SensorController implements OnModuleInit {
         await this.enforceRateBucket(`iot:rl:${bucket}:dev:${cleanDev}`, deviceMax);
       }
     }
+    return ip;
   }
 
   // =========================================================================
@@ -152,8 +155,19 @@ export class SensorController implements OnModuleInit {
   @Post('enroll/request')
   @ApiOperation({ summary: '[ESP32-S3] Gửi PKCS#10 CSR PEM để xin cấp chứng chỉ X.509 mTLS' })
   async requestEnroll(@Body() dto: EnrollRequestDto, @Req() req: any) {
-    await this.enforceEnrollRateLimit(req, 'enroll_req', dto.deviceId, ENROLL_DEVICE_RATE_LIMIT_MAX);
-    return await this.iotDeviceService.submitEnrollCsr(dto.deviceId, dto.csrPem, dto.fwVersion);
+    const clientIp = await this.enforceEnrollRateLimit(
+      req,
+      'enroll_req',
+      dto.deviceId,
+      ENROLL_DEVICE_RATE_LIMIT_MAX,
+      ENROLL_REQ_IP_RATE_LIMIT_MAX,
+    );
+    return await this.iotDeviceService.submitEnrollCsr(
+      dto.deviceId,
+      dto.csrPem,
+      dto.fwVersion,
+      clientIp,
+    );
   }
 
   @Get('enroll/status')
@@ -168,6 +182,7 @@ export class SensorController implements OnModuleInit {
       'enroll_status',
       deviceId,
       ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX,
+      ENROLL_STATUS_IP_RATE_LIMIT_MAX,
     );
     return await this.iotDeviceService.getEnrollStatus(deviceId, fingerprint);
   }

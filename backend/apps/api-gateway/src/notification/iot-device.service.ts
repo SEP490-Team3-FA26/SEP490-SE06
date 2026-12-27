@@ -39,12 +39,14 @@ export interface VerifiedStationContext {
   fireThreshold: number;
   configVersion: number;
   status: IotDeviceStatus;
+  otaTarget?: IotOtaTarget;
 }
 
 export interface IotCommandPublisher {
   publishDeviceConfig(station: VerifiedStationContext): void;
   publishOtaCommand(deviceId: string, ota: IotOtaTarget): void;
-  publishRevokedNotice(deviceId: string, reason: string): void;
+  publishRevokedNotice(deviceId: string, reason: string): void | Promise<void>;
+  clearRetainedDeviceTopics?(deviceId: string): void;
   onDeviceLifecycleReset?(deviceId: string): void;
 }
 
@@ -53,7 +55,9 @@ const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_HEX_REGEX = /^[a-fA-F0-9]{64}$/;
 const ENROLL_WINDOW_MS = 15 * 60 * 1000; // Cửa sổ đăng ký 15 phút
 const CERT_DELIVERY_WINDOW_MS = 60 * 1000; // Cửa sổ tải chứng chỉ tối đa 60 giây sau lần giao đầu tiên
-const MAX_PENDING_CSR_CANDIDATES = 5; // Tối đa 5 ứng viên CSR trong cửa sổ 15 phút (chống DoS chiếm slot đăng ký)
+const MAX_PENDING_CSR_CANDIDATES = 10; // Tối đa 10 ứng viên CSR trong cửa sổ 15 phút
+const MAX_PENDING_CSR_PER_IP = 2; // Mỗi nguồn IP chỉ được giữ tối đa 2 ứng viên CSR (chống 1 attacker lấp kín slot)
+const REVOKE_NOTICE_GRACE_MS = 250; // Độ trễ ngắn cho Mosquitto chuyển tiếp gói QoS 1 revoked tới ESP32 trước khi CRL kích hoạt restart broker
 const DEFAULT_OTA_ALLOWED_HOSTS = ['abcpharmacy.store', 'www.abcpharmacy.store'];
 const CRL_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000; // Gia hạn crl.pem định kỳ mỗi 24 giờ tránh hết hạn CRL
 const REDIS_CONTROL_CHANNEL = 'iot:device:control';
@@ -82,6 +86,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
   // Publisher MQTT được IotMqttService đăng ký để đẩy lệnh xuống ESP32-S3 (không tạo circular DI)
   private commandPublisher: IotCommandPublisher | null = null;
 
+  // Khóa chống Race Condition khi duyệt CSR đồng thời (ngăn ký trùng 2 cert làm rơi serial khỏi CRL)
+  private readonly inFlightApprovals = new Set<string>();
+
   constructor(
     @InjectModel(SensorStation.name)
     private readonly stationModel: Model<SensorStationDocument>,
@@ -100,6 +107,11 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
         await this.syncCrlFromDatabase();
       } catch (err: any) {
         this.logger.warn(`[IoT-PKI] Bo qua dong bo CRL khoi dong: ${err?.message}`);
+      }
+      try {
+        await this.syncRevokedFlagsToRedis();
+      } catch (err: any) {
+        this.logger.warn(`[IoT-Revoke] Bo qua dong bo co Redis iot:revoked khoi dong: ${err?.message}`);
       }
       this.crlRenewalTimer = setInterval(() => {
         void this.syncCrlFromDatabase().catch((err: any) => {
@@ -181,6 +193,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     try {
       await client.set(`iot:revoked:${deviceId}`, '1');
       await client.del(`iot:seq:${deviceId}`);
+      await client.del(`iot:fire_seq:${deviceId}`);
     } catch (err: any) {
       this.logger.warn(`[IoT-Revoke] Loi dat co Redis iot:revoked:${deviceId}: ${err?.message}`);
     }
@@ -192,8 +205,20 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     try {
       await client.del(`iot:revoked:${deviceId}`);
       await client.del(`iot:seq:${deviceId}`);
+      await client.del(`iot:fire_seq:${deviceId}`);
     } catch (err: any) {
       this.logger.warn(`[IoT-Revoke] Loi xoa co Redis iot:revoked:${deviceId}: ${err?.message}`);
+    }
+  }
+
+  private async publishRevokedNoticeWithGrace(deviceId: string, reason: string): Promise<void> {
+    if (!this.commandPublisher) return;
+    await this.commandPublisher.publishRevokedNotice(deviceId, reason);
+    if (process.env.NODE_ENV !== 'test') {
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, REVOKE_NOTICE_GRACE_MS);
+        t.unref?.();
+      });
     }
   }
 
@@ -238,6 +263,30 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     } catch (err: any) {
       this.logger.warn(`[IoT-PKI] Loi don dep certPem sau khi online cho ${deviceId}: ${err?.message}`);
     }
+  }
+
+  /**
+   * Đồng bộ lại toàn bộ cờ `iot:revoked:<deviceId>` từ MongoDB vào Redis lúc khởi động
+   * (phòng trường hợp Redis vừa restart trước chu kỳ RDB snapshot 60s).
+   */
+  public async syncRevokedFlagsToRedis(): Promise<void> {
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') return;
+    if (typeof this.stationModel.find !== 'function') return;
+
+    const query = this.stationModel.find({ status: 'REVOKED' });
+    const docs =
+      typeof query?.select === 'function'
+        ? await query.select('deviceId').lean().exec()
+        : await query;
+    if (!Array.isArray(docs) || docs.length === 0) return;
+
+    for (const d of docs) {
+      if (d?.deviceId) {
+        await client.set(`iot:revoked:${d.deviceId}`, '1');
+      }
+    }
+    this.logger.log(`[IoT-Revoke] Da dong bo ${docs.length} co iot:revoked:* tu MongoDB vao Redis`);
   }
 
   /**
@@ -341,6 +390,15 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     delete obj.secretKeyPrefix;
 
     const status: IotDeviceStatus = obj.status || (obj.isActive ? 'ACTIVE' : 'AWAITING_ENROLL');
+    let certDaysRemaining: number | null = null;
+    let certExpiringSoon = false;
+    if (status === 'ACTIVE' && obj.certExpiresAt) {
+      const expiresMs = new Date(obj.certExpiresAt).getTime();
+      if (!Number.isNaN(expiresMs)) {
+        certDaysRemaining = Math.ceil((expiresMs - Date.now()) / (24 * 60 * 60 * 1000));
+        certExpiringSoon = certDaysRemaining <= 30;
+      }
+    }
     return {
       ...obj,
       targetType: obj.targetType || 'WAREHOUSE',
@@ -356,6 +414,8 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       status,
       isActive: status === 'ACTIVE',
       online: Boolean(obj.online),
+      certDaysRemaining,
+      certExpiringSoon,
       revokedCertSerials: Array.isArray(obj.revokedCertSerials) ? obj.revokedCertSerials : [],
       pendingCandidateFingerprints: Array.isArray(obj.pendingCandidateFingerprints)
         ? obj.pendingCandidateFingerprints
@@ -384,6 +444,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       fireThreshold: Number(doc.fireThreshold ?? 50.0),
       configVersion: Number(doc.configVersion ?? 1),
       status,
+      ...(doc.otaTarget?.version ? { otaTarget: doc.otaTarget } : {}),
     };
   }
 
@@ -452,7 +513,12 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
   // =========================================================================
   // LUỒNG ĐĂNG KÝ CHỨNG CHỈ ZERO-TRUST PKI (WINDOWED CSR + FINGERPRINT APPROVAL)
   // =========================================================================
-  async submitEnrollCsr(deviceId: string, csrPem: string, fwVersion?: string) {
+  async submitEnrollCsr(
+    deviceId: string,
+    csrPem: string,
+    fwVersion?: string,
+    clientIp?: string,
+  ) {
     const cleanId = String(deviceId || '').trim();
     if (!DEVICE_ID_REGEX.test(cleanId) || isReservedIotDeviceId(cleanId)) {
       throw new BadRequestException('deviceId không hợp lệ hoặc nằm trong danh sách bị cấm');
@@ -481,9 +547,15 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     const verified = await this.pkiService.verifyAndParseCsr(csrPem, cleanId);
     const cleanFw =
       fwVersion && typeof fwVersion === 'string' ? fwVersion.trim().slice(0, 32) : undefined;
+    const normalizedIp = String(clientIp || '').trim();
+    const ipHash =
+      normalizedIp && normalizedIp !== 'unknown'
+        ? crypto.createHash('sha256').update(normalizedIp).digest('hex').slice(0, 16)
+        : undefined;
 
-    // Chống Enrollment Squatting DoS: cho phép lưu tối đa 5 ứng viên CSR riêng biệt trong cửa sổ 15 phút
-    // để kẻ tấn công không thể khóa cứng thiết bị thật bằng 1 yêu cầu giả gửi trước.
+    // Chống Enrollment Squatting DoS:
+    // - Cho phép tối đa 10 ứng viên CSR trong cửa sổ 15 phút
+    // - Mỗi nguồn IP chỉ được giữ tối đa 2 ứng viên CSR để 1 kẻ tấn công KHÔNG THỂ lấp kín slot và khóa thiết bị thật!
     const candidates: PendingCsrCandidate[] = Array.isArray(existing.pendingCsrCandidates)
       ? [...existing.pendingCsrCandidates]
       : [];
@@ -506,9 +578,18 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
         fingerprint: verified.fingerprint,
         csrPem: csrPem.trim(),
         fwVersion: cleanFw || candidates[existingIdx].fwVersion,
+        submittedIpHash: ipHash || candidates[existingIdx].submittedIpHash,
         submittedAt: new Date(nowMs),
       };
     } else {
+      if (ipHash) {
+        const sameIpCount = candidates.filter((c) => c.submittedIpHash === ipHash).length;
+        if (sameIpCount >= MAX_PENDING_CSR_PER_IP) {
+          throw new ForbiddenException(
+            'Nguồn mạng này đã đạt giới hạn tối đa ứng viên CSR trong cửa sổ đăng ký hiện tại',
+          );
+        }
+      }
       if (candidates.length >= MAX_PENDING_CSR_CANDIDATES) {
         throw new ForbiddenException(
           'Cửa sổ đăng ký đã đạt giới hạn tối đa ứng viên CSR — vui lòng yêu cầu Admin IT mở lại cửa sổ mới',
@@ -518,6 +599,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
         fingerprint: verified.fingerprint,
         csrPem: csrPem.trim(),
         fwVersion: cleanFw,
+        submittedIpHash: ipHash,
         submittedAt: new Date(nowMs),
       });
     }
@@ -554,98 +636,127 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(`Không thể duyệt định danh đặc quyền bị cấm: ${deviceId}`);
     }
 
-    const existing = await this.stationModel
-      .findOne({ deviceId })
-      .select('+pendingCsrPem +pendingCsrCandidates')
-      .exec();
-    if (!existing) {
-      throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+    // Chống Race Condition (double-click / 2 Admin duyệt đồng thời tạo 2 cert hợp lệ làm lọt serial khỏi CRL)
+    if (this.inFlightApprovals.has(deviceId)) {
+      throw new ConflictException(`Yêu cầu phê duyệt chứng chỉ cho ${deviceId} đang được xử lý`);
+    }
+    this.inFlightApprovals.add(deviceId);
+
+    const redisClient = this.redisService?.getClient?.();
+    const lockKey = `iot:approve:lock:${deviceId}`;
+    let redisLockAcquired = false;
+    if (redisClient && redisClient.status === 'ready') {
+      try {
+        const lockRes = await redisClient.set(lockKey, '1', 'EX', 15, 'NX');
+        if (lockRes !== 'OK') {
+          this.inFlightApprovals.delete(deviceId);
+          throw new ConflictException(`Yêu cầu phê duyệt chứng chỉ cho ${deviceId} đang được xử lý ở phiên khác`);
+        }
+        redisLockAcquired = true;
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
     }
 
-    const candidates: PendingCsrCandidate[] = Array.isArray(existing.pendingCsrCandidates)
-      ? existing.pendingCsrCandidates
-      : [];
-    if (candidates.length === 0 && existing.pendingCsrPem && existing.pendingFingerprint) {
-      candidates.push({
-        fingerprint: existing.pendingFingerprint,
-        csrPem: existing.pendingCsrPem,
-        fwVersion: existing.fwVersion,
-        submittedAt: new Date(),
-      });
-    }
+    try {
+      const existing = await this.stationModel
+        .findOne({ deviceId })
+        .select('+pendingCsrPem +pendingCsrCandidates')
+        .exec();
+      if (!existing) {
+        throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+      }
 
-    if (existing.status !== 'PENDING_APPROVAL' || candidates.length === 0) {
-      throw new BadRequestException(
-        `Thiết bị ${deviceId} không có yêu cầu CSR đang chờ duyệt (trạng thái hiện tại: ${existing.status})`,
+      const candidates: PendingCsrCandidate[] = Array.isArray(existing.pendingCsrCandidates)
+        ? existing.pendingCsrCandidates
+        : [];
+      if (candidates.length === 0 && existing.pendingCsrPem && existing.pendingFingerprint) {
+        candidates.push({
+          fingerprint: existing.pendingFingerprint,
+          csrPem: existing.pendingCsrPem,
+          fwVersion: existing.fwVersion,
+          submittedAt: new Date(),
+        });
+      }
+
+      if (existing.status !== 'PENDING_APPROVAL' || candidates.length === 0) {
+        throw new BadRequestException(
+          `Thiết bị ${deviceId} không có yêu cầu CSR đang chờ duyệt (trạng thái hiện tại: ${existing.status})`,
+        );
+      }
+
+      const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
+      if (expiresAtMs > 0 && expiresAtMs <= Date.now()) {
+        throw new BadRequestException(
+          `Cửa sổ đăng ký 15 phút của thiết bị ${deviceId} đã hết hạn. Vui lòng mở lại cửa sổ đăng ký mới (reopen-enroll)!`,
+        );
+      }
+
+      const normExpected = expectedFingerprint
+        ? this.pkiService.normalizeFingerprint(expectedFingerprint)
+        : '';
+      if (normExpected.length !== 16) {
+        throw new BadRequestException(
+          `Bắt buộc cung cấp chính xác SHA-256 SPKI Key Fingerprint (16 ký tự hex) đối chiếu từ phần cứng ESP32-S3 khi duyệt ${deviceId}!`,
+        );
+      }
+
+      const selectedCandidate = candidates.find((c) =>
+        this.timingSafeEqualStr(
+          normExpected,
+          this.pkiService.normalizeFingerprint(c.fingerprint),
+        ),
       );
-    }
+      if (!selectedCandidate) {
+        throw new BadRequestException(
+          `Fingerprint xác nhận (${expectedFingerprint}) không khớp với bất kỳ CSR nào đang chờ duyệt của ${deviceId}`,
+        );
+      }
 
-    const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
-    if (expiresAtMs > 0 && expiresAtMs <= Date.now()) {
-      throw new BadRequestException(
-        `Cửa sổ đăng ký 15 phút của thiết bị ${deviceId} đã hết hạn. Vui lòng mở lại cửa sổ đăng ký mới (reopen-enroll)!`,
+      const signed = await this.pkiService.signDeviceCertificate(
+        deviceId,
+        selectedCandidate.csrPem,
+        180,
       );
-    }
 
-    const normExpected = expectedFingerprint
-      ? this.pkiService.normalizeFingerprint(expectedFingerprint)
-      : '';
-    if (normExpected.length !== 16) {
-      throw new BadRequestException(
-        `Bắt buộc cung cấp chính xác SHA-256 SPKI Key Fingerprint (16 ký tự hex) đối chiếu từ phần cứng ESP32-S3 khi duyệt ${deviceId}!`,
+      existing.status = 'ACTIVE';
+      existing.isActive = true;
+      existing.publicKeyPem = signed.publicKeyPem;
+      existing.certPem = signed.certPem;
+      existing.certSerial = signed.serialNumber;
+      existing.certFingerprint = signed.fingerprint;
+      existing.certExpiresAt = signed.expiresAt;
+      existing.certDeliveredAt = undefined;
+      existing.pendingCsrPem = undefined;
+      existing.pendingFingerprint = undefined;
+      existing.pendingCsrCandidates = [];
+      existing.pendingCandidateFingerprints = [];
+      existing.enrollExpiresAt = undefined;
+      if (selectedCandidate.fwVersion) {
+        existing.fwVersion = selectedCandidate.fwVersion;
+      }
+
+      await existing.save();
+
+      await this.clearRevokedInRedis(deviceId);
+      this.invalidateCache(deviceId);
+      this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
+      await this.publishControlEvent('APPROVE', deviceId);
+
+      const ctx = this.toVerifiedContext(existing);
+      this.commandPublisher?.publishDeviceConfig(ctx);
+
+      this.logger.log(
+        `[IoT-PKI] Admin ${adminIdentifier} da duyet & ky X.509 Client Cert cho ${deviceId} (serial=${signed.serialNumber}, fp=${signed.fingerprint})`,
       );
+
+      return this.toPublicStation(existing);
+    } finally {
+      this.inFlightApprovals.delete(deviceId);
+      if (redisLockAcquired && redisClient && redisClient.status === 'ready') {
+        await redisClient.del(lockKey).catch(() => {});
+      }
     }
-
-    const selectedCandidate = candidates.find((c) =>
-      this.timingSafeEqualStr(
-        normExpected,
-        this.pkiService.normalizeFingerprint(c.fingerprint),
-      ),
-    );
-    if (!selectedCandidate) {
-      throw new BadRequestException(
-        `Fingerprint xác nhận (${expectedFingerprint}) không khớp với bất kỳ CSR nào đang chờ duyệt của ${deviceId}`,
-      );
-    }
-
-    const signed = await this.pkiService.signDeviceCertificate(
-      deviceId,
-      selectedCandidate.csrPem,
-      180,
-    );
-
-    existing.status = 'ACTIVE';
-    existing.isActive = true;
-    existing.publicKeyPem = signed.publicKeyPem;
-    existing.certPem = signed.certPem;
-    existing.certSerial = signed.serialNumber;
-    existing.certFingerprint = signed.fingerprint;
-    existing.certExpiresAt = signed.expiresAt;
-    existing.certDeliveredAt = undefined;
-    existing.pendingCsrPem = undefined;
-    existing.pendingFingerprint = undefined;
-    existing.pendingCsrCandidates = [];
-    existing.pendingCandidateFingerprints = [];
-    existing.enrollExpiresAt = undefined;
-    if (selectedCandidate.fwVersion) {
-      existing.fwVersion = selectedCandidate.fwVersion;
-    }
-
-    await existing.save();
-
-    await this.clearRevokedInRedis(deviceId);
-    this.invalidateCache(deviceId);
-    this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
-    await this.publishControlEvent('APPROVE', deviceId);
-
-    const ctx = this.toVerifiedContext(existing);
-    this.commandPublisher?.publishDeviceConfig(ctx);
-
-    this.logger.log(
-      `[IoT-PKI] Admin ${adminIdentifier} da duyet & ky X.509 Client Cert cho ${deviceId} (serial=${signed.serialNumber}, fp=${signed.fingerprint})`,
-    );
-
-    return this.toPublicStation(existing);
   }
 
   async getEnrollStatus(deviceId: string, fingerprint: string) {
@@ -827,7 +938,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       extraRevoked.push(prevSerial);
 
       await this.markRevokedInRedis(deviceId);
-      this.commandPublisher?.publishRevokedNotice(
+      await this.publishRevokedNoticeWithGrace(
         deviceId,
         'Chứng chỉ cũ đã bị thu hồi để cấp phát lại (re-enroll)',
       );
@@ -896,8 +1007,8 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     await existing.save();
 
     await this.markRevokedInRedis(deviceId);
-    // Phát thông báo revoked xuống thiết bị đang kết nối TRƯỚC khi ghi lại CRL kích hoạt restart Mosquitto
-    this.commandPublisher?.publishRevokedNotice(
+    // Phát thông báo revoked xuống thiết bị đang kết nối và đợi broker chuyển tiếp TRƯỚC khi ghi lại CRL kích hoạt restart Mosquitto
+    await this.publishRevokedNoticeWithGrace(
       deviceId,
       'Thiết bị đã bị Admin IT thu hồi chứng chỉ vĩnh viễn (CRL)',
     );
@@ -1151,7 +1262,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.markRevokedInRedis(deviceId);
-    this.commandPublisher?.publishRevokedNotice(deviceId, 'Thiết bị đã bị gỡ khỏi hệ thống');
+    await this.publishRevokedNoticeWithGrace(deviceId, 'Thiết bị đã bị gỡ khỏi hệ thống');
+    // Xóa sạch retained messages (/cmd và /status) trên Mosquitto để tránh thiết bị tái cấp phát cùng deviceId ăn lại configVersion cũ
+    this.commandPublisher?.clearRetainedDeviceTopics?.(deviceId);
 
     await this.stationModel.deleteOne({ deviceId }).exec();
 
