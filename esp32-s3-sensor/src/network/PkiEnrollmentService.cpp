@@ -339,8 +339,8 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl, bool enfo
             }
 
             bool statusLineChecked = false;
-            uint32_t readDeadline = millis() + 4000;
-            while ((client.connected() || client.available()) && millis() < readDeadline) {
+            uint32_t readStart = millis();
+            while ((client.connected() || client.available()) && (millis() - readStart < 4000)) {
                 if (!client.available()) {
                     vTaskDelay(pdMS_TO_TICKS(5));
                     continue;

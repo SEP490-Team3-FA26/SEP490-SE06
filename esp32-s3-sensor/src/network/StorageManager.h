@@ -79,7 +79,7 @@ public:
     static bool isAllowedOtaHttpsUrl(const String &url);
     static bool isAllowedMqttsUrl(const String &url);
 
-    // Mutex dong bo truy cap LittleFS giua Core 0 (TelemetryService) va Core 1 (DataLogger)
+    // Mutex dong bo truy cap LittleFS giua cac FreeRTOS task
     static void lockFs();
     static void unlockFs();
 

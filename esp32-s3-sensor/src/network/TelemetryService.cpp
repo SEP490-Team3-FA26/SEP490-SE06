@@ -36,9 +36,12 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       otaRollbackConfirmed(false),
       consecutiveTlsErrors(0),
       tlsBackoffUntilMs(0),
+      tlsAlertBlocked(false),
       enrollMtlsFatalAlert(false),
       mtlsEnrollAttempts(0),
       rtcSynced(false),
+      lastRtcSyncMs(0),
+      lastFireFlashFlushMs(0),
       hasApprovedBundle(false),
       lastMtlsEnrollRetryMs(0),
       mqttClient(nullptr),
@@ -55,7 +58,8 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       cmdRxTopicValid(false),
       pendingOtaFlag(false),
       mqttEventGroup(nullptr),
-      lastPubAckMsgId(-1),
+      recentPubAckHead(0),
+      pubAckMux(portMUX_INITIALIZER_UNLOCKED),
       settingsMutex(nullptr),
       otaMutex(nullptr),
       telemetryQueue(nullptr),
@@ -63,7 +67,11 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       psramBuffer(nullptr),
       psramCount(0),
       psramAvailable(false),
-      flashReadOffsetRecords(0) {}
+      flashReadOffsetRecords(0) {
+    for (size_t i = 0; i < PUBACK_RING_SIZE; i++) {
+        this->recentPubAckIds[i] = -1;
+    }
+}
 
 TelemetryService::~TelemetryService() {
     this->stopAndDestroyMqttClient();
@@ -213,6 +221,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
             this->mqttConnected = true;
             this->consecutiveTlsErrors = 0;
             this->tlsBackoffUntilMs = 0;
+            this->tlsAlertBlocked = false;
             this->enrollMtlsFatalAlert = false;
             if (this->mqttEventGroup) {
                 xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
@@ -246,6 +255,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
 
         case MQTT_EVENT_DISCONNECTED:
             this->mqttConnected = false;
+            this->clearPubAckRing();
             if (this->mqttEventGroup) {
                 xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
             }
@@ -253,7 +263,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
             break;
 
         case MQTT_EVENT_PUBLISHED:
-            this->lastPubAckMsgId = event->msg_id;
+            this->recordPubAck(event->msg_id);
             if (this->mqttEventGroup) {
                 xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED);
             }
@@ -329,8 +339,9 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
                         }
                         if (this->consecutiveTlsErrors >= 3) {
                             static constexpr uint32_t TLS_FATAL_COOLDOWN_MS = 300000UL; // 5 phut
-                            Serial.println("[MQTT-SEC] Broker tu choi TLS 3 lan lien tiep (CRL/TLS alert) -> Tam nghi 5 phut (giu ghi backlog GSP; neu bi thu hoi hay giu nut BOOT 5s).");
+                            Serial.println("[MQTT-SEC] Broker tu choi TLS 3 lan lien tiep (CRL/TLS alert) -> Nhay LED canh bao & tam nghi 5 phut (giu ghi backlog GSP; neu bi thu hoi hay giu nut BOOT 5s).");
                             this->consecutiveTlsErrors = 0;
+                            this->tlsAlertBlocked = true;
                             this->tlsBackoffUntilMs = millis() + TLS_FATAL_COOLDOWN_MS;
                             this->stopMqttRequested = true;
                         }
@@ -462,6 +473,7 @@ bool TelemetryService::startMqttClient(const String &mqttUri,
     this->activeClientCertPem = clientCertPem;
     this->activeClientKeyPem = clientKeyPem;
 
+    this->clearPubAckRing();
     if (this->mqttEventGroup) {
         xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED | MQTT_BIT_PUBLISHED | MQTT_BIT_ERROR);
     }
@@ -523,6 +535,7 @@ void TelemetryService::stopAndDestroyMqttClient() {
         );
         this->activeClientKeyPem = "";
     }
+    this->clearPubAckRing();
     if (this->mqttEventGroup) {
         xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED | MQTT_BIT_PUBLISHED | MQTT_BIT_ERROR);
     }
@@ -644,6 +657,7 @@ void TelemetryService::runEnrollmentStep() {
         if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL, false)) {
             this->storage.saveLastKnownEpoch(time(nullptr));
             this->rtcSynced = true;
+            this->lastRtcSyncMs = millis();
             lastActionMs = 0;
         } else {
             return;
@@ -785,7 +799,10 @@ void TelemetryService::telemetryTaskLoop() {
             if (this->clearCertsOnRevoke) {
                 this->clearCertsOnRevoke = false;
                 this->storage.clearMtlsCredentials();
-                Serial.println("[MQTT-SEC] Da xoa chung chi bi thu hoi khoi NVS (khoi dong lai se vao BLE Provisioning).");
+                if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+                this->sharedSettings.configVersion = 0;
+                if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+                Serial.println("[MQTT-SEC] Da xoa chung chi bi thu hoi & reset cfg_ver trong NVS (khoi dong lai se vao BLE Provisioning).");
             }
         }
 
@@ -823,15 +840,27 @@ void TelemetryService::telemetryTaskLoop() {
             continue;
         }
 
-        // 5. Da Enroll: Khi co Wi-Fi -> dong bo RTC qua HTTPS /health & khoi dong MQTTS mTLS tu NVS
+        // 5. Da Enroll: Khi co Wi-Fi -> dong bo RTC qua HTTPS /health (va re-sync dinh ky 6 gio) & khoi dong MQTTS mTLS tu NVS
         if (this->wifiService.isConnected()) {
+            static constexpr uint32_t RTC_RESYNC_INTERVAL_MS = 6UL * 3600UL * 1000UL; // 6 gio
+            static constexpr uint32_t RTC_RESYNC_RETRY_MS = 15UL * 60UL * 1000UL;    // Thu lai sau 15 phut neu loi
             if (!this->rtcSynced) {
                 if (lastTimeSyncRetryMs == 0 || (millis() - lastTimeSyncRetryMs >= 5000)) {
                     lastTimeSyncRetryMs = millis();
                     if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL, false)) {
                         this->storage.saveLastKnownEpoch(time(nullptr));
                         this->rtcSynced = true;
+                        this->lastRtcSyncMs = millis();
                     }
+                }
+            } else if (!this->pendingOtaFlag &&
+                       (millis() - this->lastRtcSyncMs >= RTC_RESYNC_INTERVAL_MS)) {
+                if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL, true)) {
+                    this->storage.saveLastKnownEpoch(time(nullptr));
+                    this->lastRtcSyncMs = millis();
+                } else {
+                    // Lui moc thoi gian de thu lai sau 15 phut, tranh spam HTTPS /health moi vong lap
+                    this->lastRtcSyncMs = millis() - (RTC_RESYNC_INTERVAL_MS - RTC_RESYNC_RETRY_MS);
                 }
             }
 
@@ -868,6 +897,38 @@ void TelemetryService::telemetryTaskLoop() {
     }
 }
 
+void TelemetryService::recordPubAck(int msgId) {
+    if (msgId < 0) return;
+    portENTER_CRITICAL(&this->pubAckMux);
+    this->recentPubAckIds[this->recentPubAckHead] = msgId;
+    this->recentPubAckHead = static_cast<uint8_t>((this->recentPubAckHead + 1) % PUBACK_RING_SIZE);
+    portEXIT_CRITICAL(&this->pubAckMux);
+}
+
+bool TelemetryService::consumePubAck(int msgId) {
+    if (msgId < 0) return false;
+    bool matched = false;
+    portENTER_CRITICAL(&this->pubAckMux);
+    for (size_t i = 0; i < PUBACK_RING_SIZE; i++) {
+        if (this->recentPubAckIds[i] == msgId) {
+            this->recentPubAckIds[i] = -1;
+            matched = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&this->pubAckMux);
+    return matched;
+}
+
+void TelemetryService::clearPubAckRing() {
+    portENTER_CRITICAL(&this->pubAckMux);
+    for (size_t i = 0; i < PUBACK_RING_SIZE; i++) {
+        this->recentPubAckIds[i] = -1;
+    }
+    this->recentPubAckHead = 0;
+    portEXIT_CRITICAL(&this->pubAckMux);
+}
+
 bool TelemetryService::publishMqttQos1(const String &topic, const String &payload, int retain, uint32_t ackTimeoutMs) {
     if (!this->mqttClient || !this->mqttConnected) {
         return false;
@@ -876,7 +937,6 @@ bool TelemetryService::publishMqttQos1(const String &topic, const String &payloa
     if (this->mqttEventGroup) {
         xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED);
     }
-    this->lastPubAckMsgId = -1;
 
     int msgId = esp_mqtt_client_publish(
         this->mqttClient,
@@ -894,12 +954,16 @@ bool TelemetryService::publishMqttQos1(const String &topic, const String &payloa
         return true;
     }
 
+    if (this->consumePubAck(msgId)) {
+        return true;
+    }
+
     uint32_t start = millis();
     while (millis() - start < ackTimeoutMs) {
         if (!this->mqttConnected) return false;
-        if (this->lastPubAckMsgId == msgId) return true;
+        if (this->consumePubAck(msgId)) return true;
         xEventGroupWaitBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED, pdTRUE, pdFALSE, pdMS_TO_TICKS(50));
-        if (this->lastPubAckMsgId == msgId) return true;
+        if (this->consumePubAck(msgId)) return true;
     }
     return false;
 }
@@ -931,6 +995,10 @@ bool TelemetryService::isMqttConnected() const {
 
 bool TelemetryService::isRevoked() const {
     return this->revokedState;
+}
+
+bool TelemetryService::isTlsAlertBlocked() const {
+    return this->tlsAlertBlocked;
 }
 
 bool TelemetryService::isEnrolledAndActive() const {
@@ -1281,13 +1349,35 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     bool isFireNow = (data.temperature >= fireLimit);
 
     if (isFireNow && (this->psramCount > 0 || this->getFlashBacklogCount() > 0)) {
-        Serial.println("[FIRE-PRIORITY] Phat hien HOA HOAN khi dang co backlog -> Gui bao chay uu tien 0s va ghi ngay xuong Flash LittleFS!");
+        static constexpr uint32_t FIRE_FLASH_FLUSH_INTERVAL_MS = 5000UL;
+        Serial.println("[FIRE-PRIORITY] Phat hien HOA HOAN khi dang co backlog -> Gui bao chay uu tien 0s va tiep tuc xa backlog tuan tu!");
         String firePayload = this->buildTelemetryJson(data, true);
         this->publishMqttQos1(this->topicTelemetry, firePayload, 0, 2000);
-        // Luu ban ghi nay vao cuoi backlog va flush ngay xuong Flash (khong giu tren PSRAM de tranh mat du lieu khi chay lam ngat nguon)
+        // Luu ban ghi vao buffer va chi flush PSRAM xuong Flash toi da moi 5s (hoac mau chay dau tien) de chong mon Flash 1Hz
         this->appendRecordToBuffer(rec);
-        this->flushPsramToFlash();
+        uint32_t nowMs = millis();
+        if (this->psramCount > 0 &&
+            (this->lastFireFlashFlushMs == 0 || (nowMs - this->lastFireFlashFlushMs >= FIRE_FLASH_FLUSH_INTERVAL_MS))) {
+            if (this->flushPsramToFlash()) {
+                this->lastFireFlashFlushMs = nowMs;
+            }
+        }
+        // Van xa toi da 2 batch backlog trong cung nhip de tranh doi backlog trong suot thoi gian chay
+        size_t fireFlushed = 0;
+        while (this->getFlashBacklogCount() > 0 && fireFlushed < 2) {
+            if (this->stopMqttRequested || this->revokedState || !this->mqttConnected) {
+                break;
+            }
+            if (!this->flushBatchFromFlash()) {
+                break;
+            }
+            fireFlushed++;
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
         return;
+    }
+    if (!isFireNow) {
+        this->lastFireFlashFlushMs = 0;
     }
 
     // Co ket noi MQTTS: Xa backlog co gioi han moi nhip (toi da 2 batch thuong / 4 batch khi co canh bao GSP)

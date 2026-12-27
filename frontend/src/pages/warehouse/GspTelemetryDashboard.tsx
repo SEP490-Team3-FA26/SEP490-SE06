@@ -296,6 +296,13 @@ export function GspTelemetryDashboard() {
             setIsLiveConnected(false);
             setOfflineElapsedSec(elapsed);
           }
+        } else {
+          // Reset state cũ khi chuyển sang trạm mới chưa có dữ liệu telemetry (tránh lộ số liệu chéo giữa 2 trạm)
+          setLatestData(null);
+          setHasReceivedAny(false);
+          setLastPacketTime(null);
+          setIsLiveConnected(false);
+          setOfflineElapsedSec(null);
         }
       }
 
@@ -418,6 +425,7 @@ export function GspTelemetryDashboard() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // 2. Lắng nghe gói tin Realtime (1s/lần) qua WebSocket / SSE (lọc chính xác theo trạm đang chọn)
@@ -481,8 +489,8 @@ export function GspTelemetryDashboard() {
         };
       });
 
-      // Nếu đang ở dải Realtime 5m: Giữ cửa sổ trượt 60 điểm gần nhất để đảm bảo 0% giật lag
-      if (range === "5m") {
+      // Nếu đang ở chế độ gần đây & dải Realtime 5m: Giữ cửa sổ trượt 60 điểm gần nhất (không trộn vào biểu đồ ngày quá khứ)
+      if (filterMode === "recent" && range === "5m") {
         setHistoryRecords((prev) => {
           const next = [...prev, record];
           return next.length > 60 ? next.slice(-60) : next;
@@ -495,7 +503,7 @@ export function GspTelemetryDashboard() {
     return () => {
       offEvent("sensor:telemetry", handleRealtimePacket);
     };
-  }, [range, onEvent, offEvent]);
+  }, [filterMode, range, onEvent, offEvent]);
 
   // 3. Heartbeat kiểm tra trạng thái Online / Offline mỗi giây
   useEffect(() => {
@@ -855,14 +863,14 @@ export function GspTelemetryDashboard() {
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
                   humVal === undefined
                     ? "bg-slate-100 text-slate-500 border-slate-200"
-                    : humVal <= 70
+                    : humVal <= (station?.humMax ?? 70)
                     ? "bg-teal-50 text-teal-700 border-teal-200"
                     : "bg-rose-50 text-rose-700 border-rose-200"
                 }`}
               >
                 {humVal === undefined
                   ? "Chờ dữ liệu"
-                  : humVal <= 70
+                  : humVal <= (station?.humMax ?? 70)
                   ? "Tối ưu"
                   : "Quá ẩm"}
               </span>
@@ -880,9 +888,9 @@ export function GspTelemetryDashboard() {
             </div>
 
             <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Giới hạn GSP: <strong>≤ 70%</strong></span>
-              <span className={`font-semibold ${humVal !== undefined && humVal > 70 ? "text-emerald-600" : "text-cyan-700"}`}>
-                {humVal === undefined ? "--" : humVal <= 70 ? "Độ ẩm an toàn" : "Quá ẩm (Nguy cơ hỏng thuốc)"}
+              <span>Giới hạn GSP: <strong>≤ {station?.humMax ?? 70}%</strong></span>
+              <span className={`font-semibold ${humVal !== undefined && humVal > (station?.humMax ?? 70) ? "text-rose-600" : "text-cyan-700"}`}>
+                {humVal === undefined ? "--" : humVal <= (station?.humMax ?? 70) ? "Độ ẩm an toàn" : "Quá ẩm (Nguy cơ hỏng thuốc)"}
               </span>
             </div>
           </div>
@@ -1413,7 +1421,7 @@ export function GspTelemetryDashboard() {
                   {/* Ngưỡng GSP */}
                   <ReferenceLine yAxisId="left" y={station?.tempMax ?? 30} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax ?? 30}°C`, fill: "#ef4444", fontSize: 10 }} />
                   <ReferenceLine yAxisId="left" y={station?.tempMin ?? 15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 15}°C`, fill: "#3b82f6", fontSize: 10 }} />
-                  <ReferenceLine yAxisId="right" y={70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Max 70%RH", fill: "#f59e0b", fontSize: 10 }} />
+                  <ReferenceLine yAxisId="right" y={station?.humMax ?? 70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 70}%RH`, fill: "#f59e0b", fontSize: 10 }} />
 
                   <Line
                     yAxisId="left"
@@ -1522,7 +1530,7 @@ export function GspTelemetryDashboard() {
                     </>
                   )}
                   {selectedMetric === "humidity" && (
-                    <ReferenceLine y={70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Max 70%RH", fill: "#f59e0b", fontSize: 10 }} />
+                    <ReferenceLine y={station?.humMax ?? 70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 70}%RH`, fill: "#f59e0b", fontSize: 10 }} />
                   )}
                   {selectedMetric === "chipTemp" && (
                     <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: "Cảnh báo 75°C", fill: "#ef4444", fontSize: 10 }} />

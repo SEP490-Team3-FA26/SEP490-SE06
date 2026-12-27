@@ -232,10 +232,9 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
         this->wifiEventId = WiFi.onEvent(BleProvisioningService::onSysProvEvent);
         this->eventRegistered = true;
     }
-    // Ep bao mat toi thieu WPA2-PSK va chi luu Wi-Fi tam tren RAM (A6 rule: chi commit NVS sau khi mTLS OK)
+    // Ep bao mat toi thieu WPA2-PSK (A6 rule: chi commit Wi-Fi vao NVS sau khi mTLS OK)
     WiFi.persistent(false);
     WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);
 
     // Kich hoat BLE Provisioning chinh hang Espressif:
     // - Transport: BLE (khong phat SoftAP, khong mo cong HTTP 80!)
@@ -252,6 +251,10 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
         NULL,
         resetExistingWifi
     );
+
+    // Bat buoc goi SAU WiFiProv.beginProvision() vi wifiLowLevelInit(true) ben trong moi khoi tao esp_wifi_init()
+    // voi mac dinh WIFI_STORAGE_FLASH; dat lai WIFI_STORAGE_RAM de CRED_RECV khong ghi som Wi-Fi vao nvs.net80211 (A6 rule)
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
 }
 
 void BleProvisioningService::printQrPayload() const {

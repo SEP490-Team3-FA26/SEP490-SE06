@@ -84,6 +84,7 @@ public:
     size_t getPsramBufferCount() const;
     bool isMqttConnected() const;
     bool isRevoked() const;
+    bool isTlsAlertBlocked() const;
     bool isEnrolledAndActive() const;
 
 private:
@@ -105,9 +106,12 @@ private:
     volatile bool otaRollbackConfirmed;
     uint8_t consecutiveTlsErrors;
     uint32_t tlsBackoffUntilMs;
+    volatile bool tlsAlertBlocked;
     volatile bool enrollMtlsFatalAlert;
     uint8_t mtlsEnrollAttempts;
     bool rtcSynced;
+    uint32_t lastRtcSyncMs;
+    uint32_t lastFireFlashFlushMs;
 
     // Giu nguyen bo chung chi da duoc Admin duyet trong RAM de retry mTLS handshake
     // ma khong phai poll lai /enroll/status (tranh het cua so 60s CERT_DELIVERY_WINDOW_MS)
@@ -135,9 +139,12 @@ private:
     volatile bool pendingOtaFlag;
     SignedOtaRequest pendingOtaJob;
 
-    // Dong bo trang thai ket noi & PUBACK QoS 1
+    // Dong bo trang thai ket noi & PUBACK QoS 1 (ring buffer chong ghi de msgId xen ngang)
+    static constexpr size_t PUBACK_RING_SIZE = 8;
     EventGroupHandle_t mqttEventGroup;
-    volatile int lastPubAckMsgId;
+    int recentPubAckIds[PUBACK_RING_SIZE];
+    uint8_t recentPubAckHead;
+    portMUX_TYPE pubAckMux;
     SemaphoreHandle_t settingsMutex;
     SemaphoreHandle_t otaMutex;
 
@@ -176,6 +183,9 @@ private:
     void handleCommandPayload(const String &jsonPayload);
 
     // Publish QoS 1 + doi PUBACK (an toan cho offline batch)
+    void recordPubAck(int msgId);
+    bool consumePubAck(int msgId);
+    void clearPubAckRing();
     bool publishMqttQos1(const String &topic, const String &payload, int retain, uint32_t ackTimeoutMs);
     String buildTelemetryJson(const TelemetryPayload &data, bool fireOverride) const;
 

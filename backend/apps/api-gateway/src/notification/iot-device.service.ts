@@ -606,8 +606,11 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
 
     existing.pendingCsrCandidates = candidates;
     existing.pendingCandidateFingerprints = candidates.map((c) => c.fingerprint);
-    existing.pendingCsrPem = csrPem.trim();
-    existing.pendingFingerprint = verified.fingerprint;
+    // Giữ nguyên pendingFingerprint của ứng viên đầu tiên thay vì để CSR gửi sau ghi đè trên bảng tổng quan
+    if (!existing.pendingFingerprint || candidates.length === 1) {
+      existing.pendingCsrPem = candidates[0].csrPem;
+      existing.pendingFingerprint = candidates[0].fingerprint;
+    }
     existing.status = 'PENDING_APPROVAL';
     existing.isActive = false;
     // Không ghi đè existing.fwVersion từ CSR chưa xác thực (chỉ cập nhật từ ứng viên được Admin chọn khi duyệt)

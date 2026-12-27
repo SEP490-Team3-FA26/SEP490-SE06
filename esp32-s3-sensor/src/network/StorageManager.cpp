@@ -397,6 +397,12 @@ void StorageManager::clearMtlsCredentials() {
         pPki.clear();
         pPki.end();
     }
+    // Reset cfg_ver ve 0 de tranh lech anti-downgrade neu Admin xoa & tao lai cung deviceId (v=1)
+    Preferences pCfg;
+    if (pCfg.begin(NS_CFG, false)) {
+        pCfg.putUInt("cfg_ver", 0);
+        pCfg.end();
+    }
     this->unlockNvs();
 }
 

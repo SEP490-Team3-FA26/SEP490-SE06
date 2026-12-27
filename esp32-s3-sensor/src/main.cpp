@@ -9,6 +9,8 @@
 #include "network/TelemetryService.h"
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <esp_freertos_hooks.h>
+#include <esp_timer.h>
 #include <math.h>
 
 // Khoi tao cac module Zero-Trust IoT v5.0.0
@@ -29,6 +31,74 @@ uint32_t lastTelemetryTime = 0;
 volatile float currentTemperature = 0.0f;
 volatile float currentHumidity = 0.0f;
 volatile bool hasValidData = false;
+
+// Bo do tai CPU Dual-Core chuan FreeRTOS tick (tranh lech do wake-up ngat & tranh race ghi 0 cheo core)
+static volatile uint32_t g_idleTicksCore0 = 0;
+static volatile uint32_t g_idleTicksCore1 = 0;
+static uint32_t g_prevIdleTicks0 = 0;
+static uint32_t g_prevIdleTicks1 = 0;
+static uint32_t g_lastCpuSampleMs = 0;
+static float g_cpuLoadCore0 = 0.0f;
+static float g_cpuLoadCore1 = 0.0f;
+static float g_cpuLoadTotal = 0.0f;
+
+static bool cpuIdleHookCore0() {
+  static TickType_t lastTick0 = 0;
+  TickType_t nowTick = xTaskGetTickCount();
+  if (nowTick != lastTick0) {
+    lastTick0 = nowTick;
+    g_idleTicksCore0++;
+  }
+  return true; // Giu nguyen lenh waiti 0 tiet kiem dien
+}
+
+static bool cpuIdleHookCore1() {
+  static TickType_t lastTick1 = 0;
+  TickType_t nowTick = xTaskGetTickCount();
+  if (nowTick != lastTick1) {
+    lastTick1 = nowTick;
+    g_idleTicksCore1++;
+  }
+  return true; // Giu nguyen lenh waiti 0 tiet kiem dien
+}
+
+static void initCpuLoadMonitor() {
+  esp_register_freertos_idle_hook_for_cpu(cpuIdleHookCore0, 0);
+#ifndef CONFIG_FREERTOS_UNICORE
+  esp_register_freertos_idle_hook_for_cpu(cpuIdleHookCore1, 1);
+#endif
+  g_prevIdleTicks0 = g_idleTicksCore0;
+  g_prevIdleTicks1 = g_idleTicksCore1;
+  g_lastCpuSampleMs = millis();
+}
+
+static void sampleCpuLoadIfDue(uint32_t nowMs) {
+  uint32_t dt = nowMs - g_lastCpuSampleMs;
+  if (dt < 1000) return;
+  g_lastCpuSampleMs = nowMs;
+
+  uint32_t cur0 = g_idleTicksCore0;
+  uint32_t cur1 = g_idleTicksCore1;
+  uint32_t delta0 = cur0 - g_prevIdleTicks0;
+  uint32_t delta1 = cur1 - g_prevIdleTicks1;
+  g_prevIdleTicks0 = cur0;
+  g_prevIdleTicks1 = cur1;
+
+  float expectedTicks = (static_cast<float>(dt) * static_cast<float>(configTICK_RATE_HZ)) / 1000.0f;
+  if (expectedTicks < 1.0f) expectedTicks = 1.0f;
+
+  float idleRatio0 = static_cast<float>(delta0) / expectedTicks;
+  if (idleRatio0 > 1.0f) idleRatio0 = 1.0f;
+  float rawLoad0 = (1.0f - idleRatio0) * 100.0f;
+
+  float idleRatio1 = static_cast<float>(delta1) / expectedTicks;
+  if (idleRatio1 > 1.0f) idleRatio1 = 1.0f;
+  float rawLoad1 = (1.0f - idleRatio1) * 100.0f;
+
+  g_cpuLoadCore0 = g_cpuLoadCore0 * 0.4f + rawLoad0 * 0.6f;
+  g_cpuLoadCore1 = g_cpuLoadCore1 * 0.4f + rawLoad1 * 0.6f;
+  g_cpuLoadTotal = (g_cpuLoadCore0 + g_cpuLoadCore1) * 0.5f;
+}
 
 // Khoi tao LittleFS tap trung voi co che bao ve Watchdog khi format
 static void initLittleFS() {
@@ -98,8 +168,9 @@ void setup() {
     Serial.println("[OK] Cam bien SHT31 da san sang.");
   }
 
-  // 6. Khoi tao Power Manager & Kiem tra trang thai Zero-Trust Enrollment
+  // 6. Khoi tao Power Manager, CPU Monitor & Kiem tra trang thai Zero-Trust Enrollment
   powerManager.init();
+  initCpuLoadMonitor();
   String deviceId = wifiService.getDeviceId();
   Serial.printf("[SYSTEM] Hardware Device ID: %s\n", deviceId.c_str());
 
@@ -125,7 +196,7 @@ void setup() {
     [](void *pvParameters) {
       (void)pvParameters;
       while (true) {
-        bool ledAlert = alarmSystem.isAlarming() || telemetry.isRevoked();
+        bool ledAlert = alarmSystem.isAlarming() || telemetry.isRevoked() || telemetry.isTlsAlertBlocked();
         rgbLed.update(currentTemperature, currentHumidity, ledAlert);
         vTaskDelay(pdMS_TO_TICKS(10));
       }
@@ -143,6 +214,7 @@ void loop() {
   wifiService.loop();
 
   uint32_t currentMillis = millis();
+  sampleCpuLoadIfDue(currentMillis);
   SensorSettings activeCfg = telemetry.getSettingsSnapshot();
 
   // 1. Doc cam bien SHT31 dinh ky (non-blocking)
@@ -201,11 +273,11 @@ void loop() {
       payload.vpd = (vpd < 0.0f) ? 0.0f : vpd;
 
       payload.chipTemp = temperatureRead();
-      payload.cpuLoad = 0.0f;
-      payload.cpu0 = 0.0f;
-      payload.cpu1 = 0.0f;
+      payload.cpuLoad = g_cpuLoadTotal;
+      payload.cpu0 = g_cpuLoadCore0;
+      payload.cpu1 = g_cpuLoadCore1;
       payload.freeHeap = ESP.getFreeHeap();
-      payload.uptimeSec = currentMillis / 1000;
+      payload.uptimeSec = static_cast<uint32_t>(esp_timer_get_time() / 1000000ULL);
       payload.wifiRssi = WiFi.RSSI();
       float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
       // Dong nhat toan tu voi Backend: bao chay dung >=, vi pham GSP (tempMax/tempMin/humMax) dung > / <
@@ -252,4 +324,7 @@ void loop() {
       Serial.println("[SYSTEM] Da tha nut BOOT truoc 5 giay -> Huy Factory Reset.");
     }
   }
+
+  // Nhuong CPU Core 1 cho IDLE1 tranh busy-spin ~96% gay nong chip va sai lech cam bien SHT31
+  vTaskDelay(pdMS_TO_TICKS(10));
 }

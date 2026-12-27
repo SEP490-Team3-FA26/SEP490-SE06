@@ -391,8 +391,8 @@ export function IotDeviceManagement() {
       selectedApproveFingerprint.trim() || (candidates.length === 1 ? candidates[0] : "");
     const normTarget = normalizeFpHex(targetFp);
     const normInput = normalizeFpHex(approveConfirmInput);
-    if (normTarget.length !== 16 || normInput.length < 4) return false;
-    return normInput === normTarget || (normInput.length === 4 && normTarget.endsWith(normInput));
+    if (normTarget.length !== 16 || normInput.length < 8) return false;
+    return normInput === normTarget || (normInput.length === 8 && normTarget.endsWith(normInput));
   }, [approveTarget, selectedApproveFingerprint, approveConfirmInput]);
 
   const handleApproveEnroll = async () => {
@@ -411,7 +411,7 @@ export function IotDeviceManagement() {
     }
     if (!isApproveFingerprintConfirmed) {
       showToast(
-        "Vui lòng nhập chính xác 4 ký tự cuối (hoặc đủ 16 ký tự) của Key Fingerprint từ phần cứng để xác nhận!",
+        "Vui lòng nhập chính xác 8 ký tự cuối (hoặc đủ 16 ký tự) của Key Fingerprint từ phần cứng để xác nhận!",
         "error",
       );
       return;
@@ -1454,13 +1454,13 @@ export function IotDeviceManagement() {
 
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700">
-                Nhập 4 ký tự cuối (hoặc đủ 16 ký tự) của Fingerprint đọc từ mạch ESP32-S3 *
+                Nhập 8 ký tự cuối (hoặc đủ 16 ký tự) của Fingerprint đọc từ mạch ESP32-S3 *
               </label>
               <input
                 type="text"
                 value={approveConfirmInput}
                 onChange={(e) => setApproveConfirmInput(e.target.value)}
-                placeholder="Ví dụ: A1B2 hoặc XXXX-XXXX-XXXX-XXXX"
+                placeholder="Ví dụ: E5F6-7890 hoặc XXXX-XXXX-XXXX-XXXX"
                 autoComplete="off"
                 spellCheck={false}
                 className={`w-full px-3 py-2 rounded-xl border font-mono text-sm uppercase tracking-wider ${
@@ -1473,7 +1473,7 @@ export function IotDeviceManagement() {
               />
               {approveConfirmInput.trim().length > 0 && !isApproveFingerprintConfirmed && (
                 <p className="text-[11px] text-rose-600 font-medium">
-                  Chuỗi xác nhận chưa khớp với 4 ký tự cuối hoặc đủ 16 ký tự của Fingerprint đang chọn.
+                  Chuỗi xác nhận chưa khớp với 8 ký tự cuối hoặc đủ 16 ký tự của Fingerprint đang chọn.
                 </p>
               )}
             </div>
