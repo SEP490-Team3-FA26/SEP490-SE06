@@ -1,10 +1,11 @@
 # ESP32-S3 16MB Flash Partition Table with OTA A/B + NVS Encryption + LittleFS
+# Aligned with Arduino-ESP32 & ESP-IDF flash offsets (otadata@0xe000, ota_0@0x10000)
 # Total Flash = 16MB (0x1000000)
 # Name,    Type, SubType,  Offset,    Size,      Flags
-nvs,       data, nvs,      0x9000,    0x10000,
-otadata,   data, ota,      0x19000,   0x2000,
-nvs_keys,  data, nvs_keys, 0x1B000,   0x1000,    encrypted
-phy_init,  data, phy,      0x1C000,   0x1000,
-ota_0,     app,  ota_0,    0x20000,   0x400000,
-ota_1,     app,  ota_1,    0x420000,  0x400000,
+nvs,       data, nvs,      0x9000,    0x5000,
+otadata,   data, ota,      0xe000,    0x2000,
+ota_0,     app,  ota_0,    0x10000,   0x400000,
+ota_1,     app,  ota_1,    0x410000,  0x400000,
+nvs_keys,  data, nvs_keys, 0x810000,  0x1000,    encrypted
+phy_init,  data, phy,      0x811000,  0x1000,
 littlefs,  data, spiffs,   0x820000,  0x7E0000,
