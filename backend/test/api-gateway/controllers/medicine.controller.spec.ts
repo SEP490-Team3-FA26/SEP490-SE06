@@ -4,7 +4,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { of } from 'rxjs';
 import { Types } from 'mongoose';
-import { MedicineController } from '../../../apps/api-gateway/src/controllers/warehouse/medicine.controller';
+import { MedicineController } from '../../../apps/api-gateway/src/controllers/warehouse/inventory/medicine.controller';
 import { RolesGuard } from '../../../apps/api-gateway/src/core/guards/roles.guard';
 
 /**

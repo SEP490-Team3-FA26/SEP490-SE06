@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { PurchaseOrderController } from '../../../apps/api-gateway/src/controllers/warehouse/purchase-order.controller';
+import { PurchaseOrderController } from '../../../apps/api-gateway/src/controllers/warehouse/procurement/purchase-order.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
 import { NotificationService } from '../../../apps/api-gateway/src/modules/notification/notification.service';

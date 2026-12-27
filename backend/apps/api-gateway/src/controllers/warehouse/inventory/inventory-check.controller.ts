@@ -2,14 +2,14 @@ import { BadRequestException, Controller, Get, Post, Put, Param, Body, Query, In
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
-import { assertValidObjectId } from '../../utils/security/object-id.validator';
-import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../../utils/security/object-id.validator';
+import { bumpWarehouseMapCacheVersion } from '../../../utils/cache/warehouse-map-cache.helper';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
-import { AuditLogAction } from '../../core/decorators/audit-log.decorator';
-import { RolesGuard } from '../../core/guards/roles.guard';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { JwtAuthGuard } from '../../../core/guards/jwt-auth.guard';
+import { AuditLogAction } from '../../../core/decorators/audit-log.decorator';
+import { RolesGuard } from '../../../core/guards/roles.guard';
+import { Roles } from '../../../core/decorators/roles.decorator';
 
 interface InventoryCheckRequest {
   user: { role: string; branchId?: string; sub: string; fullName?: string; email: string };

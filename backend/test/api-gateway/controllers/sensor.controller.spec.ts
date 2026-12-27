@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { SensorController } from '../../../apps/api-gateway/src/controllers/warehouse/sensor.controller';
+import { SensorController } from '../../../apps/api-gateway/src/controllers/warehouse/iot/sensor.controller';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
 import { PushNotificationService } from '../../../apps/api-gateway/src/modules/notification/push-notification.service';
 import { NotificationService } from '../../../apps/api-gateway/src/modules/notification/notification.service';

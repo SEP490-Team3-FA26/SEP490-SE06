@@ -20,14 +20,14 @@ import * as crypto from 'crypto';
 import { Socket } from 'net';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
-import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
-import { SensorIngestDto } from '../../dto/warehouse/sensor-telemetry.dto';
-import { PushNotificationService } from '../../modules/notification/push-notification.service';
-import { NotificationService } from '../../modules/notification/notification.service';
-import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
-import { RolesGuard } from '../../core/guards/roles.guard';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../../utils/kafka/kafka.helper';
+import { AppWebsocketGateway } from '../../../modules/websocket/websocket.gateway';
+import { SensorIngestDto } from '../../../dto/warehouse/sensor-telemetry.dto';
+import { PushNotificationService } from '../../../modules/notification/push-notification.service';
+import { NotificationService } from '../../../modules/notification/notification.service';
+import { JwtAuthGuard } from '../../../core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../../core/guards/roles.guard';
+import { Roles } from '../../../core/decorators/roles.decorator';
 
 @ApiTags('IoT Telemetry Sensor')
 @Controller(['api/sensor', 'api/sensors'])

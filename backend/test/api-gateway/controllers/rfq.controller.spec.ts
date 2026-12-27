@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 import { BadRequestException } from '@nestjs/common';
-import { RfqController } from '../../../apps/api-gateway/src/controllers/warehouse/rfq.controller';
+import { RfqController } from '../../../apps/api-gateway/src/controllers/warehouse/procurement/rfq.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
 import { of } from 'rxjs';

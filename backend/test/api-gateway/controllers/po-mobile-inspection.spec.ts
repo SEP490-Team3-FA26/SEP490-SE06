@@ -1,4 +1,4 @@
-import { GoodsReceiptController } from '../../../apps/api-gateway/src/controllers/warehouse/goods-receipt.controller';
+import { GoodsReceiptController } from '../../../apps/api-gateway/src/controllers/warehouse/procurement/goods-receipt.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { Cache } from 'cache-manager';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
