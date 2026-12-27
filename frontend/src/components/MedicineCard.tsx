@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from "react";
 import { CheckCircle2, Plus, ShoppingBag, AlertCircle, Heart, ShieldAlert, Star } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { isPrescriptionMedicine } from "../utils/prescriptionUtils";
+import { formatVND } from "../i18n/format";
 
 // Biểu thức chính quy biên dịch sẵn 1 lần ở cấp module để tránh tạo mới liên tục trong hàng nghìn card
 const REGEX_FULL_PACK = /hộp\s+(\d+)\s+vỉ\s*x\s*(\d+)\s+viên/;
@@ -51,7 +53,15 @@ interface MedicineCardProps {
   isWishlisted?: boolean;
   onToggleWishlist?: (med: any) => void;
   allowPrescriptionPurchase?: boolean;
+  /** Bật dịch đa ngôn ngữ (chỉ bật ở giao diện khách hàng; trang nội bộ giữ mặc định false -> luôn tiếng Việt) */
+  enableI18n?: boolean;
 }
+
+const UNIT_LABEL_KEYS: Record<string, string> = {
+  "Hộp": "card.unitBox",
+  "Vỉ": "card.unitBlister",
+  "Viên": "card.unitTablet",
+};
 
 const MedicineCardInner: React.FC<MedicineCardProps> = ({
   med,
@@ -62,7 +72,11 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
   isWishlisted = false,
   onToggleWishlist,
   allowPrescriptionPurchase = false,
+  enableI18n = false,
 }) => {
+  const { t, i18n } = useTranslation("shop", { lng: enableI18n ? undefined : "vi" });
+  const activeLng = enableI18n ? (i18n.resolvedLanguage || i18n.language || "vi") : "vi";
+  const formatUnitLabel = (unit: string) => (UNIT_LABEL_KEYS[unit] ? t(UNIT_LABEL_KEYS[unit]) : unit);
   const isOutOfStock = med.stock <= 0;
   const isLowStock = med.stock > 0 && med.stock <= 50;
   const isRx = isPrescriptionMedicine(med);
@@ -105,7 +119,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
             <span className={`px-3 py-1 text-white text-[10px] font-black rounded-full uppercase tracking-wider ${
               allowOutOfStock ? "bg-amber-600/90 shadow-sm" : "bg-slate-800/80"
             }`}>
-              {allowOutOfStock ? "Hết hàng (Cho phép nhập)" : "Hết hàng"}
+              {allowOutOfStock ? t("card.outOfStockAllow") : t("card.outOfStock")}
             </span>
           </div>
         )}
@@ -122,7 +136,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
                 ? "bg-rose-50 text-rose-500 hover:bg-rose-100 ring-1 ring-rose-200"
                 : "bg-white/85 backdrop-blur-xs text-slate-400 hover:text-rose-500 hover:bg-white"
             }`}
-            title={isWishlisted ? "Bỏ yêu thích" : "Thêm vào danh sách yêu thích"}
+            title={isWishlisted ? t("card.removeWishlist") : t("card.addWishlist")}
           >
             <Heart size={15} className={isWishlisted ? "fill-rose-500 text-rose-500" : ""} />
           </button>
@@ -130,7 +144,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
 
         {isLowStock && !isOutOfStock && (
           <div className={`absolute top-2 ${onToggleWishlist ? 'right-11' : 'right-2'} px-2 py-0.5 bg-amber-500 text-white text-[9px] font-black rounded-full uppercase tracking-wider flex items-center gap-1 shadow-xs`}>
-            <AlertCircle size={8} /> Sắp hết
+            <AlertCircle size={8} /> {t("card.lowStock")}
           </div>
         )}
 
@@ -138,7 +152,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
         {isRx && (
           <div className="absolute top-2 left-2 z-10 px-2 py-0.5 bg-rose-50/95 backdrop-blur-xs border border-rose-200 text-rose-700 text-[9px] font-black rounded-lg uppercase tracking-wider shadow-xs flex items-center gap-1">
             <ShieldAlert size={10} className="text-rose-600" />
-            <span>Kê đơn (Rx)</span>
+            <span>{t("card.rxBadge")}</span>
           </div>
         )}
 
@@ -171,7 +185,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
             </div>
             {med.reviewCount > 0 && (
               <span className="text-[10px] text-slate-400 font-medium">
-                ({med.reviewCount} đánh giá)
+                {t("card.reviewCount", { count: med.reviewCount })}
               </span>
             )}
           </div>
@@ -182,7 +196,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap -mt-1">
             {(med.registrationNumber || med.registration_number) && (
               <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                SĐK: {med.registrationNumber || med.registration_number}
+                {t("card.regNumber", { code: med.registrationNumber || med.registration_number })}
               </span>
             )}
             {packSpec && (
@@ -206,7 +220,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
                     : "bg-white text-slate-500 border-slate-200 hover:border-blue-300 hover:text-blue-600"
                 }`}
               >
-                {u}
+                {formatUnitLabel(u)}
               </button>
             ))}
           </div>
@@ -215,10 +229,10 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
         {/* Price + Button - Khắc phục chống tràn nút bấm (+) sang lề phải */}
         <div className="mt-auto flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
           <div className="min-w-0 flex-1">
-            <p className="text-sm sm:text-base font-black text-blue-600 leading-tight truncate" title={`${displayPrice.toLocaleString("vi-VN")}₫`}>
-              {displayPrice.toLocaleString("vi-VN")}₫
+            <p className="text-sm sm:text-base font-black text-blue-600 leading-tight truncate" title={formatVND(displayPrice, activeLng)}>
+              {formatVND(displayPrice, activeLng)}
             </p>
-            <p className="text-[10px] text-slate-400 font-semibold truncate">/ {selectedUnit}</p>
+            <p className="text-[10px] text-slate-400 font-semibold truncate">/ {formatUnitLabel(selectedUnit)}</p>
           </div>
 
           {isRxBlocked ? (
@@ -226,7 +240,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
               type="button"
               onClick={(e) => { e.stopPropagation(); onClick(); }}
               className="shrink-0 h-8 w-8 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center transition-all bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-80"
-              title="Thuốc kê đơn (Rx) - Theo quy định Bộ Y Tế, chỉ bán tại quầy theo đơn bác sĩ"
+              title={t("card.rxTooltip")}
             >
               <ShieldAlert size={15} className="text-amber-500" />
             </button>
@@ -244,7 +258,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
                       ? "bg-amber-600 text-white hover:bg-amber-700 shadow-md shadow-amber-200 active:scale-90"
                       : "bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-200 active:scale-90"
               }`}
-              title={added ? "Đã có trong đơn" : "Thêm vào đơn"}
+              title={added ? t("card.addedTitle") : t("card.addTitle")}
             >
               {added ? <CheckCircle2 size={16} /> : <Plus size={16} />}
             </button>
@@ -267,6 +281,7 @@ export const MedicineCard = React.memo(MedicineCardInner, (prev, next) => {
     prev.added === next.added &&
     prev.isWishlisted === next.isWishlisted &&
     prev.allowOutOfStock === next.allowOutOfStock &&
-    prev.allowPrescriptionPurchase === next.allowPrescriptionPurchase
+    prev.allowPrescriptionPurchase === next.allowPrescriptionPurchase &&
+    prev.enableI18n === next.enableI18n
   );
 });

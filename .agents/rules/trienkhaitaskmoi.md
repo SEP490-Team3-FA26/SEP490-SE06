@@ -22,6 +22,13 @@ trigger: always_on
 > 11. **Quy tắc Thứ Tự Định Tuyến & Kiểm Định ObjectId (Route Ordering & ObjectId Guard):** Toàn bộ các route tĩnh (`@Get('categories')`, `@Get('payroll/current')`, `@Get('filters')`) **BẮT BUỘC PHẢI KHAI BÁO TRƯỚC** các route có tham số động (`@Get(':id')`). Route `@Get(':id')` bắt buộc phải có Regex validation kiểm tra ObjectId 24 ký tự (`!/^[0-9a-fA-F]{24}$/.test(id)`) và ném `BadRequestException` (HTTP 400), tuyệt đối không để lọt chuỗi sai định dạng vào Mongoose `findById` gây crash `CastError` (HTTP 500).
 > 12. **Quy tắc Chuẩn Hóa Mã Lỗi RpcException (Standardized RpcException Payload):** Khi microservice ném lỗi nghiệp vụ qua Kafka bằng `new RpcException(...)`, **BẮT BUỘC PHẢI ĐÍNH KÈM `statusCode`** (ví dụ: `statusCode: 404` khi không tìm thấy, `statusCode: 400` khi dữ liệu sai, `statusCode: 409` khi conflict dữ liệu), tuyệt đối không chỉ ném `{ message }` làm Gateway fallback thành HTTP 500.
 > 13. **Quy tắc Bắt Buộc Viết Git Commit Bằng Tiếng Anh, Nghiêm Cấm Commit Bằng Tiếng Việt (English-Only Git Commit Policy):** Toàn bộ commit message (`git commit -m "..."`) **bắt buộc phải viết bằng Tiếng Anh 100%** theo chuẩn Conventional Commits (ví dụ: `feat(...)`, `fix(...)`, `refactor(...)`, `test(...)`, `docs(...)`). Tuyệt đối **CẤM** viết commit message bằng Tiếng Việt (kể cả có dấu hay không dấu). Lưu ý phân biệt: Code comments (`//`, `/* */`) viết bằng Tiếng Việt, nhưng Git commit messages bắt buộc 100% bằng Tiếng Anh.
+> 14. **Quy tắc Bảo Mật Mặc Định Khóa & Fail-Closed (Default-Deny Auth/RBAC & Fail-Closed Policy):**
+>     - **Mọi API Gateway Controller mới** mặc định **BẮT BUỘC** gắn `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(...)` (chỉ dùng riêng `@UseGuards(JwtAuthGuard)` cho API tự phục vụ của chính user đang đăng nhập). **Không** được coi việc UI chặn login là bảo mật thay cho Backend.
+>     - **Cấm** dùng `OptionalJwtAuthGuard` cho mọi API thay đổi dữ liệu tiền tệ, đơn hàng, thanh toán, điểm Loyalty, voucher, upload file, nhân sự, kho bãi, tài chính.
+>     - **Chống IDOR & Mass Assignment:** Cấm tin `userId`, `phone`, `email`, `branchId`, `role` từ `@Body()`/`@Query()`/`@Param()` khi caller không phải nhân sự có thẩm quyền — luôn ghi đè từ `req.user`. Mọi `@Body()` nhạy cảm phải dùng DTO `class-validator` (`whitelist: true`, `forbidNonWhitelisted: true`); cấm spread thẳng `@Body() any` vào DB. Mọi giá tiền, chiết khấu, điểm thưởng phải tính lại trên server.
+>     - **Fail-Closed cho Webhook & IoT:** Mọi webhook (PayOS, Resend/Svix...) và ingest IoT/Bridge (`sensor`, `pos-scanner-bridge`) **bắt buộc** verify chữ ký/API key bằng `crypto.timingSafeEqual` và idempotency chống replay; **tuyệt đối CẤM** viết kiểu `if (process.env.KEY) { verify(); }` — thiếu env secret phải từ chối `401`/`503`.
+>     - **OWASP & Realtime Hygiene:** Chống NoSQL Injection, XSS (escape HTML callback/email), Open Redirect (allowlist `returnUrl`/`cancelUrl`), SSRF (chặn IP nội bộ), Path Traversal (`path.basename` + kiểm tra prefix), validate MIME/size khi upload file, rate-limit cho API public/AI tốn quota, xác thực JWT handshake cho Socket.IO/SSE, cấm CORS wildcard kèm `credentials: true` ở production, cấm hardcode secrets hoặc lộ PII/password/token trong response & log.
+>     - **Security Tests bắt buộc:** Trong file `*.spec.ts` đi kèm, nhóm `[Abnormal Values]` phải test tối thiểu: thiếu token (`401`), sai role/IDOR (`403`), thiếu/sai secret/signature kể cả khi env rỗng (`401`/`503`), payload dị thường (`400`). Chi tiết đầy đủ xem tại `.agents/rules/sep.md`.
 
 ---
 
@@ -144,15 +151,35 @@ Dưới đây là mã nguồn quy chuẩn cho một Entity tên là `Product`. D
 ### 3.1. Controller API Gateway (`apps/api-gateway/src/controllers/product.controller.ts`)
 
 ```typescript
-import { Controller, Get, Post, Put, Delete, Body, Param, Inject, OnModuleInit, HttpStatus, HttpCode } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  Query,
+  Inject,
+  OnModuleInit,
+  HttpStatus,
+  HttpCode,
+  UseGuards,
+  BadRequestException,
+} from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 
 @ApiTags('📦 Products')
+@ApiBearerAuth()
 @Controller('api/products')
+@UseGuards(JwtAuthGuard, RolesGuard) // Mặc định khóa toàn bộ Controller (Default-Deny)
 export class ProductController implements OnModuleInit {
   private readonly CACHE_TTL = 3600000; // 1 giờ (mili-giây)
 
@@ -169,12 +196,14 @@ export class ProductController implements OnModuleInit {
   }
 
   // ==========================================
-  // CREATE - Bất đồng bộ (Event-Driven)
+  // CREATE - Bất đồng bộ (Event-Driven + RBAC + DTO)
   // ==========================================
   @Post()
+  @Roles('admin', 'director', 'head_branch', 'warehouse')
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Tạo sản phẩm mới (Async Kafka Event)' })
-  async createProduct(@Body() dto: { name: string; price: number; stock: number }) {
+  async createProduct(@Body() dto: CreateProductDto) {
+    // Khai báo CreateProductDto bằng class-validator để chặn Mass Assignment
     this.kafkaClient.emit('product.event.create', JSON.stringify(dto));
     return {
       status: 'Accepted',
@@ -183,11 +212,34 @@ export class ProductController implements OnModuleInit {
   }
 
   // ==========================================
-  // READ ONE - Đồng bộ + Cache Layer
+  // READ ALL - Đặt trước route động ':id' và bắt buộc phân trang
+  // ==========================================
+  @Get()
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
+  @ApiOperation({ summary: 'Lấy danh sách sản phẩm (Bắt buộc phân trang)' })
+  async getAllProducts(
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(Math.max(1, Number(limit) || 20), 100);
+    return await sendKafkaMessage(this.kafkaClient, 'product.get.all', {
+      page: safePage,
+      limit: safeLimit,
+    });
+  }
+
+  // ==========================================
+  // READ ONE - Đồng bộ + Kiểm định ObjectId + Cache Layer
   // ==========================================
   @Get(':id')
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy chi tiết sản phẩm (Cache-Aside)' })
   async getProductById(@Param('id') id: string) {
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+      throw new BadRequestException('Định dạng ID không hợp lệ (yêu cầu ObjectId 24 ký tự hex).');
+    }
+
     const cacheKey = `product:${id}`;
 
     const cachedData = await this.cacheManager.get(cacheKey);
@@ -206,26 +258,16 @@ export class ProductController implements OnModuleInit {
   }
 
   // ==========================================
-  // READ ALL - Đồng bộ (Bắt buộc phân trang chống tràn tải Kafka)
-  // ==========================================
-  @Get()
-  @ApiOperation({ summary: 'Lấy danh sách sản phẩm (Bắt buộc phân trang)' })
-  async getAllProducts(
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-  ) {
-    return await sendKafkaMessage(this.kafkaClient, 'product.get.all', {
-      page: page ? Number(page) : 1,
-      limit: limit ? Number(limit) : 20,
-    });
-  }
-
-  // ==========================================
-  // UPDATE - Bất đồng bộ (Event-Driven)
+  // UPDATE - Bất đồng bộ (Event-Driven + RBAC + Evict Cache)
   // ==========================================
   @Put(':id')
+  @Roles('admin', 'director', 'head_branch', 'warehouse')
+  @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Cập nhật sản phẩm (Async Kafka Event + Evict Cache)' })
-  async updateProduct(@Param('id') id: string, @Body() dto: any) {
+  async updateProduct(@Param('id') id: string, @Body() dto: UpdateProductDto) {
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+      throw new BadRequestException('Định dạng ID không hợp lệ.');
+    }
     const payload = { id, data: dto };
     this.kafkaClient.emit('product.event.update', JSON.stringify(payload));
     await this.cacheManager.del(`product:${id}`);
@@ -237,11 +279,16 @@ export class ProductController implements OnModuleInit {
   }
 
   // ==========================================
-  // DELETE - Bất đồng bộ (Event-Driven)
+  // DELETE - Bất đồng bộ (Event-Driven + RBAC + Evict Cache)
   // ==========================================
   @Delete(':id')
+  @Roles('admin', 'director')
+  @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Xóa sản phẩm (Async Kafka Event + Evict Cache)' })
   async deleteProduct(@Param('id') id: string) {
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+      throw new BadRequestException('Định dạng ID không hợp lệ.');
+    }
     this.kafkaClient.emit('product.event.delete', id);
     await this.cacheManager.del(`product:${id}`);
 
@@ -604,6 +651,14 @@ export const ProductList: React.FC = () => {
 > [!IMPORTANT]
 > **2. Ép kiểu dữ liệu qua Kafka:**
 > Kafka chỉ truyền dữ liệu ở dạng chuỗi (String/Buffer). Khi phát ra sự kiện (`emit` / `send`), hãy luôn sử dụng `JSON.stringify(payload)`. Phía Microservice nhận vào cần parse ngược lại `JSON.parse(data)` để sử dụng.
+
+> [!CAUTION]
+> **3. Bảo Mật Tầng API Gateway & Microservice (Security Gate Checklist):**
+> - **Default-Deny Auth/RBAC:** Mọi endpoint ghi và endpoint nội bộ/cá nhân bắt buộc gắn `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(...)`. Tuyệt đối không dùng `OptionalJwtAuthGuard` cho tạo đơn hàng, tạo link thanh toán, cộng/trừ điểm Loyalty, voucher, upload file hoặc tác vụ quản trị.
+> - **Chống IDOR & Mass Assignment:** Luôn lấy `userId`/`phone`/`branchId`/`role` từ `req.user` thay vì tin payload client; kiểm tra quyền sở hữu tài nguyên; validate mọi `@Body()`/`@Query()` bằng DTO `class-validator` (`whitelist: true`, `forbidNonWhitelisted: true`); tính lại toàn bộ tiền/chiết khấu/điểm trên server.
+> - **Fail-Closed Webhook & IoT:** Bắt buộc verify chữ ký mật mã (`crypto.timingSafeEqual`) và chống replay cho webhook (PayOS, Resend/Svix); bắt buộc API key/token phiên cho IoT & Bridge (`sensor`, `pos-scanner-bridge`); **thiếu env secret phải từ chối `401`/`503`**, cấm fail-open.
+> - **OWASP & Realtime:** Chống NoSQL Injection (`$ne`, `$gt`, `$where`, ReDoS), XSS (escape HTML), Open Redirect (allowlist `returnUrl`/`cancelUrl`), SSRF (chặn IP nội bộ), Path Traversal, giới hạn MIME/dung lượng upload, rate-limit API public/AI (ưu tiên Redis), xác thực JWT handshake Socket.IO/SSE, cấm CORS wildcard kèm `credentials: true` ở production.
+> - **Secrets, Backdoor & Audit:** Cấm hardcode secrets, cấm để lộ `password`/`token`/PII trong response & log, khóa chặt route demo/test ở production, gắn `@AuditLogAction(...)` cho thao tác nhạy cảm và viết security test (`401`/`403`/`400`/`503`) trong `[Abnormal Values]`.
 
 ### 5.2. Quy Tắc Phía Frontend & Mobile
 

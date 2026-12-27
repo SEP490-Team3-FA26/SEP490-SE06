@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { formatDateTime, formatNumber, formatVND } from "../../i18n/format";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import { Loader2, CreditCard, Banknote, QrCode, ClipboardList, Printer, ShoppingBag, FileCheck, CheckCircle2, ChevronRight, XCircle, ShieldAlert } from "lucide-react";
 import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
 import { orderService } from "../../services/sales/order.service";
@@ -10,6 +13,8 @@ import { medicineService } from "../../services/inventory/medicine.service";
 import { VietQRCode } from "../../components/common/VietQRCode";
 
 export function CustomerCheckout() {
+  const { t, i18n } = useTranslation("checkout");
+  const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
   const navigate = useNavigate();
   const [cartItems, setCartItems] = useState<any[]>([]);
   const [fullname, setFullname] = useState("");
@@ -58,8 +63,8 @@ export function CustomerCheckout() {
   // Custom premium non-blocking alert modal state
   const [alertModal, setAlertModal] = useState<{ message: string; title?: string; onConfirm?: () => void } | null>(null);
 
-  const showAlert = (message: string, title = "Thông báo", onConfirm?: () => void) => {
-    setAlertModal({ message, title, onConfirm });
+  const showAlert = (message: string, title?: string, onConfirm?: () => void) => {
+    setAlertModal({ message, title: title ?? t("alert.defaultTitle"), onConfirm });
   };
 
   useEffect(() => {
@@ -97,12 +102,12 @@ export function CustomerCheckout() {
             // Remove search params from URL
             navigate("/customer/checkout", { replace: true });
           } else {
-            setPaymentError(`Đơn hàng #${orderCode} chưa thanh toán thành công hoặc đã bị hủy.`);
+            setPaymentError(t("alert.paymentUnpaid", { orderCode }));
           }
         })
         .catch((err) => {
           setCheckingPayment(false);
-          setPaymentError("Lỗi kết nối khi xác thực thanh toán đơn hàng.");
+          setPaymentError(getLocalizedErrorMessage(err, "checkout:alert.paymentVerifyError"));
           console.error(err);
         });
       } else {
@@ -141,7 +146,7 @@ export function CustomerCheckout() {
             clearInterval(interval);
             setShowPayOSModal(false);
             setPayosPolling(false);
-            showAlert("Mã QR đã hết hạn. Vui lòng tạo lại đơn hàng mới.", "Hết hạn thanh toán");
+            showAlert(t("alert.qrExpiredMessage"), t("alert.qrExpiredTitle"));
             return 0;
           }
           return prev - 1;
@@ -203,11 +208,11 @@ export function CustomerCheckout() {
 
         clearAllCarts();
       } else {
-        showAlert("Hệ thống chưa ghi nhận được thanh toán. Vui lòng chuyển khoản lại hoặc đợi vài giây.");
+        showAlert(t("alert.paymentNotRecorded"));
       }
     } catch (err) {
       console.error(err);
-      showAlert("Lỗi kiểm tra trạng thái thanh toán.");
+      showAlert(getLocalizedErrorMessage(err, "checkout:alert.paymentCheckError"));
     }
   };
 
@@ -238,7 +243,7 @@ export function CustomerCheckout() {
 
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim()) {
-      setVoucherError("Chưa nhập mã giảm giá");
+      setVoucherError(t("alert.voucherEmpty"));
       return;
     }
     setIsValidatingVoucher(true);
@@ -280,10 +285,10 @@ export function CustomerCheckout() {
               id: gift.medicineId,
               _id: gift.medicineId,
               medicineId: gift.medicineId,
-              name: gift.medicineName || medInfo?.name || "Quà tặng khuyến mãi",
+              name: gift.medicineName || medInfo?.name || t("alert.defaultGiftName"),
               price: giftPrice,
               quantity: missingQty,
-              unit: medInfo?.unit || "Hộp",
+              unit: medInfo?.unit || t("alert.defaultUnit"),
               isGiftItem: true,
             });
           }
@@ -305,7 +310,7 @@ export function CustomerCheckout() {
       setAppliedVoucher(res);
       setVoucherError("");
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Lỗi kiểm tra voucher";
+      const msg = getLocalizedErrorMessage(err, "checkout:alert.voucherError");
       setVoucherError(msg);
       setAppliedVoucher(null);
     } finally {
@@ -356,29 +361,29 @@ export function CustomerCheckout() {
     const rxItems = cartItems.filter(isPrescriptionMedicine);
     if (rxItems.length > 0) {
       showAlert(
-        `Đơn hàng chứa thuốc kê đơn (${rxItems.map(i => i.name).join(", ")}). Theo quy định Bộ Y Tế, thuốc kê đơn không được phép bán trực tuyến. Quý khách vui lòng quay lại giỏ hàng để bỏ thuốc kê đơn hoặc mua trực tiếp tại quầy thuốc!`,
-        "Chặn thanh toán thuốc kê đơn"
+        t("alert.rxBlockedMessage", { names: rxItems.map(i => i.name).join(", ") }),
+        t("alert.rxBlockedTitle")
       );
       return;
     }
       if (!fullname.trim() || !phone.trim() || !address.trim()) {
-        showAlert("Vui lòng điền đầy đủ các thông tin giao hàng!");
+        showAlert(t("alert.missingShipping"));
         return;
       }
 
       if (fullname.trim().length < 2) {
-        showAlert("Họ và tên quá ngắn, vui lòng kiểm tra lại!");
+        showAlert(t("alert.nameTooShort"));
         return;
       }
 
       const phoneRegex = /^(84|0[3|5|7|8|9])[0-9]{8}$/;
       if (!phoneRegex.test(phone.trim())) {
-        showAlert("Số điện thoại không hợp lệ. Vui lòng nhập số điện thoại Việt Nam (10 chữ số)!");
+        showAlert(t("alert.invalidPhone"));
         return;
       }
 
       if (address.trim().length < 5) {
-        showAlert("Địa chỉ quá ngắn. Vui lòng nhập địa chỉ chi tiết hơn (tối thiểu 5 ký tự)!");
+        showAlert(t("alert.addressTooShort"));
         return;
       }
 
@@ -428,7 +433,7 @@ export function CustomerCheckout() {
         }
       } catch (err: any) {
         setIsSubmitting(false);
-        const msg = err.response?.data?.message || err.message || "Lỗi hệ thống khi gửi đơn hàng!";
+        const msg = getLocalizedErrorMessage(err, "checkout:alert.submitError");
         showAlert(msg);
       }
     };
@@ -445,31 +450,31 @@ export function CustomerCheckout() {
           <div className="relative z-10 max-w-3xl flex flex-col gap-4">
             <span className="px-4 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full text-[10px] font-black tracking-widest uppercase self-start text-blue-400 flex items-center gap-2">
               <ClipboardList size={14} className="text-blue-400" />
-              Thanh Toán & Bảo Đảm Dược Phẩm GSP ABC Pharma
+              {t("hero.eyebrow")}
             </span>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
-              Xác Nhận Đơn Hàng <br className="hidden sm:block" />
-              Thanh Toán & Giao Nhận
+              {t("hero.titleLine1")} <br className="hidden sm:block" />
+              {t("hero.titleLine2")}
             </h1>
 
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-semibold max-w-2xl">
-              Nhập địa chỉ giao hàng chi tiết, sử dụng điểm thưởng Loyalty hoặc mã Voucher ưu đãi và chọn phương thức thanh toán an toàn.
+              {t("hero.subtitle")}
             </p>
 
             {/* Quick Stats Pills */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
               <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Số Thuốc Chọn</span>
-                <span className="text-lg sm:text-xl font-black text-white mt-0.5">{cartItems.length} Sản phẩm</span>
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.itemCountLabel")}</span>
+                <span className="text-lg sm:text-xl font-black text-white mt-0.5">{t("hero.itemCountValue", { count: cartItems.length })}</span>
               </div>
               <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Điểm Loyalty Có Sẵn</span>
-                <span className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">{(availablePoints || 0).toLocaleString()} điểm</span>
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.pointsAvailableLabel")}</span>
+                <span className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">{t("hero.pointsValue", { points: formatNumber(availablePoints || 0, currentLng) })}</span>
               </div>
               <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col col-span-2 sm:col-span-1">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Tổng Thanh Toán</span>
-                <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">{total.toLocaleString()}đ</span>
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.totalLabel")}</span>
+                <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">{formatVND(total, currentLng)}</span>
               </div>
             </div>
           </div>
@@ -478,9 +483,9 @@ export function CustomerCheckout() {
         {checkingPayment && (
           <div className="bg-white border border-slate-200 rounded-[24px] p-16 flex flex-col items-center justify-center text-center">
             <Loader2 size={44} className="animate-spin text-emerald-600 mb-4" />
-            <h3 className="font-bold text-slate-700 text-md">Đang kiểm tra giao dịch PayOS...</h3>
+            <h3 className="font-bold text-slate-700 text-md">{t("verifying.title")}</h3>
             <p className="text-slate-400 text-xs mt-1.5 max-w-xs">
-              Hệ thống đang đối chiếu dữ liệu thanh toán từ PayOS, vui lòng giữ nguyên trình duyệt.
+              {t("verifying.desc")}
             </p>
           </div>
         )}
@@ -502,33 +507,33 @@ export function CustomerCheckout() {
                   <ShieldAlert size={22} className="text-rose-600 shrink-0 mt-0.5" />
                   <div className="text-xs space-y-1">
                     <p className="font-extrabold uppercase tracking-wide text-rose-900">
-                      Đơn hàng chứa thuốc kê đơn (Rx) - Không thể thanh toán trực tuyến
+                      {t("rxWarning.title")}
                     </p>
                     <p className="text-rose-800 leading-relaxed">
-                      Theo quy định của Bộ Y Tế, thuốc kê đơn chỉ được cấp phát trực tiếp tại cơ sở nhà thuốc theo đơn bác sĩ. Quý khách vui lòng <Link to="/customer/cart" className="underline font-bold text-rose-950">quay lại giỏ hàng</Link> để xóa thuốc kê đơn trước khi thanh toán.
+                      {t("rxWarning.prefix")} <Link to="/customer/cart" className="underline font-bold text-rose-950">{t("rxWarning.backLink")}</Link> {t("rxWarning.suffix")}
                     </p>
                   </div>
                 </div>
               )}
               <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider mb-5 pb-2 border-b border-slate-100">
-                1. Thông tin giao nhận hàng
+                {t("shipping.sectionTitle")}
               </h3>
 
               <form onSubmit={handleSubmitOrder} className="flex flex-col gap-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">Tên người nhận *</label>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">{t("shipping.nameLabel")}</label>
                     <input
                       type="text"
                       required
-                      placeholder="Nguyễn Văn A"
+                      placeholder={t("shipping.namePlaceholder")}
                       value={fullname}
                       onChange={(e) => setFullname(e.target.value)}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:outline-none focus:border-[#0d6efd] transition-all"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">Số điện thoại *</label>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">{t("shipping.phoneLabel")}</label>
                     <input
                       type="tel"
                       required
@@ -541,11 +546,11 @@ export function CustomerCheckout() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">Địa chỉ nhận hàng *</label>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1.5 uppercase">{t("shipping.addressLabel")}</label>
                   <textarea
                     required
                     rows={3}
-                    placeholder="Nhập số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+                    placeholder={t("shipping.addressPlaceholder")}
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:outline-none focus:border-[#0d6efd] transition-all resize-none"
@@ -555,7 +560,7 @@ export function CustomerCheckout() {
                 {/* Payment Methods */}
                 <div className="mt-4">
                   <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider mb-4 pb-2 border-b border-slate-100">
-                    2. Chọn hình thức thanh toán
+                    {t("payment.sectionTitle")}
                   </h3>
                   <div className="grid grid-cols-3 gap-3">
                     <button
@@ -567,7 +572,7 @@ export function CustomerCheckout() {
                         }`}
                     >
                       <Banknote size={20} />
-                      <span className="text-[11px] uppercase tracking-wider font-extrabold">Tiền mặt (COD)</span>
+                      <span className="text-[11px] uppercase tracking-wider font-extrabold">{t("payment.cod")}</span>
                     </button>
 
                     <button
@@ -579,7 +584,7 @@ export function CustomerCheckout() {
                         }`}
                     >
                       <CreditCard size={20} />
-                      <span className="text-[11px] uppercase tracking-wider font-extrabold">Thẻ tín dụng</span>
+                      <span className="text-[11px] uppercase tracking-wider font-extrabold">{t("payment.card")}</span>
                     </button>
 
                     <button
@@ -591,7 +596,7 @@ export function CustomerCheckout() {
                         }`}
                     >
                       <QrCode size={20} />
-                      <span className="text-[11px] uppercase tracking-wider font-extrabold">VNPay / QR Code</span>
+                      <span className="text-[11px] uppercase tracking-wider font-extrabold">{t("payment.qr")}</span>
                     </button>
                   </div>
                 </div>
@@ -608,12 +613,12 @@ export function CustomerCheckout() {
                 >
                   {hasRxItems ? (
                     <span className="flex items-center justify-center gap-1.5 text-rose-600">
-                      <ShieldAlert size={16} /> Đơn chứa thuốc kê đơn - Không thể thanh toán
+                      <ShieldAlert size={16} /> {t("payment.submitRxBlocked")}
                     </span>
                   ) : isSubmitting ? (
-                    "Hệ thống đang xử lý..."
+                    t("payment.submitting")
                   ) : (
-                    "Xác nhận đặt & thanh toán"
+                    t("payment.submitBtn")
                   )}
                 </button>
               </form>
@@ -622,7 +627,7 @@ export function CustomerCheckout() {
             {/* Right: Order summary */}
             <div className="w-full xl:w-[380px] shrink-0 lg:sticky lg:top-24 flex flex-col gap-6">
               <div className="bg-white border border-slate-200 rounded-[20px] p-6 shadow-sm flex flex-col gap-4">
-                <h3 className="font-black text-slate-800 text-xs uppercase tracking-wider border-b border-slate-100 pb-3">Chi tiết đơn hàng</h3>
+                <h3 className="font-black text-slate-800 text-xs uppercase tracking-wider border-b border-slate-100 pb-3">{t("summary.title")}</h3>
 
                 <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 pr-1 flex flex-col gap-3">
                   {cartItems.map((item, index) => (
@@ -632,25 +637,25 @@ export function CustomerCheckout() {
                           {item.name}
                           {item.isGiftItem && (
                             <span className="bg-sky-100 text-sky-800 text-[9px] px-1.5 py-0.5 rounded font-black tracking-wide shrink-0">
-                              🎁 Quà tặng
+                              {t("summary.giftBadge")}
                             </span>
                           )}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-bold block mt-0.5">{item.quantity} {item.unit || "Hộp"} x {item.price.toLocaleString()}₫</span>
+                        <span className="text-[10px] text-slate-400 font-bold block mt-0.5">{t("summary.itemMeta", { qty: item.quantity, unit: item.unit || t("alert.defaultUnit"), price: formatVND(item.price, currentLng) })}</span>
                       </div>
-                      <span className="font-bold text-xs text-slate-800">{(item.price * item.quantity).toLocaleString()}₫</span>
+                      <span className="font-bold text-xs text-slate-800">{formatVND(item.price * item.quantity, currentLng)}</span>
                     </div>
                   ))}
                 </div>
 
                 {/* Voucher Box */}
                 <div className="border-t border-slate-100 pt-4 flex flex-col gap-2">
-                  <span className="text-[11px] font-bold text-slate-400 uppercase">Mã giảm giá / Voucher</span>
+                  <span className="text-[11px] font-bold text-slate-400 uppercase">{t("summary.voucherLabel")}</span>
                   {appliedVoucher ? (
                     <div className="flex items-center justify-between bg-sky-50 border border-sky-150 p-2.5 rounded-xl text-xs font-semibold text-sky-800">
                       <div>
-                        Mã đã dùng: <span className="font-extrabold uppercase">{appliedVoucher.code}</span>
-                        <span className="block text-[10px] text-sky-600 mt-0.5">Giảm -{appliedVoucher.discount.toLocaleString()}₫</span>
+                        {t("summary.appliedCode")} <span className="font-extrabold uppercase">{appliedVoucher.code}</span>
+                        <span className="block text-[10px] text-sky-600 mt-0.5">{t("summary.discountAmount", { amount: formatVND(appliedVoucher.discount, currentLng) })}</span>
                       </div>
                       <button
                         type="button"
@@ -664,7 +669,7 @@ export function CustomerCheckout() {
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        placeholder="Mã voucher..."
+                        placeholder={t("summary.voucherPlaceholder")}
                         value={voucherCode}
                         onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
                         className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-[#0d6efd] focus:bg-white transition-all uppercase"
@@ -675,7 +680,7 @@ export function CustomerCheckout() {
                         disabled={isValidatingVoucher}
                         className="px-4 py-2 bg-[#0d6efd] hover:bg-[#0a58ca] disabled:bg-slate-100 disabled:text-slate-400 text-white font-bold text-xs rounded-xl shadow-sm transition-all"
                       >
-                        {isValidatingVoucher ? "..." : "Áp dụng"}
+                        {isValidatingVoucher ? "..." : t("summary.apply")}
                       </button>
                     </div>
                   )}
@@ -701,7 +706,7 @@ export function CustomerCheckout() {
                           }}
                           className="rounded border-slate-350 text-[#0d6efd] focus:ring-[#0d6efd] w-4 h-4 cursor-pointer"
                         />
-                        <span className="text-xs font-bold text-slate-700">Dùng điểm thành viên ({loyaltyInfo?.tier || "Bronze"})</span>
+                        <span className="text-xs font-bold text-slate-700">{t("summary.usePoints", { tier: loyaltyInfo?.tier || "Bronze" })}</span>
                       </label>
                       
                       {usePoints && (
@@ -720,11 +725,11 @@ export function CustomerCheckout() {
                               className="w-28 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-[#0d6efd] focus:bg-white transition-all"
                             />
                             <span className="text-xs font-bold text-slate-500">
-                              / {availablePoints.toLocaleString()} điểm (Giảm {(redeemedPoints * 1).toLocaleString()}₫)
+                              {t("summary.pointsLimit", { points: formatNumber(availablePoints, currentLng), amount: formatVND(redeemedPoints, currentLng) })}
                             </span>
                           </div>
                           <span className="text-[10px] text-slate-400 font-bold">
-                            * Tối đa 50% giá trị đơn hàng (tối đa {Math.floor((subtotal - memberDiscount - voucherDiscount) * 0.5).toLocaleString()} điểm)
+                            {t("summary.pointsMaxNote", { points: formatNumber(Math.floor((subtotal - memberDiscount - voucherDiscount) * 0.5), currentLng) })}
                           </span>
                         </div>
                       )}
@@ -734,36 +739,36 @@ export function CustomerCheckout() {
 
                 <div className="border-t border-slate-150 pt-4 mt-2 flex flex-col gap-2 text-xs font-semibold text-slate-500">
                   <div className="flex justify-between items-center">
-                    <span>Tạm tính / Subtotal</span>
-                    <span className="font-bold text-slate-900">{subtotal.toLocaleString()}₫</span>
+                    <span>{t("summary.subtotal")}</span>
+                    <span className="font-bold text-slate-900">{formatVND(subtotal, currentLng)}</span>
                   </div>
                   <div className="flex justify-between items-center text-[#ba1a1a]">
-                    <span>Chiết khấu VIP Silver (5%)</span>
-                    <span className="font-bold">-{memberDiscount.toLocaleString()}₫</span>
+                    <span>{t("summary.vipDiscount")}</span>
+                    <span className="font-bold">-{formatVND(memberDiscount, currentLng)}</span>
                   </div>
                   {appliedVoucher && (
                     <div className="flex justify-between items-center text-[#ba1a1a]">
-                      <span>Khuyến mãi Voucher ({appliedVoucher.code})</span>
-                      <span className="font-bold">-{voucherDiscount.toLocaleString()}₫</span>
+                      <span>{t("summary.voucherDiscount", { code: appliedVoucher.code })}</span>
+                      <span className="font-bold">-{formatVND(voucherDiscount, currentLng)}</span>
                     </div>
                   )}
                   {usePoints && redeemedPoints > 0 && (
                     <div className="flex justify-between items-center text-[#ba1a1a]">
-                      <span>Tiêu điểm tích lũy</span>
-                      <span className="font-bold">-{redeemedPoints.toLocaleString()}₫</span>
+                      <span>{t("summary.redeemedPoints")}</span>
+                      <span className="font-bold">-{formatVND(redeemedPoints, currentLng)}</span>
                     </div>
                   )}
                   <div className="flex justify-between items-center">
-                    <span>Thuế giá trị gia tăng (VAT 8%)</span>
-                    <span className="font-bold text-slate-900">{vat.toLocaleString()}₫</span>
+                    <span>{t("summary.vat")}</span>
+                    <span className="font-bold text-slate-900">{formatVND(vat, currentLng)}</span>
                   </div>
                   <div className="flex justify-between items-center text-sky-600 font-bold">
-                    <span>Tích lũy đơn này</span>
-                    <span>+{earnedPoints.toLocaleString()} điểm</span>
+                    <span>{t("summary.earnedPoints")}</span>
+                    <span>{t("summary.earnedPointsValue", { points: formatNumber(earnedPoints, currentLng) })}</span>
                   </div>
                   <div className="flex justify-between items-end border-t border-slate-100 pt-3.5 mt-1">
-                    <span className="text-slate-900 font-black uppercase tracking-wider text-[11px] pb-0.5">Tổng thanh toán</span>
-                    <span className="text-xl font-black text-[#0d6efd] tracking-tight">{total.toLocaleString()}₫</span>
+                    <span className="text-slate-900 font-black uppercase tracking-wider text-[11px] pb-0.5">{t("summary.total")}</span>
+                    <span className="text-xl font-black text-[#0d6efd] tracking-tight">{formatVND(total, currentLng)}</span>
                   </div>
                 </div>
               </div>
@@ -774,15 +779,15 @@ export function CustomerCheckout() {
             <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center text-slate-300 border border-slate-100 mb-4">
               <ShoppingBag size={28} />
             </div>
-            <h3 className="font-bold text-slate-700 text-md">Đơn hàng trống</h3>
+            <h3 className="font-bold text-slate-700 text-md">{t("empty.title")}</h3>
             <p className="text-slate-400 text-xs mt-1.5 max-w-xs">
-              Bạn không có thuốc nào để đặt mua. Quay lại shop để chọn thuốc nhé!
+              {t("empty.desc")}
             </p>
             <Link
               to="/customer/shop"
               className="mt-5 px-6 py-2.5 bg-[#0d6efd] text-white text-xs font-bold rounded-xl hover:bg-[#0a58ca] transition-all uppercase tracking-wider shadow-sm"
             >
-              Vào cửa hàng
+              {t("empty.cta")}
             </Link>
           </div>
         )}
@@ -793,7 +798,7 @@ export function CustomerCheckout() {
             <div className="bg-white rounded-[24px] border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col transform transition-all duration-300">
               <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
                 <h3 className="font-black text-slate-900 text-md flex items-center gap-2 uppercase tracking-wide">
-                  <CheckCircle2 className="text-sky-500" /> Đặt hàng thành công!
+                  <CheckCircle2 className="text-sky-500" /> {t("success.title")}
                 </h3>
                 <button onClick={() => { setShowSuccessModal(false); navigate("/customer/shop"); }} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                   <XCircle size={22} />
@@ -802,52 +807,52 @@ export function CustomerCheckout() {
 
               <div className="p-6 flex flex-col gap-5 overflow-y-auto max-h-[68vh] scrollbar-hide">
                 <div className="text-center text-xs font-semibold text-slate-500">
-                  Mã đơn hàng của bạn là <span className="font-black text-slate-900">{orderId}</span>. Cửa hàng đang đóng gói và sẽ bàn giao cho đơn vị vận chuyển sớm nhất.
+                  {t("success.orderCodePrefix")} <span className="font-black text-slate-900">{orderId}</span>{t("success.orderCodeSuffix")}
                 </div>
 
                 {/* Premium Print Invoice mock */}
                 <div className="border border-slate-200 rounded-2xl p-5 bg-slate-50/50 shadow-inner font-mono text-[11px] text-slate-700 flex flex-col gap-3">
                   <div className="text-center border-b border-slate-200 pb-3">
-                    <div className="font-bold text-[14px] text-slate-900 uppercase">HỆ THỐNG NHÀ THUỐC WDP</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">Đường 3/2, Quận Hải Châu, Đà Nẵng</div>
-                    <div className="text-[10px] text-slate-500">SĐT Hỗ trợ: 0236 123 456</div>
+                    <div className="font-bold text-[14px] text-slate-900 uppercase">{t("success.pharmacyName")}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">{t("success.pharmacyAddress")}</div>
+                    <div className="text-[10px] text-slate-500">{t("success.pharmacyPhone")}</div>
                   </div>
 
                   <div className="flex flex-col gap-1 border-b border-slate-200 pb-3">
                     <div className="flex justify-between">
-                      <span>Mã đơn hàng:</span>
+                      <span>{t("success.orderIdLabel")}</span>
                       <span className="font-bold">{orderId}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Ngày lập:</span>
-                      <span>{new Date().toLocaleString()}</span>
+                      <span>{t("success.dateLabel")}</span>
+                      <span>{formatDateTime(new Date(), currentLng)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Người nhận:</span>
+                      <span>{t("success.receiverLabel")}</span>
                       <span className="font-bold uppercase">{fullname}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>SĐT liên hệ:</span>
+                      <span>{t("success.phoneLabel")}</span>
                       <span>{phone}</span>
                     </div>
                     <div className="flex justify-between flex-wrap gap-x-4">
-                      <span>Địa chỉ nhận:</span>
+                      <span>{t("success.addressLabel")}</span>
                       <span className="text-right flex-1 truncate">{address}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Thanh toán:</span>
-                      <span className="font-bold text-[#0d6efd]">{paymentMethod === "CASH" ? "Tiền mặt (COD)" : paymentMethod === "CARD" ? "Thẻ tín dụng" : "QR Code / VNPay"}</span>
+                      <span>{t("success.paymentLabel")}</span>
+                      <span className="font-bold text-[#0d6efd]">{paymentMethod === "CASH" ? t("payment.cod") : paymentMethod === "CARD" ? t("payment.card") : t("payment.qr")}</span>
                     </div>
                   </div>
 
                   {/* Items */}
                   <div>
-                    <div className="font-bold border-b border-slate-200 pb-1 mb-2 uppercase">Chi tiết đơn thuốc (Định giá FIFO)</div>
+                    <div className="font-bold border-b border-slate-200 pb-1 mb-2 uppercase">{t("success.itemsHeading")}</div>
                     <div className="space-y-2">
                       {cartItems.map((it: any, index: number) => (
                         <div key={it.id || it.medicineId || index} className="flex justify-between items-center font-bold text-slate-900 text-xs">
                           <span>{it.name} ({it.quantity} {it.unit})</span>
-                          <span>{(it.price * it.quantity).toLocaleString()}₫</span>
+                          <span>{formatVND(it.price * it.quantity, currentLng)}</span>
                         </div>
                       ))}
                     </div>
@@ -855,43 +860,43 @@ export function CustomerCheckout() {
 
                   <div className="border-t border-slate-200 pt-3 flex flex-col gap-1.5">
                     <div className="flex justify-between text-slate-500">
-                      <span>Tạm tính / Subtotal:</span>
-                      <span>{subtotal.toLocaleString()}₫</span>
+                      <span>{t("success.subtotalLabel")}</span>
+                      <span>{formatVND(subtotal, currentLng)}</span>
                     </div>
                     <div className="flex justify-between text-[#ba1a1a]">
-                      <span>Ưu đãi thành viên (5%):</span>
-                      <span>-{memberDiscount.toLocaleString()}₫</span>
+                      <span>{t("success.memberDiscountLabel")}</span>
+                      <span>-{formatVND(memberDiscount, currentLng)}</span>
                     </div>
                     {appliedVoucher && (
                       <div className="flex justify-between text-[#ba1a1a]">
-                        <span>Khuyến mãi Voucher ({appliedVoucher.code}):</span>
-                        <span>-{voucherDiscount.toLocaleString()}₫</span>
+                        <span>{t("success.voucherDiscountLabel", { code: appliedVoucher.code })}</span>
+                        <span>-{formatVND(voucherDiscount, currentLng)}</span>
                       </div>
                     )}
                     {usePoints && redeemedPoints > 0 && (
                       <div className="flex justify-between text-[#ba1a1a]">
-                        <span>Tiêu điểm tích lũy:</span>
-                        <span>-{redeemedPoints.toLocaleString()}₫</span>
+                        <span>{t("success.redeemedPointsLabel")}</span>
+                        <span>-{formatVND(redeemedPoints, currentLng)}</span>
                       </div>
                     )}
                     <div className="flex justify-between text-slate-500">
-                      <span>Thuế VAT (8%):</span>
-                      <span>{vat.toLocaleString()}₫</span>
+                      <span>{t("success.vatLabel")}</span>
+                      <span>{formatVND(vat, currentLng)}</span>
                     </div>
                     <div className="flex justify-between text-sky-600 font-bold">
-                      <span>Tích lũy từ đơn này:</span>
-                      <span>+{earnedPoints.toLocaleString()} điểm</span>
+                      <span>{t("success.earnedPointsLabel")}</span>
+                      <span>{t("summary.earnedPointsValue", { points: formatNumber(earnedPoints, currentLng) })}</span>
                     </div>
                     <div className="flex justify-between font-black text-slate-900 text-xs border-t border-slate-250 pt-2">
-                      <span>TỔNG THÀNH TIỀN:</span>
-                      <span className="text-[#0d6efd] text-sm">{total.toLocaleString()}₫</span>
+                      <span>{t("success.totalLabel")}</span>
+                      <span className="text-[#0d6efd] text-sm">{formatVND(total, currentLng)}</span>
                     </div>
                   </div>
 
                   {/* QR Đánh giá nhận điểm thưởng */}
                   <div className="mt-2 pt-2 border-t border-dashed border-slate-300 flex flex-col items-center justify-center text-center gap-1.5 bg-blue-50/40 p-2.5 rounded-xl border border-blue-100 print:bg-white print:border-black">
                     <div className="text-[11px] font-bold text-[#0d6efd] print:text-black uppercase">
-                      ⭐ ĐÁNH GIÁ DỊCH VỤ - NHẬN ĐIỂM THƯỞNG ⭐
+                      {t("success.rewardTitle")}
                     </div>
                     <img 
                       src={`https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(
@@ -901,7 +906,7 @@ export function CustomerCheckout() {
                       className="w-[85px] h-[85px] object-contain bg-white p-1 rounded border border-slate-200"
                     />
                     <div className="text-[10px] text-slate-600 print:text-black">
-                      Nhận ngay <span className="font-bold text-sky-600">+1.000đ - 2.000đ</span> và voucher giảm giá!
+                      {t("success.rewardDescPrefix")} <span className="font-bold text-sky-600">{t("success.rewardDescHighlight")}</span> {t("success.rewardDescSuffix")}
                     </div>
                   </div>
                 </div>
@@ -912,25 +917,25 @@ export function CustomerCheckout() {
                   onClick={() => { setShowSuccessModal(false); navigate(`/feedback/${orderId || ""}`); }}
                   className="flex-1 py-3 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-1 shadow"
                 >
-                  ⭐ Đánh giá nhận thưởng
+                  {t("success.reviewBtn")}
                 </button>
                 <button
                   onClick={() => window.print()}
                   className="px-4 py-3 bg-[#0d6efd] hover:bg-[#0a58ca] text-white font-bold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5 shadow"
                 >
-                  <Printer size={15} /> In hóa đơn
+                  <Printer size={15} /> {t("success.printBtn")}
                 </button>
                 <button
                   onClick={() => { setShowSuccessModal(false); navigate("/customer/orders"); }}
                   className="px-4 py-3 bg-blue-50 hover:bg-blue-100 text-[#0d6efd] font-bold text-xs uppercase tracking-wider rounded-xl border border-blue-200 transition-all cursor-pointer"
                 >
-                  Xem Đơn Hàng
+                  {t("success.viewOrdersBtn")}
                 </button>
                 <button
                   onClick={() => { setShowSuccessModal(false); navigate("/customer/shop"); }}
                   className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-xl cursor-pointer"
                 >
-                  Về Cửa Hàng
+                  {t("success.backToShopBtn")}
                 </button>
               </div>
             </div>
@@ -943,7 +948,7 @@ export function CustomerCheckout() {
             <div className="bg-white rounded-[24px] border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden flex flex-col transform transition-all duration-300">
               <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
                 <h3 className="font-black text-slate-900 text-md flex items-center gap-2 uppercase tracking-wide">
-                  <QrCode className="text-[#0d6efd]" /> quét mã VietQR thanh toán
+                  <QrCode className="text-[#0d6efd]" /> {t("qrModal.title")}
                 </h3>
                 <button onClick={() => { setShowPayOSModal(false); setPayosPolling(false); }} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                   <XCircle size={22} />
@@ -952,7 +957,7 @@ export function CustomerCheckout() {
 
               <div className="p-6 flex flex-col gap-5 items-center text-center">
                 <div className="text-xs font-bold text-slate-500">
-                  Hãy quét mã VietQR dưới đây bằng ứng dụng Ngân hàng (Mobile Banking) để thanh toán số tiền <span className="text-sm font-black text-[#0d6efd]">{total.toLocaleString()}₫</span>.
+                  {t("qrModal.descPrefix")} <span className="text-sm font-black text-[#0d6efd]">{formatVND(total, currentLng)}</span>.
                 </div>
 
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl shadow-inner flex items-center justify-center">
@@ -960,16 +965,17 @@ export function CustomerCheckout() {
                     value={payosQrCode || payosCheckoutUrl}
                     size={224}
                     alt="VietQR PayOS"
+                    enableI18n={true}
                   />
                 </div>
 
                 <div className="text-[10px] text-slate-400 font-semibold flex flex-col items-center gap-1.5 justify-center">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 bg-sky-500 rounded-full animate-ping"></span>
-                    Đang chờ bạn chuyển khoản (Tự động cập nhật...)
+                    {t("qrModal.waiting")}
                   </div>
                   <div className="mt-1 font-bold text-rose-500 text-xs bg-rose-50 px-3 py-1 rounded-full border border-rose-100">
-                    Mã QR hết hạn sau: {Math.floor(payosTimeLeft / 60).toString().padStart(2, '0')}:{(payosTimeLeft % 60).toString().padStart(2, '0')}
+                    {t("qrModal.expiresIn", { time: `${Math.floor(payosTimeLeft / 60).toString().padStart(2, '0')}:${(payosTimeLeft % 60).toString().padStart(2, '0')}` })}
                   </div>
                 </div>
               </div>
@@ -979,13 +985,13 @@ export function CustomerCheckout() {
                   onClick={checkManualPayment}
                   className="flex-1 py-3 bg-[#0d6efd] hover:bg-[#0a58ca] text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow"
                 >
-                  Kiểm tra thanh toán
+                  {t("qrModal.checkBtn")}
                 </button>
                 <button
                   onClick={() => { setShowPayOSModal(false); setPayosPolling(false); }}
                   className="px-4 py-3 bg-slate-150 hover:bg-slate-200 text-slate-600 font-bold text-xs uppercase tracking-wider rounded-xl transition-all"
                 >
-                  Đóng
+                  {t("qrModal.closeBtn")}
                 </button>
               </div>
             </div>
@@ -1001,7 +1007,7 @@ export function CustomerCheckout() {
               </div>
               
               <h3 className="text-md font-black text-slate-800 tracking-tight mb-2">
-                {alertModal.title || "Thông báo"}
+                {alertModal.title || t("alert.defaultTitle")}
               </h3>
               <p className="text-slate-500 text-xs font-semibold leading-relaxed max-w-xs mb-6">
                 {alertModal.message}
@@ -1016,7 +1022,7 @@ export function CustomerCheckout() {
                 }}
                 className="w-full px-5 py-3 bg-[#0d6efd] hover:bg-[#0a58ca] text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-md shadow-blue-500/10 transition-all cursor-pointer"
               >
-                Đồng ý
+                {t("alert.ok")}
               </button>
             </div>
           </div>

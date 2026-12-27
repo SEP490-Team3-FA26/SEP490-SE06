@@ -40,6 +40,21 @@ import { branchService } from '../../services/admin/branch.service';
 import { userService } from '../../services/auth/user.service';
 import { feedbackService, FeedbackSubmissionResponse } from '../../services/sales/feedback.service';
 import { ProductReviewModal } from '../../components/customer/ProductReviewModal';
+import { useTranslation } from 'react-i18next';
+import { formatNumber, formatVND, formatDateTime, resolveIntlLocale } from '../../i18n/format';
+import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
+
+// Ánh xạ tag đánh giá gốc (gửi lên API) sang khóa i18n để hiển thị song ngữ
+const ORDER_FEEDBACK_TAG_KEYS: Record<string, string> = {
+  'Dược sĩ tận tâm': 'feedback.tags.dedicatedPharmacist',
+  'Thuốc chuẩn chính hãng': 'feedback.tags.genuineMedicine',
+  'Tư vấn nhiệt tình': 'feedback.tags.helpfulConsult',
+  'Không gian sạch sẽ': 'feedback.tags.cleanSpace',
+  'Giá cả minh bạch': 'feedback.tags.transparentPrice',
+  'Thời gian chờ lâu': 'feedback.tags.longWait',
+  'Cần tư vấn kỹ hơn': 'feedback.tags.moreConsult',
+  'Thiếu thuốc theo đơn': 'feedback.tags.outOfRxItem',
+};
 
 interface CustomerShipmentLogistics {
   trackingCode: string;
@@ -137,6 +152,7 @@ function RealDeliveryMap({
   isDelivered: boolean;
   progressRatio: number; // 0 (Origin) -> 1 (Destination)
 }) {
+  const { t, i18n } = useTranslation('orders');
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
 
@@ -191,7 +207,7 @@ function RealDeliveryMap({
             🏥
           </div>
           <div style="margin-top: 3px; background: #0f172a; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.3); border: 1px solid #3b82f6;">
-            Chi nhánh xuất kho
+            ${t('map.originPopupTitle')}
           </div>
         </div>
       `,
@@ -204,7 +220,7 @@ function RealDeliveryMap({
       <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; padding: 4px;">
         <strong style="color: #1e40af; font-size: 13px;">${originName}</strong><br/>
         <span style="color: #64748b;">📍 ${originAddress}</span><br/>
-        <span style="color: #0284c7; font-weight: bold;">✓ Đạt chuẩn GPP/GDP Dược Phẩm</span>
+        <span style="color: #0284c7; font-weight: bold;">${t('map.gppBadge')}</span>
       </div>
     `);
 
@@ -217,7 +233,7 @@ function RealDeliveryMap({
             🏠
           </div>
           <div style="margin-top: 3px; background: #0f172a; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.3); border: 1px solid #0284c7;">
-            Địa chỉ nhận thuốc
+            ${t('map.destPopupTitle')}
           </div>
         </div>
       `,
@@ -228,9 +244,9 @@ function RealDeliveryMap({
     const destMarker = L.marker(destCoords, { icon: destIcon }).addTo(map);
     destMarker.bindPopup(`
       <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; padding: 4px;">
-        <strong style="color: #0369a1; font-size: 13px;">Người nhận: ${destName}</strong><br/>
+        <strong style="color: #0369a1; font-size: 13px;">${t('map.receiver', { name: destName })}</strong><br/>
         <span style="color: #64748b;">📍 ${destAddress}</span><br/>
-        <span style="color: #2563eb; font-weight: bold;">🚚 Giao tận tay người bệnh</span>
+        <span style="color: #2563eb; font-weight: bold;">${t('map.handDelivery')}</span>
       </div>
     `);
 
@@ -294,7 +310,7 @@ function RealDeliveryMap({
                 🛵
               </div>
               <div style="margin-top: 2px; background: #0284c7; color: #ffffff; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.3); z-index: 3;">
-                Shipper ${shipperName}
+                ${t('tracking.shipperLabel', { name: shipperName })}
               </div>
             </div>
           `,
@@ -305,10 +321,10 @@ function RealDeliveryMap({
         const shipperMarker = L.marker(shipperLocation, { icon: shipperIcon }).addTo(map);
         shipperMarker.bindPopup(`
           <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; padding: 4px;">
-            <strong style="color: #0369a1; font-size: 13px;">Tài xế: ${shipperName}</strong><br/>
-            <span>📞 SĐT: <strong>${shipperPhone}</strong></span><br/>
-            <span>🛵 Biển số: <strong>${vehiclePlate}</strong></span><br/>
-            <span style="color: #0284c7; font-weight: bold;">❄️ Thùng bảo ôn GPP 4.5°C</span>
+            <strong style="color: #0369a1; font-size: 13px;">${t('map.driver', { name: shipperName })}</strong><br/>
+            <span>📞 ${t('map.phoneLabel')} <strong>${shipperPhone}</strong></span><br/>
+            <span>🛵 ${t('map.plateLabel')} <strong>${vehiclePlate}</strong></span><br/>
+            <span style="color: #0284c7; font-weight: bold;">${t('map.coldBox')}</span>
           </div>
         `);
       }
@@ -320,7 +336,7 @@ function RealDeliveryMap({
 
     fetchAndDrawRoute();
 
-  }, [originCoords, destCoords, isDelivered, progressRatio]);
+  }, [originCoords, destCoords, isDelivered, progressRatio, t, i18n.resolvedLanguage]);
 
   return (
     <div 
@@ -331,6 +347,7 @@ function RealDeliveryMap({
 }
 
 export function CustomerOrders() {
+  const { t, i18n } = useTranslation('orders');
   const navigate = useNavigate();
   // Tối ưu hóa SWR: Nạp dữ liệu tức thì từ Session Cache (0 mili-giây chờ đợi)
   const [orders, setOrders] = useState<any[]>(() => {
@@ -392,7 +409,7 @@ export function CustomerOrders() {
     setReviewOrder({
       _id: order._id,
       orderCode: order.orderCode || order._id?.slice(-6).toUpperCase(),
-      customerName: order.patientName || userProfile?.name || 'Khách hàng',
+      customerName: order.patientName || userProfile?.name || t('list.defaultCustomer'),
       customerPhone: order.patientPhone || userProfile?.phone || '',
     });
     setReviewModalMode(initialMode);
@@ -403,7 +420,7 @@ export function CustomerOrders() {
     if (order.isReviewed) {
       setFeedbackResult({
         success: true,
-        message: 'Đơn hàng này đã được bạn gửi đánh giá thành công! Điểm thưởng đã được tích lũy vào tài khoản thành viên của bạn.',
+        message: t('feedback.alreadyReviewed'),
         rewardPointsEarned: 1000,
       });
       return;
@@ -452,9 +469,9 @@ export function CustomerOrders() {
       // Đánh dấu đã đánh giá trong UI
       setOrders(prev => prev.map(o => (String(o._id) === orderKey || String(o.orderCode) === orderKey) ? { ...o, isReviewed: true } : o));
       window.dispatchEvent(new Event('loyaltyUpdated'));
-      showOrderToast('Cảm ơn bạn đã gửi đánh giá trải nghiệm mua thuốc!', 'success');
+      showOrderToast(t('feedback.submitSuccess'), 'success');
     } catch (err: any) {
-      showOrderToast(err.response?.data?.message || err.message || 'Lỗi khi gửi đánh giá', 'warning');
+      showOrderToast(getLocalizedErrorMessage(err, 'orders:feedback.submitError'), 'warning');
     } finally {
       setIsSubmittingFeedback(false);
     }
@@ -568,7 +585,7 @@ export function CustomerOrders() {
         phone: userProfile?.phone || '0987654321',
         address: newAddressInput.trim()
       });
-      setAddressSuccessMsg('Đã lưu địa chỉ thực tế vào cơ sở dữ liệu MongoDB!');
+      setAddressSuccessMsg(t('addressCard.savedMsg'));
       await fetchOrdersData();
       setTimeout(() => {
         setIsAddressModalOpen(false);
@@ -590,8 +607,9 @@ export function CustomerOrders() {
     const now = new Date();
     const elapsedMinutes = Math.floor((now.getTime() - createdDate.getTime()) / (60 * 1000));
 
-    const formatTime = (d: Date) => d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    const formatFullDateTime = (d: Date) => `${formatTime(d)} - ${d.toLocaleDateString('vi-VN')}`;
+    const intlLocale = resolveIntlLocale(i18n.resolvedLanguage);
+    const formatTime = (d: Date) => d.toLocaleTimeString(intlLocale, { hour: '2-digit', minute: '2-digit' });
+    const formatFullDateTime = (d: Date) => formatDateTime(d, i18n.resolvedLanguage);
 
     const tCreated = formatFullDateTime(createdDate);
     const dPacked = new Date(createdDate.getTime() + 8 * 60 * 1000);
@@ -607,7 +625,7 @@ export function CustomerOrders() {
     const originBranch = {
       name: foundBranch?.name || "Nhà Thuốc VinaPharmacy - Chi Nhánh 01 Hoàn Kiếm",
       address: foundBranch?.address || "Số 182 Lê Duẩn, P. Nguyễn Du, Q. Hai Bà Trưng, TP. Hà Nội",
-      pharmacist: `Dược sĩ phụ trách: ${foundBranch?.manager || "DS. Nguyễn Thu Trang"} (Chuẩn GPP)`,
+      pharmacist: t('tracking.defaultPharmacist', { name: foundBranch?.manager || "DS. Nguyễn Thu Trang" }),
       phone: foundBranch?.contact || "(024) 3822.9988"
     };
 
@@ -617,7 +635,7 @@ export function CustomerOrders() {
       : (userProfile?.address || "Số 45 Tràng Tiền, P. Tràng Tiền, Q. Hoàn Kiếm, TP. Hà Nội");
 
     const destination = {
-      receiverName: order.patientName || userProfile?.fullName || "Khách Hàng",
+      receiverName: order.patientName || userProfile?.fullName || t('list.defaultCustomer'),
       receiverPhone: order.patientPhone || userProfile?.phone || "0987.654.321",
       address: resolvedAddress
     };
@@ -652,33 +670,33 @@ export function CustomerOrders() {
 
     const milestones = [
       {
-        title: "1. Đặt hàng thành công & Tiếp nhận đơn",
-        description: `Hệ thống tiếp nhận đơn thuốc #${code} lúc ${tCreated}`,
+        title: t('tracking.step1Title'),
+        description: t('tracking.step1Desc', { code, time: tCreated }),
         time: tCreated,
         status: m1Status
       },
       {
-        title: "2. Dược sĩ kiểm duyệt & Đóng gói bảo ôn",
-        description: `${originBranch.pharmacist} đã niêm phong thuốc trong thùng lạnh GPP chuyên dụng`,
-        time: elapsedMinutes >= 8 ? formatFullDateTime(dPacked) : "Đang thực hiện...",
+        title: t('tracking.step2Title'),
+        description: t('tracking.step2Desc', { pharmacist: originBranch.pharmacist }),
+        time: elapsedMinutes >= 8 ? formatFullDateTime(dPacked) : t('tracking.step2Pending'),
         status: m2Status
       },
       {
-        title: "3. Shipper nhận hàng từ Chi nhánh",
-        description: `Tài xế Lê Minh Tuấn đã lấy hàng tại ${originBranch.name}`,
-        time: elapsedMinutes >= 18 ? formatFullDateTime(dPicked) : (elapsedMinutes >= 8 ? "Shipper đang lấy hàng..." : "Chờ điều phối"),
+        title: t('tracking.step3Title'),
+        description: t('tracking.step3Desc', { branch: originBranch.name }),
+        time: elapsedMinutes >= 18 ? formatFullDateTime(dPicked) : (elapsedMinutes >= 8 ? t('tracking.step3Picking') : t('tracking.step3Waiting')),
         status: m3Status
       },
       {
-        title: "4. Đang giao hàng tới người bệnh (Last-Mile Delivery)",
-        description: `Shipper đang di chuyển bằng thùng lạnh chuyên dụng tới: ${destination.address}`,
-        time: elapsedMinutes >= 45 ? formatFullDateTime(dInTransit) : (elapsedMinutes >= 18 ? "Đang lưu thông trên đường" : "Chờ xuất phát"),
+        title: t('tracking.step4Title'),
+        description: t('tracking.step4Desc', { address: destination.address }),
+        time: elapsedMinutes >= 45 ? formatFullDateTime(dInTransit) : (elapsedMinutes >= 18 ? t('tracking.step4Transit') : t('tracking.step4Waiting')),
         status: m4Status
       },
       {
-        title: isDelivered ? "5. Đã giao hàng & Đồng kiểm thành công" : "5. Dự kiến nhận hàng & Đồng kiểm tem",
-        description: isDelivered ? `Giao thành công tại ${destination.address}. Khách hàng đã ký nhận thuốc` : "Khách hàng kiểm tra tem niêm phong bảo ôn trước khi nhận thuốc",
-        time: isDelivered ? formatFullDateTime(dDelivered) : `Dự kiến: ${formatTime(dDelivered)}`,
+        title: isDelivered ? t('tracking.step5TitleDone') : t('tracking.step5TitlePending'),
+        description: isDelivered ? t('tracking.step5DescDone', { address: destination.address }) : t('tracking.step5DescPending'),
+        time: isDelivered ? formatFullDateTime(dDelivered) : t('tracking.step5Eta', { time: formatTime(dDelivered) }),
         status: m5Status
       }
     ];
@@ -686,29 +704,29 @@ export function CustomerOrders() {
     let currentLocation = "";
     let estimatedMinutes = "";
     if (isDelivered) {
-      currentLocation = `Đã giao thành công tại ${destination.address}`;
-      estimatedMinutes = "Đã hoàn thành";
+      currentLocation = t('tracking.locDelivered', { address: destination.address });
+      estimatedMinutes = t('tracking.etaDone');
     } else if (elapsedMinutes >= 18) {
-      currentLocation = `Đang di chuyển trên đường phố (Cách điểm nhận ~1.2 km)`;
-      estimatedMinutes = `${Math.max(3, 45 - elapsedMinutes)} phút nữa`;
+      currentLocation = t('tracking.locTransit');
+      estimatedMinutes = t('tracking.etaMinutes', { minutes: Math.max(3, 45 - elapsedMinutes) });
     } else if (elapsedMinutes >= 8) {
-      currentLocation = `Shipper đang lấy thuốc tại ${originBranch.name}`;
-      estimatedMinutes = "25 - 30 phút nữa";
+      currentLocation = t('tracking.locPicking', { branch: originBranch.name });
+      estimatedMinutes = t('tracking.eta25to30');
     } else {
-      currentLocation = `Chi nhánh đang kiểm duyệt & đóng gói bảo quản`;
-      estimatedMinutes = "35 - 45 phút nữa";
+      currentLocation = t('tracking.locPacking');
+      estimatedMinutes = t('tracking.eta35to45');
     }
 
     return {
       trackingCode: `SHIP-MED-${code}-VN`,
-      carrierName: "AhaMove Pharma Express (Giao Nhanh Y Tế)",
+      carrierName: t('tracking.carrierName'),
       shipperName: "Lê Minh Tuấn",
       shipperPhone: "0912.883.991",
-      vehiclePlate: "29G1-774.22 (Xe máy chuyên dụng thùng lạnh)",
-      deliveryType: "Giao Hỏa Tốc Dược Phẩm (Bảo Quản Túi Lạnh GPP)",
+      vehiclePlate: t('tracking.vehiclePlate'),
+      deliveryType: t('tracking.vehicleDesc'),
       coldChainPackaging: true,
       temperature: 4.5,
-      tempStatus: "4.5°C • Chuẩn GPP (Dải an toàn 2°C - 8°C)",
+      tempStatus: t('tracking.tempStatus'),
       currentLocation,
       distanceKm: "2.4 km",
       estimatedMinutes,
@@ -750,40 +768,40 @@ export function CustomerOrders() {
         <div className="relative z-10 max-w-3xl flex flex-col gap-4">
           <span className="px-4 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full text-[10px] font-black tracking-widest uppercase self-start text-blue-400 flex items-center gap-2">
             <Package size={14} className="text-blue-400" />
-            Quản Lý Đơn Hàng & Lộ Trình Giao Thuốc ABC Pharma
+            {t('hero.eyebrow')}
           </span>
 
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
-            Lịch Sử Mua Thuốc <br className="hidden sm:block" />
-            & Theo Dõi Đơn Hàng
+            {t('hero.titleLine1')} <br className="hidden sm:block" />
+            {t('hero.titleLine2')}
           </h1>
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-semibold max-w-2xl">
-            Theo dõi lộ trình shipper giao hàng hỏa tốc trong điều kiện bảo quản GSP, kiểm tra hóa đơn điện tử POS và gửi đánh giá dịch vụ sau khi nhận thuốc để nhận điểm thưởng.
+            {t('hero.subtitle')}
           </p>
 
           {/* Quick Stats Pills */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Tổng Đơn Hàng</span>
-              <span className="text-lg sm:text-xl font-black text-white mt-0.5">{orders.length} Đơn</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t('hero.totalOrders')}</span>
+              <span className="text-lg sm:text-xl font-black text-white mt-0.5">{t('hero.orderCount', { count: orders.length })}</span>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Đã Hoàn Tất</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t('hero.completed')}</span>
               <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">
-                {orders.filter(o => o.paymentStatus === 'PAID').length} Đơn
+                {t('hero.orderCount', { count: orders.filter(o => o.paymentStatus === 'PAID').length })}
               </span>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Chờ Thanh Toán</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t('hero.pending')}</span>
               <span className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">
-                {orders.filter(o => o.paymentStatus === 'PENDING').length} Đơn
+                {t('hero.orderCount', { count: orders.filter(o => o.paymentStatus === 'PENDING').length })}
               </span>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Hội Viên Tích Điểm</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t('hero.loyaltyPoints')}</span>
               <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">
-                {(loyaltyInfo?.points || userProfile?.points || 0).toLocaleString()}đ
+                {formatVND(loyaltyInfo?.points || userProfile?.points || 0, i18n.resolvedLanguage)}
               </span>
             </div>
           </div>
@@ -803,12 +821,12 @@ export function CustomerOrders() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
-                  ⭐ Quà Tặng Đánh Giá
+                  {t('rewardBanner.badge')}
                 </span>
-                <span className="text-xs text-sky-100 font-semibold hidden sm:inline">Tri ân khách hàng</span>
+                <span className="text-xs text-sky-100 font-semibold hidden sm:inline">{t('rewardBanner.subBadge')}</span>
               </div>
               <p className="text-xs sm:text-sm font-bold text-white mt-1 leading-snug">
-                Đánh giá đơn hàng đã nhận để nhận ngay <strong className="text-amber-300 font-black">+1.000đ – +2.000đ Điểm Thưởng</strong> & <strong className="text-white font-black underline">Voucher 5.000đ</strong>!
+                {t('rewardBanner.descPrefix')} <strong className="text-amber-300 font-black">{t('rewardBanner.pointsHighlight')}</strong> & <strong className="text-white font-black underline">{t('rewardBanner.voucherHighlight')}</strong>!
               </p>
             </div>
           </div>
@@ -816,7 +834,7 @@ export function CustomerOrders() {
             onClick={() => setFilterStatus('PAID')}
             className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-900 font-black rounded-xl text-xs transition-all shadow-md shrink-0 whitespace-nowrap active:scale-95"
           >
-            Đánh Giá Đơn Đã Nhận
+            {t('rewardBanner.cta')}
           </button>
         </div>
 
@@ -828,10 +846,10 @@ export function CustomerOrders() {
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Địa Chỉ Giao Hàng (DB)
+                {t('addressCard.title')}
               </span>
               <strong className="text-xs sm:text-sm text-slate-800 line-clamp-1 block font-bold">
-                {userProfile?.address || "Chưa có địa chỉ trong DB"}
+                {userProfile?.address || t('addressCard.empty')}
               </strong>
             </div>
           </div>
@@ -842,7 +860,7 @@ export function CustomerOrders() {
             }}
             className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-blue-600 rounded-xl text-xs font-bold shrink-0 border border-slate-200 transition-all"
           >
-            {userProfile?.address ? 'Sửa' : '+ Thêm'}
+            {userProfile?.address ? t('addressCard.edit') : t('addressCard.add')}
           </button>
         </div>
       </div>
@@ -850,10 +868,10 @@ export function CustomerOrders() {
       {/* Tabs / Filters */}
       <div className="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-sm font-semibold">
         {[
-          { id: 'ALL', label: 'Tất cả đơn hàng' },
-          { id: 'PAID', label: 'Đã hoàn tất / Đã thanh toán' },
-          { id: 'PENDING', label: 'Chờ thanh toán' },
-          { id: 'CANCELLED', label: 'Đã hủy' },
+          { id: 'ALL', label: t('tabs.all') },
+          { id: 'PAID', label: t('tabs.paid') },
+          { id: 'PENDING', label: t('tabs.pending') },
+          { id: 'CANCELLED', label: t('tabs.cancelled') },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -874,15 +892,15 @@ export function CustomerOrders() {
         <div className="flex justify-center items-center h-64">
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <Loader2 size={32} className="animate-spin text-emerald-600" />
-            <p className="text-sm font-semibold text-slate-500">Đang tải danh sách đơn hàng...</p>
-            <p className="text-xs text-slate-400 max-w-xs -mt-1">Chuỗi nhà thuốc VinaPharmacy đang đồng bộ dữ liệu đơn hàng & tích điểm...</p>
+            <p className="text-sm font-semibold text-slate-500">{t('list.loadingTitle')}</p>
+            <p className="text-xs text-slate-400 max-w-xs -mt-1">{t('list.loadingDesc')}</p>
           </div>
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white p-12 text-center rounded-3xl border border-slate-100 shadow-sm space-y-3">
           <Package className="mx-auto text-slate-300" size={48} />
-          <h3 className="text-lg font-bold text-slate-700">Chưa có đơn hàng nào</h3>
-          <p className="text-sm text-slate-400">Bạn chưa phát sinh đơn hàng nào ở danh mục này.</p>
+          <h3 className="text-lg font-bold text-slate-700">{t('list.emptyTitle')}</h3>
+          <p className="text-sm text-slate-400">{t('list.emptyDesc')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
@@ -909,14 +927,14 @@ export function CustomerOrders() {
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-400 uppercase">Mã đơn hàng</span>
+                      <span className="text-xs font-bold text-slate-400 uppercase">{t('list.orderCode')}</span>
                       {isPosInStore ? (
                         <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-200">
-                          Tại quầy POS
+                          {t('list.inStorePos')}
                         </span>
                       ) : (
                         <span className="text-[10px] font-extrabold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200">
-                          Giao hàng Online
+                          {t('list.onlineDelivery')}
                         </span>
                       )}
                     </div>
@@ -928,19 +946,19 @@ export function CustomerOrders() {
                   <div className="flex items-center gap-2">
                     {isCancelled ? (
                       <span className="px-3 py-1 bg-rose-50 text-rose-700 rounded-full text-xs font-bold border border-rose-200 flex items-center gap-1">
-                        <AlertCircle size={13} /> Đã hủy đơn
+                        <AlertCircle size={13} /> {t('list.statusCancelled')}
                       </span>
                     ) : isPosInStore ? (
                       <span className="px-3 py-1 bg-sky-50 text-sky-700 rounded-full text-xs font-bold border border-sky-200 flex items-center gap-1">
-                        <CheckCircle2 size={13} /> Mua trực tiếp tại quầy (Đã xuất đơn GPP)
+                        <CheckCircle2 size={13} /> {t('list.statusInStorePaid')}
                       </span>
                     ) : isPaid ? (
                       <span className="px-3 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-bold border border-indigo-200 flex items-center gap-1">
-                        <Truck size={13} /> Đã thanh toán • Đang giao hàng
+                        <Truck size={13} /> {t('list.statusPaidShipping')}
                       </span>
                     ) : (
                       <span className="px-3 py-1 bg-amber-50 text-amber-700 rounded-full text-xs font-bold border border-amber-200 flex items-center gap-1">
-                        <Clock size={13} /> Chờ thanh toán
+                        <Clock size={13} /> {t('list.statusPending')}
                       </span>
                     )}
                   </div>
@@ -970,12 +988,12 @@ export function CustomerOrders() {
                             <span className="text-slate-800 font-semibold line-clamp-2 leading-tight">
                               {item.name} <strong className="text-slate-400 font-normal text-xs ml-1">x{item.quantity}</strong>
                             </span>
-                            {item.unit && <span className="text-[11px] text-slate-400 mt-0.5">Đơn vị: {item.unit}</span>}
+                            {item.unit && <span className="text-[11px] text-slate-400 mt-0.5">{t('list.unitLabel', { unit: item.unit })}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5 self-end sm:self-auto shrink-0">
                           <span className="font-bold text-slate-900">
-                            {((item.price || 0) * (item.quantity || 1)).toLocaleString()} đ
+                            {formatVND((item.price || 0) * (item.quantity || 1), i18n.resolvedLanguage)}
                           </span>
                           {/* Nút đánh giá sản phẩm thuốc nếu đơn hàng đã hoàn tất / thanh toán (UC-77) */}
                           {!isCancelled && (isPaid || isPosInStore) && (
@@ -983,10 +1001,10 @@ export function CustomerOrders() {
                               type="button"
                               onClick={() => handleOpenProductReview(item, order, 'WRITE')}
                               className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 flex items-center gap-1 transition-all cursor-pointer shadow-xs active:scale-95"
-                              title="Đánh giá thuốc và nhận xét chất lượng sản phẩm"
+                              title={t('list.reviewMedicineTitle')}
                             >
                               <Star size={12} className="fill-amber-500 text-amber-500" />
-                              Đánh giá thuốc
+                              {t('list.reviewMedicineBtn')}
                             </button>
                           )}
                         </div>
@@ -998,9 +1016,9 @@ export function CustomerOrders() {
                 {/* Footer and Actions */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-slate-100">
                   <div>
-                    <span className="text-xs text-slate-400">Tổng thanh toán:</span>
+                    <span className="text-xs text-slate-400">{t('list.totalPayment')}</span>
                     <strong className="text-lg font-black text-blue-600 block">
-                      {(order.totalAmount || 0).toLocaleString()} đ
+                      {formatVND(order.totalAmount || 0, i18n.resolvedLanguage)}
                     </strong>
                   </div>
 
@@ -1014,10 +1032,10 @@ export function CustomerOrders() {
                             ? 'bg-sky-50 text-sky-700 border border-sky-200 shadow-sky-500/10'
                             : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white shadow-amber-500/20'
                         }`}
-                        title="Đánh giá chất lượng phục vụ & nhận +1.000đ - 2.000đ điểm thưởng và voucher 5k"
+                        title={t('list.reviewOrderTitle')}
                       >
                         <Star size={14} className={order.isReviewed ? "fill-sky-600 text-sky-600" : "fill-white"} />
-                        {order.isReviewed ? "Đã Đánh Giá" : "⭐ Đánh Giá (+2k điểm)"}
+                        {order.isReviewed ? t('list.reviewed') : t('list.reviewRewardBtn')}
                       </button>
                     )}
 
@@ -1027,7 +1045,7 @@ export function CustomerOrders() {
                         disabled
                         className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 text-slate-400 rounded-xl text-xs font-bold cursor-not-allowed"
                       >
-                        Đơn đã hủy - Không giao
+                        {t('list.cancelledNoDelivery')}
                       </button>
                     ) : isPosInStore ? (
                       // Đơn mua tại quầy: Mở Hóa Đơn & Chứng Từ GPP (Không hiển thị bản đồ shipper vô lý)
@@ -1036,14 +1054,14 @@ export function CustomerOrders() {
                         className="w-full sm:w-auto px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-sky-500/20 transition-all active:scale-[0.98]"
                       >
                         <Receipt size={14} />
-                        Hóa Đơn & Chứng Từ GPP Tại Quầy
+                        {t('list.viewPosInvoice')}
                       </button>
                     ) : isPending ? (
                       <button 
                         disabled
                         className="w-full sm:w-auto px-4 py-2.5 bg-amber-50 text-amber-700 rounded-xl text-xs font-bold border border-amber-200 cursor-not-allowed"
                       >
-                        Chờ thanh toán để điều phối giao hàng
+                        {t('list.awaitingDispatch')}
                       </button>
                     ) : (
                       // Đơn giao hàng Online: Mở bản đồ lộ trình giao hàng thời gian thực
@@ -1052,7 +1070,7 @@ export function CustomerOrders() {
                         className="w-full sm:w-auto px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all active:scale-[0.98]"
                       >
                         <Navigation size={14} />
-                        Bản Đồ & Theo Dõi Giao Hàng
+                        {t('list.trackDelivery')}
                       </button>
                     )}
                   </div>
@@ -1068,7 +1086,7 @@ export function CustomerOrders() {
         {posInvoiceOrder && (() => {
           const code = posInvoiceOrder.orderCode || posInvoiceOrder._id?.slice(-6).toUpperCase();
           const createdDate = posInvoiceOrder.createdAt ? new Date(posInvoiceOrder.createdAt) : new Date();
-          const formatFull = (d: Date) => `${d.toLocaleTimeString('vi-VN')} - ${d.toLocaleDateString('vi-VN')}`;
+          const formatFull = (d: Date) => formatDateTime(d, i18n.resolvedLanguage);
           
           const foundBranch = branches.find(b => b.branchCode === posInvoiceOrder.branchId);
           const branchName = foundBranch?.name || "Nhà Thuốc VinaPharmacy - Chi Nhánh 01 Hoàn Kiếm";
@@ -1102,14 +1120,14 @@ export function CustomerOrders() {
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="font-black text-base text-white tracking-tight">
-                          Hóa Đơn & Chứng Từ Xuất Bán Tại Quầy (GPP Verified)
+                          {t('posModal.title')}
                         </h3>
                         <span className="text-[10px] font-bold bg-sky-400/30 text-sky-200 border border-sky-300/40 px-2 py-0.5 rounded-md">
-                          GPP Chuẩn BYT
+                          {t('posModal.gppChip')}
                         </span>
                       </div>
                       <p className="text-xs text-sky-200 mt-0.5">
-                        Mã hóa đơn: <strong className="text-white font-mono">#POS-{code}</strong> • Đã nhận trực tiếp tại quầy
+                        {t('posModal.subtitlePrefix')} <strong className="text-white font-mono">#POS-{code}</strong> {t('posModal.subtitleSuffix')}
                       </p>
                     </div>
                   </div>
@@ -1125,15 +1143,15 @@ export function CustomerOrders() {
                   <div className="p-4 bg-sky-50/70 rounded-2xl border border-sky-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div>
                       <span className="text-[10px] font-bold text-sky-700 uppercase flex items-center gap-1">
-                        <ShieldCheck size={13} /> CSDL Dược Quốc Gia (Hệ Thống Mô Phỏng GPP)
+                        <ShieldCheck size={13} /> {t('posModal.nationalDbTitle')}
                       </span>
                       <strong className="text-slate-800 block text-xs mt-1 font-mono">
-                        Mã liên thông: {nationalSyncCode}
+                        {t('posModal.syncCode', { code: nationalSyncCode })}
                       </strong>
-                      <span className="text-[11px] text-slate-500">Mã cơ sở GPP: <strong>{facilityCode}</strong></span>
+                      <span className="text-[11px] text-slate-500">{t('posModal.facilityCode')} <strong>{facilityCode}</strong></span>
                     </div>
                     <div className="px-3 py-1.5 bg-white rounded-xl border border-sky-200 text-[11px] font-bold text-sky-700 flex items-center gap-1.5 shadow-sm">
-                      <CheckSquare size={13} /> Đã đồng bộ Bộ Y Tế
+                      <CheckSquare size={13} /> {t('posModal.syncedBadge')}
                     </div>
                   </div>
 
@@ -1141,27 +1159,27 @@ export function CustomerOrders() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                       <span className="text-[10px] font-bold text-blue-600 uppercase flex items-center gap-1">
-                        <Building2 size={13} /> Chi nhánh xuất bán
+                        <Building2 size={13} /> {t('posModal.branchLabel')}
                       </span>
                       <strong className="text-slate-900 block text-xs mt-1">{branchName}</strong>
                       <p className="text-slate-500 text-[11px] mt-0.5">{branchAddr}</p>
                       <span className="text-[10px] text-slate-400 block mt-1.5 font-semibold">
-                        Dược sĩ tư vấn: {pharmacist} (CCHN: GPP-09418)
+                        {t('posModal.pharmacistLabel', { name: pharmacist })}
                       </span>
                     </div>
 
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                       <span className="text-[10px] font-bold text-sky-600 uppercase flex items-center gap-1">
-                        <User size={13} /> Khách hàng mua tại quầy
+                        <User size={13} /> {t('posModal.customerLabel')}
                       </span>
                       <strong className="text-slate-900 block text-xs mt-1">
-                        {posInvoiceOrder.patientName || userProfile?.fullName || "Khách mua lẻ vãng lai"}
+                        {posInvoiceOrder.patientName || userProfile?.fullName || t('posModal.walkInGuest')}
                       </strong>
                       <p className="text-slate-500 text-[11px] mt-0.5">
-                        SĐT: {posInvoiceOrder.patientPhone || userProfile?.phone || "Tại quầy thuốc"}
+                        {t('posModal.phonePrefix')} {posInvoiceOrder.patientPhone || userProfile?.phone || t('posModal.atCounter')}
                       </p>
                       <span className="text-[10px] text-slate-400 block mt-1.5">
-                        Thời gian xuất: {formatFull(createdDate)}
+                        {t('posModal.issuedAt', { time: formatFull(createdDate) })}
                       </span>
                     </div>
                   </div>
@@ -1169,17 +1187,17 @@ export function CustomerOrders() {
                   {/* Danh sách thuốc và số lô (Batch & Exp) */}
                   <div>
                     <h4 className="text-xs font-black uppercase text-slate-500 mb-2.5 tracking-wider">
-                      Danh mục thuốc đã xuất bán & Số lô kiểm soát
+                      {t('posModal.itemsHeading')}
                     </h4>
                     <div className="border border-slate-200 rounded-2xl overflow-hidden">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
                           <tr>
-                            <th className="p-3 font-bold">Tên thuốc</th>
-                            <th className="p-3 font-bold">Số lô / Hạn dùng</th>
-                            <th className="p-3 font-bold text-center">SL</th>
-                            <th className="p-3 font-bold text-right">Đơn giá</th>
-                            <th className="p-3 font-bold text-right">Thành tiền</th>
+                            <th className="p-3 font-bold">{t('posModal.colName')}</th>
+                            <th className="p-3 font-bold">{t('posModal.colBatch')}</th>
+                            <th className="p-3 font-bold text-center">{t('posModal.colQty')}</th>
+                            <th className="p-3 font-bold text-right">{t('posModal.colUnitPrice')}</th>
+                            <th className="p-3 font-bold text-right">{t('posModal.colSubtotal')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1204,13 +1222,13 @@ export function CustomerOrders() {
                                   </div>
                                 </td>
                                 <td className="p-3 text-[11px] font-mono text-slate-500">
-                                  <div>Lô: <strong>{it.batchNo || "L-202604"}</strong></div>
-                                  <div className="text-sky-600 font-sans text-[10px]">HSD: 12/2027</div>
+                                  <div>{t('posModal.batchLabel')} <strong>{it.batchNo || "L-202604"}</strong></div>
+                                  <div className="text-sky-600 font-sans text-[10px]">{t('posModal.expiryLabel')} 12/2027</div>
                                 </td>
-                                <td className="p-3 text-center font-bold text-slate-700">{it.quantity} {it.unit || 'Hộp'}</td>
-                                <td className="p-3 text-right text-slate-600">{(it.price || 0).toLocaleString()} đ</td>
+                                <td className="p-3 text-center font-bold text-slate-700">{it.quantity} {it.unit || t('posModal.defaultUnit')}</td>
+                                <td className="p-3 text-right text-slate-600">{formatVND(it.price || 0, i18n.resolvedLanguage)}</td>
                                 <td className="p-3 text-right font-bold text-slate-900">
-                                  {((it.price || 0) * (it.quantity || 1)).toLocaleString()} đ
+                                  {formatVND((it.price || 0) * (it.quantity || 1), i18n.resolvedLanguage)}
                                 </td>
                               </tr>
                             );
@@ -1223,15 +1241,15 @@ export function CustomerOrders() {
                   {/* Tổng tiền */}
                   <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex justify-between items-center">
                     <div>
-                      <span className="text-xs text-slate-400 block">Hình thức thanh toán:</span>
+                      <span className="text-xs text-slate-400 block">{t('posModal.paymentMethodLabel')}</span>
                       <strong className="text-xs text-slate-800">
-                        {posInvoiceOrder.paymentMethod === 'QR_PAY' ? 'Thanh toán mã VietQR' : 'Tiền mặt tại quầy'}
+                        {posInvoiceOrder.paymentMethod === 'QR_PAY' ? t('posModal.qrPayLabel') : t('posModal.cashCounterLabel')}
                       </strong>
                     </div>
                     <div className="text-right">
-                      <span className="text-xs text-slate-400 block">Tổng tiền đã thanh toán:</span>
+                      <span className="text-xs text-slate-400 block">{t('posModal.totalPaidLabel')}</span>
                       <strong className="text-lg font-black text-sky-600">
-                        {(posInvoiceOrder.totalAmount || 0).toLocaleString()} đ
+                        {formatVND(posInvoiceOrder.totalAmount || 0, i18n.resolvedLanguage)}
                       </strong>
                     </div>
                   </div>
@@ -1248,10 +1266,10 @@ export function CustomerOrders() {
                       />
                       <div>
                         <span className="text-xs font-black text-amber-900 uppercase flex items-center gap-1">
-                          <Star size={14} className="fill-amber-500 text-amber-500" /> Đánh giá trải nghiệm & Nhận quà
+                          <Star size={14} className="fill-amber-500 text-amber-500" /> {t('posModal.rewardTitle')}
                         </span>
                         <p className="text-[11px] text-amber-800 mt-0.5">
-                          Quét mã QR hoặc bấm nút bên cạnh nhận ngay <strong>+1.000đ - 2.000đ</strong> tích lũy & Voucher 5k!
+                          {t('posModal.rewardDescPrefix')} <strong>{t('posModal.rewardDescHighlight')}</strong> {t('posModal.rewardDescSuffix')}
                         </p>
                       </div>
                     </div>
@@ -1264,7 +1282,7 @@ export function CustomerOrders() {
                       className="w-full sm:w-auto px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shrink-0 shadow-md shadow-amber-500/20 active:scale-95 transition-all flex items-center justify-center gap-1.5"
                     >
                       <Star size={14} className="fill-white" />
-                      Đánh Giá Ngay
+                      {t('posModal.reviewNow')}
                     </button>
                   </div>
                 </div>
@@ -1273,13 +1291,13 @@ export function CustomerOrders() {
                 <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
                   <div className="text-xs text-slate-500 flex items-center gap-1.5">
                     <ShieldCheck size={14} className="text-sky-600" />
-                    <span>Chứng từ điện tử tuân thủ quy chế thực hành tốt bán lẻ thuốc GPP</span>
+                    <span>{t('posModal.footerNote')}</span>
                   </div>
                   <button
                     onClick={() => setPosInvoiceOrder(null)}
                     className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold"
                   >
-                    Đóng
+                    {t('posModal.close')}
                   </button>
                 </div>
               </motion.div>
@@ -1323,14 +1341,14 @@ export function CustomerOrders() {
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="font-black text-base text-white tracking-tight">
-                          Giám Sát Hành Trình Giao Hàng Tuyến Đường (Last-Mile Pharma Tracking)
+                          {t('tracking.title')}
                         </h3>
                         <span className="text-[10px] font-bold bg-sky-500/30 text-sky-300 border border-sky-400/40 px-2 py-0.5 rounded-md">
                           GPP Cold-Pack
                         </span>
                       </div>
                       <p className="text-xs text-blue-200 mt-0.5">
-                        Mã vận đơn: <strong className="text-white font-mono">{info.trackingCode}</strong> • {info.carrierName}
+                        {t('tracking.waybillPrefix')} <strong className="text-white font-mono">{info.trackingCode}</strong> • {info.carrierName}
                       </p>
                     </div>
                   </div>
@@ -1347,15 +1365,15 @@ export function CustomerOrders() {
                     <div className="flex flex-wrap items-center justify-between text-xs gap-2">
                       <div className="flex items-center gap-2">
                         <Radio size={14} className={info.isDelivered ? "text-sky-500" : "text-sky-500 animate-pulse"} />
-                        <span className="font-bold text-slate-700">Tọa độ tuyến đường:</span>
+                        <span className="font-bold text-slate-700">{t('tracking.routeLabel')}</span>
                         <span className="text-sky-700 font-mono font-bold">
                           {info.shipperCoords[0].toFixed(4)}° N, {info.shipperCoords[1].toFixed(4)}° E
                         </span>
                       </div>
                       <div className="flex items-center gap-3 text-slate-600">
-                        <span>Khoảng cách: <strong className="text-slate-900">{info.distanceKm}</strong></span>
+                        <span>{t('tracking.distanceLabel')} <strong className="text-slate-900">{info.distanceKm}</strong></span>
                         <span>•</span>
-                        <span>Trạng thái: <strong className={info.isDelivered ? "text-sky-700 font-bold" : "text-blue-700 font-bold"}>{info.estimatedMinutes}</strong></span>
+                        <span>{t('tracking.statusLabel')} <strong className={info.isDelivered ? "text-sky-700 font-bold" : "text-blue-700 font-bold"}>{info.estimatedMinutes}</strong></span>
                       </div>
                     </div>
 
@@ -1378,7 +1396,7 @@ export function CustomerOrders() {
                   {/* ─── THÔNG TIN TÀI XẾ & BẢO QUẢN DƯỢC PHẨM ─── */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-blue-50/60 p-4 rounded-2xl border border-blue-100">
                     <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Tài xế giao thuốc</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">{t('tracking.driverRole')}</span>
                       <strong className="text-slate-800 block text-xs mt-0.5 flex items-center gap-1">
                         <User size={12} className="text-blue-600" /> {info.shipperName}
                       </strong>
@@ -1388,17 +1406,17 @@ export function CustomerOrders() {
                     </div>
 
                     <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Phương tiện vận chuyển</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">{t('tracking.vehicleLabel')}</span>
                       <strong className="text-slate-800 block text-xs mt-0.5">{info.vehiclePlate}</strong>
-                      <span className="text-[10px] text-slate-500">Thùng giữ nhiệt y tế chuyên dụng</span>
+                      <span className="text-[10px] text-slate-500">{t('tracking.vehicleDesc')}</span>
                     </div>
 
                     <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Bảo quản lạnh Y tế</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">{t('tracking.coldStorageLabel')}</span>
                       <strong className="text-sky-700 block text-xs font-black mt-0.5 flex items-center gap-1">
                         <Thermometer size={13} /> {info.tempStatus}
                       </strong>
-                      <span className="text-[10px] text-sky-600 font-semibold">Túi niêm phong chống sốc nhiệt</span>
+                      <span className="text-[10px] text-sky-600 font-semibold">{t('tracking.coldStorageDesc')}</span>
                     </div>
                   </div>
 
@@ -1406,7 +1424,7 @@ export function CustomerOrders() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
                       <span className="text-[10px] font-bold text-blue-600 uppercase flex items-center gap-1">
-                        <Building2 size={12} /> Chi nhánh xuất kho dược phẩm
+                        <Building2 size={12} /> {t('tracking.originLabel')}
                       </span>
                       <strong className="text-slate-900 block text-xs mt-1">{info.originBranch.name}</strong>
                       <p className="text-slate-500 text-[11px] mt-0.5">{info.originBranch.address}</p>
@@ -1416,7 +1434,7 @@ export function CustomerOrders() {
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
                       <div className="flex justify-between items-center">
                         <span className="text-[10px] font-bold text-sky-600 uppercase flex items-center gap-1">
-                          <Home size={12} /> Địa chỉ người nhận thuốc (DB)
+                          <Home size={12} /> {t('tracking.destLabel')}
                         </span>
                         <button 
                           onClick={() => {
@@ -1425,19 +1443,19 @@ export function CustomerOrders() {
                           }}
                           className="text-[10px] font-bold text-blue-600 hover:text-blue-800 underline"
                         >
-                          Sửa địa chỉ
+                          {t('tracking.editAddress')}
                         </button>
                       </div>
                       <strong className="text-slate-900 block text-xs mt-1">{info.destination.receiverName} ({info.destination.receiverPhone})</strong>
                       <p className="text-slate-600 text-[11px] mt-0.5 font-medium">{info.destination.address}</p>
-                      <span className="text-[10px] text-sky-600 font-bold block mt-1">✓ Giao thuốc tận tay & đồng kiểm</span>
+                      <span className="text-[10px] text-sky-600 font-bold block mt-1">{t('tracking.handDeliveryCheck')}</span>
                     </div>
                   </div>
 
                   {/* ─── TIMELINE CÁC MỐC THỜI GIAN THEO THỜI GIAN THỰC ─── */}
                   <div>
                     <h4 className="text-xs font-black uppercase text-slate-500 mb-3 tracking-wider">
-                      Nhật ký hành trình theo thời gian thực (Milestones Log)
+                      {t('tracking.milestonesTitle')}
                     </h4>
                     <div className="relative pl-6 border-l-2 border-slate-200 space-y-3">
                       {info.milestones.map((m, idx) => (
@@ -1468,13 +1486,13 @@ export function CustomerOrders() {
                 <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
                   <div className="text-xs text-slate-500 flex items-center gap-1.5">
                     <ShieldCheck size={14} className="text-sky-600" />
-                    <span>Dược phẩm bảo quản nghiêm ngặt theo thông tư 02/2018/TT-BYT</span>
+                    <span>{t('tracking.footerNote')}</span>
                   </div>
                   <button
                     onClick={() => setTrackingOrder(null)}
                     className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold"
                   >
-                    Đóng
+                    {t('tracking.close')}
                   </button>
                 </div>
               </motion.div>
@@ -1503,7 +1521,7 @@ export function CustomerOrders() {
               <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
                 <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
                   <MapPin size={18} className="text-blue-600" />
-                  Cập nhật địa chỉ nhận hàng (DB)
+                  {t('addressCard.modalTitle')}
                 </h3>
                 <button 
                   onClick={() => !isSavingAddress && setIsAddressModalOpen(false)}
@@ -1523,19 +1541,19 @@ export function CustomerOrders() {
                   <form onSubmit={handleSaveAddressToDB} className="space-y-4">
                     <div>
                       <label className="block text-xs font-bold text-slate-600 uppercase mb-1.5">
-                        Địa chỉ nhận thuốc thực tế
+                        {t('addressCard.label')}
                       </label>
                       <textarea
                         rows={3}
                         value={newAddressInput}
                         onChange={(e) => setNewAddressInput(e.target.value)}
-                        placeholder="Số nhà, tên đường, Phường/Xã, Quận/Huyện, Tỉnh/TP (VD: Số 45 Tràng Tiền, P. Tràng Tiền, Q. Hoàn Kiếm, Hà Nội)"
+                        placeholder={t('addressCard.placeholder')}
                         className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                         required
                         disabled={isSavingAddress}
                       />
                       <p className="text-[11px] text-slate-400 mt-1">
-                        Dữ liệu sẽ được lưu trực tiếp vào tài khoản người dùng và tính toán trên bản đồ thực tế.
+                        {t('addressCard.hint')}
                       </p>
                     </div>
 
@@ -1547,12 +1565,12 @@ export function CustomerOrders() {
                       {isSavingAddress ? (
                         <>
                           <Loader2 size={16} className="animate-spin text-white" />
-                          Đang lưu vào DB...
+                          {t('addressCard.saving')}
                         </>
                       ) : (
                         <>
                           <Save size={14} />
-                          Lưu địa chỉ vào Database
+                          {t('addressCard.save')}
                         </>
                       )}
                     </button>
@@ -1589,9 +1607,9 @@ export function CustomerOrders() {
                     <Star size={20} className="fill-white text-white" />
                   </div>
                   <div>
-                    <h3 className="font-black text-base text-white">Đánh Giá Dịch Vụ Chi Nhánh</h3>
+                    <h3 className="font-black text-base text-white">{t('feedback.modalTitle')}</h3>
                     <p className="text-xs text-amber-100">
-                      Đơn hàng: <strong className="text-white font-mono">#{feedbackOrder.orderCode || feedbackOrder._id?.slice(-6).toUpperCase()}</strong>
+                      {t('feedback.orderPrefix')} <strong className="text-white font-mono">#{feedbackOrder.orderCode || feedbackOrder._id?.slice(-6).toUpperCase()}</strong>
                     </p>
                   </div>
                 </div>
@@ -1612,29 +1630,35 @@ export function CustomerOrders() {
                       <CheckCircle2 size={36} />
                     </div>
                     <div>
-                      <h4 className="font-black text-slate-800 text-lg">Cảm Ơn Bạn Đã Đánh Giá!</h4>
-                      <p className="text-xs text-slate-500 mt-1">Ý kiến của bạn là động lực để đội ngũ dược sĩ nâng cao chất lượng phục vụ mỗi ngày.</p>
+                      <h4 className="font-black text-slate-800 text-lg">{t('feedback.thankYouTitle')}</h4>
+                      <p className="text-xs text-slate-500 mt-1">{t('feedback.thankYouDesc')}</p>
                     </div>
 
                     {/* Hộp quà tặng nhận được */}
                     <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-2xl p-4 text-left space-y-2.5">
                       <div className="flex items-center gap-2 text-xs font-bold text-amber-900 uppercase">
                         <Gift size={16} className="text-amber-600" />
-                        <span>Phần thưởng đã cộng vào tài khoản:</span>
+                        <span>{t('feedback.rewardAddedTitle')}</span>
                       </div>
                       <div className="flex justify-between items-center bg-white p-2.5 rounded-xl border border-amber-100 text-xs font-semibold">
-                        <span className="text-slate-600">Điểm Loyalty thưởng:</span>
-                        <strong className="text-sky-600 text-sm font-black">+{feedbackResult.rewardPointsEarned?.toLocaleString() || '1.000'}đ</strong>
+                        <span className="text-slate-600">{t('feedback.rewardPointsLabel')}</span>
+                        <strong className="text-sky-600 text-sm font-black">{t('feedback.pointsAmount', { points: formatNumber(feedbackResult.rewardPointsEarned ?? 1000, i18n.resolvedLanguage) })}</strong>
                       </div>
                       {feedbackResult.voucher && (
                         <div className="bg-white p-2.5 rounded-xl border border-amber-100 text-xs space-y-1">
                           <div className="flex justify-between items-center">
-                            <span className="text-slate-600">Voucher giảm giá tặng kèm:</span>
+                            <span className="text-slate-600">{t('feedback.rewardVoucherLabel')}</span>
                             <span className="font-mono font-black text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                               {feedbackResult.voucher.code}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-500">Giảm {feedbackResult.voucher.discountAmount?.toLocaleString()}đ cho đơn từ {feedbackResult.voucher.minOrderValue?.toLocaleString()}đ (HSD: {feedbackResult.voucher.expiryDays} ngày).</p>
+                          <p className="text-[11px] text-slate-500">
+                            {t('feedback.rewardVoucherDetail', {
+                              discount: formatVND(feedbackResult.voucher.discountAmount || 0, i18n.resolvedLanguage),
+                              minOrder: formatVND(feedbackResult.voucher.minOrderValue || 0, i18n.resolvedLanguage),
+                              days: feedbackResult.voucher.expiryDays,
+                            })}
+                          </p>
                         </div>
                       )}
                     </div>
@@ -1644,7 +1668,7 @@ export function CustomerOrders() {
                       className="w-full py-3.5 bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-700 hover:to-teal-700 text-white rounded-2xl text-sm font-black transition-all shadow-lg shadow-sky-500/25 flex items-center justify-center gap-2 cursor-pointer active:scale-98"
                     >
                       <CheckCircle2 size={18} className="text-white" />
-                      Hoàn Tất & Đóng
+                      {t('feedback.doneClose')}
                     </button>
                   </div>
                 ) : (
@@ -1656,14 +1680,14 @@ export function CustomerOrders() {
                         <Gift size={18} />
                       </div>
                       <p className="text-xs text-amber-800 leading-snug">
-                        Nhận ngay <strong className="text-sky-700 font-black">+1.000đ - 2.000đ</strong> tích lũy & Voucher 5k cho lần mua sau khi gửi đánh giá!
+                        {t('feedback.incentivePrefix')} <strong className="text-sky-700 font-black">{t('feedback.incentiveHighlight')}</strong> {t('feedback.incentiveSuffix')}
                       </p>
                     </div>
 
                     {/* Xếp hạng Sao */}
                     <div className="text-center py-2 bg-slate-50 rounded-2xl border border-slate-100">
                       <span className="text-xs text-slate-500 font-bold uppercase tracking-wider block mb-2">
-                        Mức độ hài lòng của bạn
+                        {t('feedback.ratingQuestion')}
                       </span>
                       <div className="flex justify-center items-center gap-2">
                         {[1, 2, 3, 4, 5].map((star) => (
@@ -1685,18 +1709,18 @@ export function CustomerOrders() {
                         ))}
                       </div>
                       <span className="text-xs font-bold text-slate-700 block mt-2">
-                        {feedbackRating === 5 && '🌟 Tuyệt vời! Vượt trên mong đợi'}
-                        {feedbackRating === 4 && '😊 Hài lòng với thuốc & dược sĩ'}
-                        {feedbackRating === 3 && '😐 Tạm ổn, cần cải thiện thêm'}
-                        {feedbackRating === 2 && '🙁 Chưa hài lòng, phục vụ chưa tốt'}
-                        {feedbackRating === 1 && '😡 Rất thất vọng, khiếu nại chất lượng'}
+                        {feedbackRating === 5 && t('feedback.rating5')}
+                        {feedbackRating === 4 && t('feedback.rating4')}
+                        {feedbackRating === 3 && t('feedback.rating3')}
+                        {feedbackRating === 2 && t('feedback.rating2')}
+                        {feedbackRating === 1 && t('feedback.rating1')}
                       </span>
                     </div>
 
                     {/* Thẻ gợi ý (Tags) */}
                     <div>
                       <label className="block text-xs font-bold text-slate-600 uppercase mb-2">
-                        Điểm bạn ấn tượng hoặc muốn góp ý:
+                        {t('feedback.tagsLabel')}
                       </label>
                       <div className="flex flex-wrap gap-2">
                         {[
@@ -1721,7 +1745,7 @@ export function CustomerOrders() {
                                   : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                               }`}
                             >
-                              {isSelected ? '✓ ' : ''}{tag}
+                              {isSelected ? '✓ ' : ''}{ORDER_FEEDBACK_TAG_KEYS[tag] ? t(ORDER_FEEDBACK_TAG_KEYS[tag]) : tag}
                             </button>
                           );
                         })}
@@ -1731,18 +1755,18 @@ export function CustomerOrders() {
                     {/* Ô nhận xét chi tiết */}
                     <div>
                       <label className="block text-xs font-bold text-slate-600 uppercase mb-1.5">
-                        Cảm nhận chi tiết (Tùy chọn):
+                        {t('feedback.commentLabel')}
                       </label>
                       <textarea
                         rows={3}
                         value={feedbackComment}
                         onChange={(e) => setFeedbackComment(e.target.value)}
-                        placeholder="Hãy chia sẻ thêm về thái độ của dược sĩ, chất lượng thuốc hoặc điều chi nhánh cần hoàn thiện hơn..."
+                        placeholder={t('feedback.commentPlaceholder')}
                         className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
                         disabled={isSubmittingFeedback}
                       />
                       <span className="text-[11px] text-slate-400 block mt-1">
-                        Góp ý trên 30 ký tự sẽ được cộng thêm +1.000 điểm thưởng (tổng +2.000đ).
+                        {t('feedback.commentBonusHint')}
                       </span>
                     </div>
 
@@ -1754,7 +1778,7 @@ export function CustomerOrders() {
                         disabled={isSubmittingFeedback}
                         className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
-                        Để Sau
+                        {t('feedback.later')}
                       </button>
                       <button
                         type="submit"
@@ -1764,12 +1788,12 @@ export function CustomerOrders() {
                         {isSubmittingFeedback ? (
                           <>
                             <Loader2 size={16} className="animate-spin text-white" />
-                            Đang gửi...
+                            {t('feedback.submitting')}
                           </>
                         ) : (
                           <>
                             <Star size={14} className="fill-white" />
-                            GỬI ĐÁNH GIÁ & NHẬN THƯỞNG
+                            {t('feedback.submit')}
                           </>
                         )}
                       </button>

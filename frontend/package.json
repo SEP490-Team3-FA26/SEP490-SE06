@@ -9,8 +9,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node tests/unit/react_filter_test.cjs && node tests/unit/ai_terms_test.cjs && node tests/unit/register_privacy_test.cjs && node tests/unit/pharmacist_quick_register_allergy_test.cjs && node tests/unit/pharmacist_live_scanner_test.cjs && node tests/unit/goods_receipt_camera_scanner_test.cjs && node tests/unit/inventory_check_toast_test.cjs && node tests/unit/branch_requisition_pagination_test.cjs && node tests/unit/director_approvals_filter_guard_test.cjs && node tests/unit/retail_cart_layout_test.cjs && node tests/unit/voice_to_text_hybrid_test.cjs && node tests/unit/feedback_dialog_test.cjs && node tests/unit/export_pr_report_test.cjs && node tests/unit/login_lockout_test.cjs",
-    "test:unit": "node tests/unit/react_filter_test.cjs && node tests/unit/ai_terms_test.cjs && node tests/unit/register_privacy_test.cjs && node tests/unit/pharmacist_quick_register_allergy_test.cjs && node tests/unit/pharmacist_live_scanner_test.cjs && node tests/unit/goods_receipt_camera_scanner_test.cjs && node tests/unit/inventory_check_toast_test.cjs && node tests/unit/branch_requisition_pagination_test.cjs && node tests/unit/director_approvals_filter_guard_test.cjs && node tests/unit/retail_cart_layout_test.cjs && node tests/unit/voice_to_text_hybrid_test.cjs && node tests/unit/feedback_dialog_test.cjs && node tests/unit/export_pr_report_test.cjs && node tests/unit/login_lockout_test.cjs",
+    "test": "node tests/unit/i18n_keys_test.cjs && node tests/unit/react_filter_test.cjs && node tests/unit/ai_terms_test.cjs && node tests/unit/register_privacy_test.cjs && node tests/unit/pharmacist_quick_register_allergy_test.cjs && node tests/unit/pharmacist_live_scanner_test.cjs && node tests/unit/goods_receipt_camera_scanner_test.cjs && node tests/unit/inventory_check_toast_test.cjs && node tests/unit/branch_requisition_pagination_test.cjs && node tests/unit/director_approvals_filter_guard_test.cjs && node tests/unit/retail_cart_layout_test.cjs && node tests/unit/voice_to_text_hybrid_test.cjs && node tests/unit/feedback_dialog_test.cjs && node tests/unit/export_pr_report_test.cjs && node tests/unit/login_lockout_test.cjs",
+    "test:unit": "node tests/unit/i18n_keys_test.cjs && node tests/unit/react_filter_test.cjs && node tests/unit/ai_terms_test.cjs && node tests/unit/register_privacy_test.cjs && node tests/unit/pharmacist_quick_register_allergy_test.cjs && node tests/unit/pharmacist_live_scanner_test.cjs && node tests/unit/goods_receipt_camera_scanner_test.cjs && node tests/unit/inventory_check_toast_test.cjs && node tests/unit/branch_requisition_pagination_test.cjs && node tests/unit/director_approvals_filter_guard_test.cjs && node tests/unit/retail_cart_layout_test.cjs && node tests/unit/voice_to_text_hybrid_test.cjs && node tests/unit/feedback_dialog_test.cjs && node tests/unit/export_pr_report_test.cjs && node tests/unit/login_lockout_test.cjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -28,6 +28,8 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "gsap": "^3.15.0",
+    "i18next": "27.2.17",
+    "i18next-browser-languagedetector": "8.3.2",
     "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.546.0",
@@ -36,6 +38,7 @@
     "quill": "^2.0.3",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-i18next": "18.0.5",
     "react-leaflet": "^5.0.0",
     "react-router-dom": "^7.15.1",
     "recharts": "^3.8.1",

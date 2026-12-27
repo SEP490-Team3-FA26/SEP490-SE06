@@ -1,5 +1,7 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { appDialog } from '../../utils/feedback';
+import { formatNumber } from '../../i18n/format';
 import {
   User,
   MapPin,
@@ -58,6 +60,8 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
   onOpenEditModal,
   onSelectTab,
 }) => {
+  const { t, i18n } = useTranslation('account');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
   const navigate = useNavigate();
 
   // Xử lý chuyển đổi giữa các tab nội bộ hoặc điều hướng trang
@@ -83,11 +87,11 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
   // Đăng xuất tài khoản an toàn
   const handleLogout = async () => {
     const confirmed = await appDialog.confirm({
-      title: 'Xác nhận đăng xuất',
-      message: 'Bạn có chắc chắn muốn đăng xuất tài khoản không?',
+      title: t('sidebar.logoutTitle'),
+      message: t('sidebar.logoutMessage'),
       tone: 'warning',
-      confirmText: 'Đăng xuất',
-      cancelText: 'Ở lại',
+      confirmText: t('sidebar.logoutConfirm'),
+      cancelText: t('sidebar.logoutCancel'),
     });
     if (confirmed) {
       localStorage.removeItem('token');
@@ -98,7 +102,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
     }
   };
 
-  const displayName = user.fullName && user.fullName !== 'Người dùng' ? user.fullName : 'Khách hàng';
+  const displayName = user.fullName && user.fullName !== 'Người dùng' ? user.fullName : t('sidebar.customerFallback');
   const displayInitial = displayName.charAt(0).toUpperCase();
 
   return (
@@ -118,7 +122,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
                 {displayName}
               </h2>
               <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wide">
-                Hạng {tierName}
+                {t('sidebar.tierLabel', { tier: tierName })}
               </span>
             </div>
           </div>
@@ -129,8 +133,8 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
               type="button"
               onClick={onOpenEditModal}
               className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all cursor-pointer"
-              title="Chỉnh sửa thông tin hồ sơ"
-              aria-label="Chỉnh sửa hồ sơ"
+              title={t('sidebar.editProfileTitle')}
+              aria-label={t('sidebar.editProfileAria')}
             >
               <Edit2 size={16} />
             </button>
@@ -138,8 +142,8 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
             <Link
               to="/customer/profile?tab=profile&edit=true"
               className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all cursor-pointer"
-              title="Chỉnh sửa thông tin hồ sơ"
-              aria-label="Chỉnh sửa hồ sơ"
+              title={t('sidebar.editProfileTitle')}
+              aria-label={t('sidebar.editProfileAria')}
             >
               <Edit2 size={16} />
             </Link>
@@ -150,22 +154,22 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
         <div className="space-y-2.5 text-xs text-slate-600 border-t border-slate-100 pt-4">
           <div className="flex items-center gap-2.5">
             <Phone size={14} className="text-slate-400 shrink-0" />
-            <span className="truncate">{user.phone || 'Chưa cập nhật SĐT'}</span>
+            <span className="truncate">{user.phone || t('sidebar.phoneEmpty')}</span>
           </div>
           <div className="flex items-center gap-2.5">
             <Mail size={14} className="text-slate-400 shrink-0" />
-            <span className="truncate">{user.email || 'Chưa cập nhật email'}</span>
+            <span className="truncate">{user.email || t('sidebar.emailEmpty')}</span>
           </div>
           <div className="flex items-center gap-2.5">
             <CheckCircle2 size={14} className="text-sky-500 shrink-0" />
-            <span className="text-sky-700 font-bold">Tài khoản đã kích hoạt GPP</span>
+            <span className="text-sky-700 font-bold">{t('sidebar.gppActive')}</span>
           </div>
         </div>
 
         {/* Trạng thái hoàn thiện hồ sơ (Tiêu chí 01) */}
         <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-700">Mức độ hoàn thiện:</span>
+            <span className="font-bold text-slate-700">{t('sidebar.completionLabel')}</span>
             <span className="font-black text-blue-600">{completionPercentage}%</span>
           </div>
           {/* Progress bar */}
@@ -177,13 +181,13 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           </div>
           {missingItems.length > 0 ? (
             <p className="text-[11px] text-slate-500 leading-tight">
-              <span className="text-amber-600 font-bold">Chưa bổ sung: </span>
+              <span className="text-amber-600 font-bold">{t('sidebar.missingPrefix')}</span>
               {missingItems.join(', ')}
             </p>
           ) : (
             <p className="text-[11px] text-sky-600 font-bold flex items-center gap-1">
               <Check size={12} />
-              <span>Hồ sơ đã hoàn tất 100%!</span>
+              <span>{t('sidebar.completeAll')}</span>
             </p>
           )}
         </div>
@@ -196,7 +200,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
             className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <Edit2 size={14} />
-            <span>Chỉnh sửa hồ sơ cá nhân</span>
+            <span>{t('sidebar.editProfileBtn')}</span>
           </button>
         ) : (
           <Link
@@ -204,7 +208,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
             className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <Edit2 size={14} />
-            <span>Chỉnh sửa hồ sơ cá nhân</span>
+            <span>{t('sidebar.editProfileBtn')}</span>
           </Link>
         )}
       </div>
@@ -226,7 +230,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <User size={16} className={activeItem === 'profile' ? 'text-blue-600' : 'text-slate-400'} />
-              <span>Hồ sơ cá nhân</span>
+              <span>{t('sidebar.navProfile')}</span>
             </div>
             <ChevronRight size={14} className="text-slate-300" />
           </button>
@@ -243,7 +247,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <MapPin size={16} className={activeItem === 'address' ? 'text-blue-600' : 'text-slate-400'} />
-              <span>Sổ địa chỉ giao hàng</span>
+              <span>{t('sidebar.navAddress')}</span>
             </div>
             <ChevronRight size={14} className="text-slate-300" />
           </button>
@@ -260,7 +264,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <ShoppingBag size={16} className={activeItem === 'orders' ? 'text-blue-600' : 'text-slate-400'} />
-              <span>Đơn hàng của tôi</span>
+              <span>{t('sidebar.navOrders')}</span>
             </div>
             <ChevronRight size={14} className="text-slate-300" />
           </button>
@@ -277,7 +281,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <HeartPulse size={16} className={activeItem === 'medical-record' ? 'text-teal-600' : 'text-teal-600/70'} />
-              <span>Sổ sức khỏe / Hồ sơ bệnh án</span>
+              <span>{t('sidebar.navMedicalRecord')}</span>
             </div>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800 uppercase">
               AI Safe
@@ -296,10 +300,10 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <Award size={16} className={activeItem === 'loyalty' ? 'text-blue-600' : 'text-slate-400'} />
-              <span>Voucher và điểm thưởng</span>
+              <span>{t('sidebar.navLoyalty')}</span>
             </div>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 font-mono">
-              {(loyaltyPoints || 0).toLocaleString()}đ
+              {formatNumber(loyaltyPoints || 0, currentLng)}đ
             </span>
           </button>
 
@@ -315,7 +319,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
           >
             <div className="flex items-center gap-3">
               <Lock size={16} className={activeItem === 'security' ? 'text-blue-600' : 'text-slate-400'} />
-              <span>Bảo mật, đổi mật khẩu</span>
+              <span>{t('sidebar.navSecurity')}</span>
             </div>
             <ChevronRight size={14} className="text-slate-300" />
           </button>
@@ -329,7 +333,7 @@ export const CustomerAccountSidebar: React.FC<CustomerAccountSidebarProps> = ({
             className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
           >
             <LogOut size={16} />
-            <span>Đăng xuất tài khoản</span>
+            <span>{t('sidebar.logoutBtn')}</span>
           </button>
         </div>
       </div>

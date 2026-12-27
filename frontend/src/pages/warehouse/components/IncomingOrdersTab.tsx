@@ -162,8 +162,9 @@ export function IncomingOrdersTab({
     return Array.from({ length: n }, (_, i) => `${zone}${i + 1}`);
   };
 
-  const [inspectionData, setInspectionData] = useState<Record<string, { batchNo: string, expDate: string, actualQty: number | string, location: { zone: string, rack: string, shelf: number, bin: number, slotType?: 'MAIN' | 'RESERVE' } }>>({});
+  const [inspectionData, setInspectionData] = useState<Record<string, { batchNo: string, expDate: string, actualQty: number | string, location: { zone: string, rack: string, shelf: number, bin: number, slotType?: 'MAIN' | 'RESERVE' } | null }>>({});
   const [inspectionErrors, setInspectionErrors] = useState<Record<string, { batchNo?: string; expDate?: string; actualQty?: string; location?: string }>>({});
+  const [locationConflicts, setLocationConflicts] = useState<Record<string, string>>({});
   const [modalError, setModalError] = useState("");
   // Trạng thái đang tra cứu vị trí kho tự động khi mở modal
   const [isFillLocLoading, setIsFillLocLoading] = useState(false);
@@ -216,7 +217,7 @@ export function IncomingOrdersTab({
         batchNo: prev[mId]?.batchNo || "",
         expDate: prev[mId]?.expDate || "",
         actualQty: aiVisionResult.detectedCount,
-        location: prev[mId]?.location || { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' as const }
+        location: prev[mId]?.location || null
       }
     }));
     
@@ -276,7 +277,7 @@ export function IncomingOrdersTab({
               actualQty: qty,
               batchNo: it.batchNo || next[mId].batchNo,
               expDate: it.expDate || next[mId].expDate,
-              location: next[mId].location || { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' }
+              location: next[mId].location || null
             };
             updatedCount++;
           }
@@ -461,23 +462,28 @@ export function IncomingOrdersTab({
         batchNo: "",
         expDate: "",
         actualQty: "",
-        location: { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' as const }
+        location: null
       };
     });
     setInspectionData(initData);
     setInspectionErrors({});
+    setLocationConflicts({});
     setModalError("");
 
-    // Auto-fill vị trí kho hiện tại cho các mặt hàng còn cần nhập đợt này
+    // Tự động điền vị trí kho cho các mặt hàng còn cần nhập đợt này:
+    // - Nếu thuốc đã có ô MAIN quy hoạch riêng -> điền đúng ô MAIN đó.
+    // - Nếu thuốc chưa có vị trí riêng -> tự chọn các ô đang còn trống trên Kệ Dự Trữ (RESERVE), tuyệt đối không gán mặc định A-A1-T1-B1.
     const autoFillLocations = async () => {
-      setIsFillLocLoading(true); // Hiển thị loading khi đang tra cứu
+      setIsFillLocLoading(true);
       const updated: Record<string, any> = { ...initData };
+      const unmappedItems: Array<{ mId: string; medicineName: string }> = [];
+
       await Promise.allSettled(
         pendingPoItems.map(async (it: any) => {
           const mId = it.medicineId || it.id;
           const medicineName = it.medicineName || mId;
           try {
-            // Tra cứu vị trí: tìm theo mId trước (chính xác tuyệt đối 100%), nếu không ra mới tìm theo tên
+            // Tra cứu theo ID trước để đảm bảo chính xác tuyệt đối, sau đó mới tìm theo tên
             let hits: any[] = [];
             if (mId) {
               hits = await inventoryMapService.warehouseSearch(mId).catch(() => []);
@@ -486,37 +492,81 @@ export function IncomingOrdersTab({
               hits = await inventoryMapService.warehouseSearch(medicineName).catch(() => []);
             }
             if ((!Array.isArray(hits) || hits.length === 0) && medicineName) {
-              // Rút gọn tìm theo tên thuốc trước dấu ngoặc đơn (VD: "Siro Bisolvon Kids Boehringer")
               const cleanName = medicineName.split('(')[0].trim();
               if (cleanName && cleanName !== medicineName) {
                 hits = await inventoryMapService.warehouseSearch(cleanName).catch(() => []);
               }
             }
-            if (!Array.isArray(hits) || hits.length === 0) return;
 
-            // Chỉ auto-fill khi thuốc đã có vị trí MAIN cố định theo quy hoạch GSP (không tự điền vào RESERVE)
-            const targetHit = hits.find(
-              h => h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.unassigned && !h.isReserve
-            ) || hits.find(h => h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.isReserve);
+            // Chỉ khớp vị trí MAIN cố định nếu thuốc đã được quy hoạch ô MAIN riêng
+            const targetHit = Array.isArray(hits)
+              ? (
+                  hits.find(
+                    h => (!mId || !h._id || String(h._id) === String(mId)) &&
+                      h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.unassigned && !h.isReserve
+                  ) ||
+                  hits.find(
+                    h => h.location && h.location.zone && h.location.zone !== 'RESERVE' && !h.unassigned && !h.isReserve
+                  )
+                )
+              : null;
 
-            if (!targetHit?.location) return; // Chưa có kệ MAIN → giữ cấu hình mặc định hoặc để backend tự phân bổ ô trống GSP
+            if (!targetHit?.location) {
+              unmappedItems.push({ mId, medicineName });
+              return;
+            }
 
             const loc = {
-              zone: targetHit.location.zone || 'A',
-              rack: targetHit.location.rack || 'A1',
+              zone: targetHit.location.zone,
+              rack: targetHit.location.rack,
               shelf: Number(targetHit.location.shelf || 1),
               bin: Number(targetHit.location.bin || 1),
               slotType: 'MAIN' as const,
             };
             updated[mId] = { ...updated[mId], location: loc };
-            console.log(`📍 [Auto-fill thành công] ${medicineName} → Khu ${loc.zone} / Kệ ${loc.rack} / Tầng ${loc.shelf} / Thùng B${loc.bin}`);
+            console.log(`📍 [Auto-fill MAIN] ${medicineName} → Khu ${loc.zone} / Kệ ${loc.rack} / Tầng ${loc.shelf} / Thùng B${loc.bin}`);
           } catch (err) {
             console.warn(`[Auto-fill lỗi] Không thể tra cứu vị trí cho thuốc ${medicineName}:`, err);
+            unmappedItems.push({ mId, medicineName });
           }
         })
       );
+
+      // Các thuốc chưa có ô MAIN riêng -> chọn các ô đang còn trống trên Kệ Dự Trữ (RESERVE)
+      if (unmappedItems.length > 0) {
+        const reserveBatches = await inventoryMapService.getReserveBatches('CENTRAL_WH').catch(() => []);
+        const occupiedReserveKeys = new Set<string>(
+          (Array.isArray(reserveBatches) ? reserveBatches : [])
+            .filter((b: any) => Number(b?.stock || 0) > 0 && b?.location?.rack)
+            .map((b: any) => `${b.location.rack}:${Number(b.location.shelf || 1)}:${Number(b.location.bin || 1)}`)
+        );
+
+        const reserveRacks = ['RES4', 'RES3', 'RES2', 'RES1'];
+        const pickNextEmptyReserveBin = () => {
+          for (const rack of reserveRacks) {
+            for (let shelf = 1; shelf <= 4; shelf++) {
+              for (let bin = 1; bin <= 10; bin++) {
+                const key = `${rack}:${shelf}:${bin}`;
+                if (!occupiedReserveKeys.has(key)) {
+                  occupiedReserveKeys.add(key);
+                  return { zone: 'RESERVE', rack, shelf, bin, slotType: 'RESERVE' as const };
+                }
+              }
+            }
+          }
+          // Dự phòng khi cả 160 ô dự trữ đều đã có hàng
+          return { zone: 'RESERVE', rack: 'RES4', shelf: 1, bin: 1, slotType: 'RESERVE' as const };
+        };
+
+        for (const item of unmappedItems) {
+          const reserveLoc = pickNextEmptyReserveBin();
+          updated[item.mId] = { ...updated[item.mId], location: reserveLoc };
+          console.log(`📦 [Auto-fill RESERVE] ${item.medicineName} (chưa có ô chính) → Khu RESERVE / Kệ ${reserveLoc.rack} / Tầng ${reserveLoc.shelf} / Thùng B${reserveLoc.bin}`);
+        }
+      }
+
       setInspectionData({ ...updated });
-      setIsFillLocLoading(false); // Ẩn loading sau khi hoàn tất
+      setIsFillLocLoading(false);
       // Tự động kéo kết quả kiểm đếm Mobile đã gửi trước đó (nếu có)
       syncFromMobile(true);
     };
@@ -688,7 +738,9 @@ export function IncomingOrdersTab({
       }
 
       if (!data?.location?.zone || !data?.location?.rack || !data?.location?.shelf || !data?.location?.bin) {
-        errors.location = "Vui lòng chọn vị trí xếp hàng (Khu, Kệ, Tầng, Thùng).";
+        errors.location = "Vui lòng chọn vị trí xếp hàng (ô chính của thuốc hoặc ô trống ở Kệ Dự Trữ RESERVE).";
+      } else if (locationConflicts[mId]) {
+        errors.location = locationConflicts[mId];
       }
 
       if (Object.keys(errors).length > 0) fieldErrors[mId] = errors;
@@ -1416,8 +1468,20 @@ export function IncomingOrdersTab({
                             medicineId={mId}
                             medicineName={it.medicineName}
                             unit={it.unit || "Hộp"}
-                            value={inspectionData[mId]?.location || { zone: 'A', rack: 'A1', shelf: 1, bin: 1, slotType: 'MAIN' }}
+                            value={inspectionData[mId]?.location || null}
                             isLoading={isFillLocLoading}
+                            onConflictChange={(medKey, conflictMsg) => {
+                              setLocationConflicts(prev => {
+                                if (!conflictMsg && !(medKey in prev)) return prev;
+                                if (!conflictMsg) {
+                                  const next = { ...prev };
+                                  delete next[medKey];
+                                  return next;
+                                }
+                                if (prev[medKey] === conflictMsg) return prev;
+                                return { ...prev, [medKey]: conflictMsg };
+                              });
+                            }}
                             onChange={(loc) => {
                               setInspectionData(prev => ({
                                 ...prev,
@@ -1425,7 +1489,7 @@ export function IncomingOrdersTab({
                               }));
                               setInspectionErrors(prev => ({ ...prev, [mId]: { ...prev[mId], location: undefined } }));
                             }}
-                            error={inspectionErrors[mId]?.location}
+                            error={inspectionErrors[mId]?.location || locationConflicts[mId]}
                           />
                         )}
                         {isLockedGrn && (it as any).location && (
@@ -1470,7 +1534,7 @@ export function IncomingOrdersTab({
                   {!isLockedGrn && (
                     <button
                       onClick={() => handleReceiveAndInspect(selectedPo._id)}
-                      disabled={actionLoading}
+                      disabled={actionLoading || isFillLocLoading}
                       className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5"
                     >
                       {actionLoading ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}

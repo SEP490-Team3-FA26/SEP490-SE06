@@ -6,8 +6,9 @@ interface BinLocationPickerProps {
   medicineId: string;
   medicineName?: string;
   unit?: string;
-  value: { zone: string; rack: string; shelf: number; bin: number; slotType?: 'MAIN' | 'RESERVE' };
+  value: { zone: string; rack: string; shelf: number; bin: number; slotType?: 'MAIN' | 'RESERVE' } | null;
   onChange: (loc: { zone: string; rack: string; shelf: number; bin: number; slotType: 'MAIN' | 'RESERVE' }) => void;
+  onConflictChange?: (medicineId: string, conflictMessage?: string) => void;
   error?: string;
   isLoading?: boolean;
 }
@@ -40,6 +41,7 @@ export function BinLocationPicker({
   unit = "Hộp",
   value,
   onChange,
+  onConflictChange,
   error,
   isLoading = false,
 }: BinLocationPickerProps) {
@@ -55,14 +57,21 @@ export function BinLocationPicker({
   } | null>(null);
   const [checking, setChecking] = useState(false);
 
-  const zone = value?.zone || 'A';
-  const rack = value?.rack || (zone === 'RESERVE' ? 'RES1' : 'A1');
+  const hasValue = Boolean(value?.zone && value?.rack);
+  const zone = value?.zone || 'RESERVE';
+  const rack = value?.rack || (zone === 'RESERVE' ? 'RES4' : `${zone}1`);
   const shelf = Number(value?.shelf || 1);
   const bin = Number(value?.bin || 1);
   const isReserve = zone === 'RESERVE';
 
-  // Kiểm tra thông tin thùng khi vị trí thay đổi
+  // Kiểm tra thông tin thùng khi vị trí thay đổi (chỉ gọi API khi đã có vị trí xác định)
   useEffect(() => {
+    if (!hasValue || isLoading) {
+      setExistingBinInfo(null);
+      onConflictChange?.(medicineId, undefined);
+      return;
+    }
+
     let active = true;
     setChecking(true);
     inventoryMapService.getBinDetail(zone, rack, shelf, bin)
@@ -70,14 +79,17 @@ export function BinLocationPicker({
         if (!active) return;
         const mainBatches = data?.mainBatches || [];
         const oldStock = data?.totalMainStock || mainBatches.reduce((s: number, b: any) => s + (b.stock || 0), 0);
-        if (mainBatches.length > 0 && oldStock > 0) {
+        const ownerMedId = data?.location?.medicineId || data?.medicine?._id || mainBatches[0]?.medicineId;
+        const ownerMedName = data?.medicine?.name || data?.location?.medicineName || mainBatches[0]?.medicineName;
+        const hasPlannedOwner = Boolean(ownerMedId) && !isReserve;
+        if ((mainBatches.length > 0 && oldStock > 0) || hasPlannedOwner) {
           setExistingBinInfo({
-            hasOldBatch: true,
+            hasOldBatch: mainBatches.length > 0 && oldStock > 0,
             oldBatchCount: mainBatches.length,
             oldStock,
             nearestExp: mainBatches[0]?.expDate ? new Date(mainBatches[0].expDate).toLocaleDateString('vi-VN') : undefined,
-            medicineId: data?.location?.medicineId || data?.medicine?._id || mainBatches[0]?.medicineId,
-            medicineName: data?.medicine?.name || data?.location?.medicineName || mainBatches[0]?.medicineName,
+            medicineId: ownerMedId,
+            medicineName: ownerMedName,
             unit: data?.medicine?.unit || data?.location?.unit || mainBatches[0]?.unit,
             maxCapacity: data?.location?.maxCapacity || 200,
           });
@@ -93,7 +105,7 @@ export function BinLocationPicker({
       });
 
     return () => { active = false; };
-  }, [zone, rack, shelf, bin]);
+  }, [hasValue, isLoading, zone, rack, shelf, bin, isReserve, medicineId]);
 
   const handleZoneChange = (newZone: string) => {
     const isRes = newZone === 'RESERVE';
@@ -102,24 +114,40 @@ export function BinLocationPicker({
   };
 
   const handleRackChange = (newRack: string) => {
-    onChange({ ...value, rack: newRack, slotType: isReserve ? 'RESERVE' : 'MAIN' });
+    onChange({ zone, rack: newRack, shelf, bin, slotType: isReserve ? 'RESERVE' : 'MAIN' });
   };
 
   const handleShelfChange = (newShelf: number) => {
-    onChange({ ...value, shelf: newShelf, slotType: isReserve ? 'RESERVE' : 'MAIN' });
+    onChange({ zone, rack, shelf: newShelf, bin, slotType: isReserve ? 'RESERVE' : 'MAIN' });
   };
 
   const handleBinChange = (newBin: number) => {
-    onChange({ ...value, bin: newBin, slotType: isReserve ? 'RESERVE' : 'MAIN' });
+    onChange({ zone, rack, shelf, bin: newBin, slotType: isReserve ? 'RESERVE' : 'MAIN' });
   };
 
   // Xác định thuốc trong thùng có đúng là thuốc đang kiểm đếm hay không
-  const isAutoLocated = (zone !== 'A' || rack !== 'A1' || shelf !== 1 || bin !== 1) || isReserve;
+  const isAutoLocated = hasValue;
   const displayUnit = existingBinInfo?.unit || unit;
   const isSameMedicine = existingBinInfo && (
     (existingBinInfo.medicineId && String(existingBinInfo.medicineId) === String(medicineId)) ||
     (existingBinInfo.medicineName && medicineName && existingBinInfo.medicineName.trim().toLowerCase() === medicineName.trim().toLowerCase())
   );
+  const hasOtherMedicineConflict = Boolean(
+    hasValue && !isReserve && existingBinInfo?.medicineId && !isSameMedicine
+  );
+
+  // Báo lỗi xung đột về form cha để chặn submit nhầm vào ô Kệ chính của thuốc khác
+  useEffect(() => {
+    if (!hasValue || isLoading) return;
+    if (hasOtherMedicineConflict) {
+      onConflictChange?.(
+        medicineId,
+        `Thùng ${rack}-T${shelf}-B${bin} đã thuộc về "${existingBinInfo?.medicineName || 'thuốc khác'}". Vui lòng chọn ô trống ở Khu Dự Trữ (RESERVE)!`
+      );
+    } else {
+      onConflictChange?.(medicineId, undefined);
+    }
+  }, [hasValue, isLoading, hasOtherMedicineConflict, rack, shelf, bin, medicineId, existingBinInfo?.medicineName]);
 
   return (
     <div className="mt-2 pt-2 border-t border-slate-200">
@@ -215,25 +243,25 @@ export function BinLocationPicker({
       )}
 
       {/* Cảnh báo hoặc xác nhận ô thùng dựa trên tính nhất quán thuốc */}
-      {!isLoading && (
+      {!isLoading && hasValue && (
         isReserve ? (
-          // KHU DỰ TRỮ: Hiển thị trạng thái xác nhận chuẩn FEFO lưu kho dự trữ
+          // KHU DỰ TRỮ: Hiển thị trạng thái xác nhận lưu ô trống Kệ Dự Trữ FEFO
           <div className="mt-2 p-2 rounded-lg bg-indigo-50 border border-indigo-300 flex items-start gap-2 text-xs text-indigo-900 animate-fadeIn">
             <CheckCircle2 size={15} className="text-indigo-600 mt-0.5 shrink-0" />
             <div className="flex-1">
               <span className="font-bold">📦 Ô Kệ Dự Trữ FEFO: Thùng {rack}-T{shelf}-B{bin} (Khu Dự Trữ RESERVE)</span>
               <p className="text-[11px] text-indigo-700 mt-0.5 leading-snug">
-                Thuốc đang được phân bổ tại Khu Kệ Dự Trữ {rack}. Lô nhập mới sẽ được xếp vào ô thùng này và sẵn sàng điều chuyển bổ sung lên kệ chính khi hết hàng.
+                Thuốc được xếp vào ô trống trên Khu Kệ Dự Trữ {rack} (dành cho thuốc chưa quy hoạch ô chính hoặc hàng dự phòng FEFO), sẵn sàng dời lên kệ chính khi quy hoạch.
               </p>
             </div>
           </div>
-        ) : existingBinInfo?.hasOldBatch ? (
+        ) : existingBinInfo?.hasOldBatch || hasOtherMedicineConflict ? (
           isSameMedicine ? (
             // ĐÚNG THUỐC: Hiển thị trạng thái xác nhận chuẩn FEFO
             <div className="mt-2 p-2 rounded-lg bg-sky-50 border border-sky-300 flex items-start gap-2 text-xs text-sky-900 animate-fadeIn">
               <CheckCircle2 size={15} className="text-sky-600 mt-0.5 shrink-0" />
               <div className="flex-1">
-                <span className="font-bold">📦 Ô thùng chuẩn của thuốc: Hiện có {existingBinInfo.oldStock} {displayUnit} ({existingBinInfo.oldBatchCount} lô cũ, cận date nhất: {existingBinInfo.nearestExp})</span>
+                <span className="font-bold">📦 Ô thùng chuẩn của thuốc: Hiện có {existingBinInfo?.oldStock || 0} {displayUnit} ({existingBinInfo?.oldBatchCount || 0} lô cũ, cận date nhất: {existingBinInfo?.nearestExp})</span>
                 <p className="text-[11px] text-sky-700 mt-0.5 leading-snug">
                   Lô mới sẽ được xếp vào cùng ô thùng này. Khi xuất kho, hệ thống tự động ưu tiên xuất các lô cũ theo chuẩn FEFO.
                 </p>
@@ -244,9 +272,9 @@ export function BinLocationPicker({
             <div className="mt-2 p-2 rounded-lg bg-amber-50 border border-amber-300 flex items-start gap-2 text-xs text-amber-900 animate-fadeIn">
               <AlertCircle size={15} className="text-amber-600 mt-0.5 shrink-0" />
               <div className="flex-1">
-                <span className="font-bold">⚠️ Chú ý: Thùng {rack}-T{shelf}-B{bin} đang chứa thuốc khác: {existingBinInfo.medicineName || 'Thuốc khác'} ({existingBinInfo.oldStock} {displayUnit})!</span>
+                <span className="font-bold">⚠️ Chú ý: Thùng {rack}-T{shelf}-B{bin} đã thuộc về thuốc khác: {existingBinInfo?.medicineName || 'Thuốc khác'}{existingBinInfo?.oldStock ? ` (${existingBinInfo.oldStock} ${displayUnit})` : ' (đã quy hoạch)'}!</span>
                 <p className="text-[11px] text-amber-700 mt-0.5 leading-snug">
-                  Theo chuẩn GSP, mỗi ô Thùng chỉ chứa 1 loại thuốc. Vui lòng chọn đúng ô thùng đã quy hoạch của thuốc hoặc chọn ô trống.
+                  Theo chuẩn GSP, mỗi ô Thùng trên kệ chính chỉ dành cho 1 loại thuốc. Vui lòng chọn đúng ô của thuốc hoặc xếp vào Khu Dự Trữ (RESERVE).
                 </p>
               </div>
             </div>

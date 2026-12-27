@@ -14,12 +14,15 @@ import { Loader2, Heart,
   ExternalLink, } from 'lucide-react';
 import { useWishlist } from '../../hooks/useWishlist';
 import { cartService } from '../../services/sales/cart.service';
+import { useTranslation } from 'react-i18next';
+import { formatVND } from '../../i18n/format';
 
 /**
  * Trang giao diện Danh sách sản phẩm yêu thích (Wishlist) dành cho Khách hàng (UC-96)
  * Tuân thủ quy chuẩn thiết kế y tế hiện đại, responsive, hỗ trợ Optimistic UI và thêm nhanh vào giỏ hàng
  */
 export function CustomerWishlist() {
+  const { t, i18n } = useTranslation('wishlist');
   const navigate = useNavigate();
   const { items, loading, removeFromWishlist, clearWishlist, totalCount } = useWishlist();
 
@@ -97,14 +100,14 @@ export function CustomerWishlist() {
       await cartService.addProduct(item, 1);
 
       setAddedIds((prev) => ({ ...prev, [medId]: true }));
-      showToast(`Đã thêm "${item.name}" vào giỏ hàng!`);
+      showToast(t('toast.addedToCart', { name: item.name }));
 
       setTimeout(() => {
         setAddedIds((prev) => ({ ...prev, [medId]: false }));
       }, 2000);
     } catch (err: any) {
       console.error('Lỗi khi thêm vào giỏ hàng:', err);
-      showToast('Không thể thêm sản phẩm vào giỏ hàng');
+      showToast(t('toast.addToCartError'));
     } finally {
       setAddingIds((prev) => ({ ...prev, [medId]: false }));
     }
@@ -114,7 +117,7 @@ export function CustomerWishlist() {
   const handleRemove = async (medicineId: string, medicineName: string) => {
     const res = await removeFromWishlist(medicineId);
     if (res.success) {
-      showToast(`Đã xóa "${medicineName}" khỏi yêu thích`);
+      showToast(t('toast.removed', { name: medicineName }));
     }
   };
 
@@ -122,7 +125,7 @@ export function CustomerWishlist() {
   const handleConfirmClear = async () => {
     await clearWishlist();
     setShowClearModal(false);
-    showToast('Đã làm trống toàn bộ danh sách yêu thích');
+    showToast(t('toast.cleared'));
   };
 
   return (
@@ -140,14 +143,14 @@ export function CustomerWishlist() {
       {/* ========================================================================= */}
       <nav className="flex items-center gap-2 text-xs font-semibold text-slate-500">
         <Link to="/" className="text-[#0057cd] hover:underline">
-          Trang chủ
+          {t('home')}
         </Link>
         <span className="text-slate-300">/</span>
         <Link to="/customer/shop" className="text-[#0057cd] hover:underline">
-          Cửa hàng thuốc
+          {t('shop')}
         </Link>
         <span className="text-slate-300">/</span>
-        <span className="text-slate-800 font-bold">Sản phẩm yêu thích</span>
+        <span className="text-slate-800 font-bold">{t('breadcrumb')}</span>
       </nav>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-rose-500/10 via-pink-500/5 to-transparent p-6 rounded-3xl border border-rose-100">
@@ -158,14 +161,14 @@ export function CustomerWishlist() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                Danh Sách Yêu Thích
+                {t('title')}
               </h1>
               <span className="px-3 py-1 bg-rose-500 text-white text-xs font-extrabold rounded-full shadow-xs">
-                {totalCount} sản phẩm
+                {t('count', { count: totalCount })}
               </span>
             </div>
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
-              Lưu giữ các sản phẩm dược phẩm bạn quan tâm để dễ dàng theo dõi giá và đặt hàng
+              {t('subtitle')}
             </p>
           </div>
         </div>
@@ -176,7 +179,7 @@ export function CustomerWishlist() {
             className="px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-all flex items-center gap-2 shadow-xs cursor-pointer"
           >
             <ArrowLeft size={16} />
-            Tiếp tục mua sắm
+            {t('continueShopping')}
           </Link>
           {totalCount > 0 && (
             <button
@@ -184,7 +187,7 @@ export function CustomerWishlist() {
               className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
             >
               <Trash2 size={16} />
-              Dọn sạch
+              {t('clearAll')}
             </button>
           )}
         </div>
@@ -200,7 +203,7 @@ export function CustomerWishlist() {
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
             <input
               type="text"
-              placeholder="Tìm theo tên thuốc, hoạt chất..."
+              placeholder={t('searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition-all"
@@ -215,7 +218,7 @@ export function CustomerWishlist() {
                 onChange={(e) => setSelectedCategory(e.target.value)}
                 className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer"
               >
-                <option value="ALL">Tất cả danh mục</option>
+                <option value="ALL">{t('allCategories')}</option>
                 {categories.map((c) => (
                   <option key={c} value={c}>
                     {c}
@@ -225,7 +228,7 @@ export function CustomerWishlist() {
             )}
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="text-slate-400 text-xs font-semibold hidden sm:inline">Sắp xếp:</span>
+              <span className="text-slate-400 text-xs font-semibold hidden sm:inline">{t('sortLabel')}</span>
               <button
                 onClick={() => setSortBy('newest')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -234,7 +237,7 @@ export function CustomerWishlist() {
                     : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Mới nhất
+                {t('sortNewest')}
               </button>
               <button
                 onClick={() => setSortBy('price-asc')}
@@ -244,7 +247,7 @@ export function CustomerWishlist() {
                     : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Giá thấp
+                {t('sortPriceAsc')}
               </button>
               <button
                 onClick={() => setSortBy('price-desc')}
@@ -254,7 +257,7 @@ export function CustomerWishlist() {
                     : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Giá cao
+                {t('sortPriceDesc')}
               </button>
             </div>
           </div>
@@ -268,7 +271,7 @@ export function CustomerWishlist() {
         <div className="flex flex-col items-center justify-center py-32 gap-3">
           <Loader2 size={44} className="animate-spin text-emerald-600" />
           <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-            Đang tải danh sách yêu thích...
+            {t('loading')}
           </span>
         </div>
       ) : totalCount === 0 ? (
@@ -278,25 +281,25 @@ export function CustomerWishlist() {
             <Heart size={44} className="stroke-[1.5]" />
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
-            Danh sách yêu thích của bạn đang trống
+            {t('emptyTitle')}
           </h2>
           <p className="text-slate-500 text-sm max-w-md mt-2 leading-relaxed">
-            Hãy khám phá các danh mục dược phẩm và nhấn vào biểu tượng trái tim để lưu lại những sản phẩm bạn quan tâm nhé!
+            {t('emptyDesc')}
           </p>
           <Link
             to="/customer/shop"
             className="mt-6 px-6 py-3 bg-[#0057cd] hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-blue-200 transition-all flex items-center gap-2 cursor-pointer"
           >
             <Sparkles size={18} />
-            Khám phá cửa hàng thuốc ngay
+            {t('exploreShop')}
           </Link>
         </div>
       ) : filteredItems.length === 0 ? (
         /* Không tìm thấy kết quả phù hợp với bộ lọc */
         <div className="flex flex-col items-center justify-center py-16 px-4 bg-white rounded-3xl border border-slate-200 text-center">
           <PackageOpen size={40} className="text-slate-300 mb-3" />
-          <h3 className="text-base font-bold text-slate-700">Không tìm thấy sản phẩm phù hợp</h3>
-          <p className="text-slate-400 text-xs mt-1">Vui lòng thử tìm với từ khóa khác hoặc xóa bộ lọc.</p>
+          <h3 className="text-base font-bold text-slate-700">{t('noMatchTitle')}</h3>
+          <p className="text-slate-400 text-xs mt-1">{t('noMatchDesc')}</p>
           <button
             onClick={() => {
               setSearchQuery('');
@@ -304,7 +307,7 @@ export function CustomerWishlist() {
             }}
             className="mt-4 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
           >
-            Xóa bộ lọc
+            {t('clearFilters')}
           </button>
         </div>
       ) : (
@@ -343,7 +346,7 @@ export function CustomerWishlist() {
                   <button
                     onClick={() => handleRemove(medId, item.name)}
                     className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-xs text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center shadow-xs transition-all cursor-pointer"
-                    title="Xóa khỏi danh sách yêu thích"
+                    title={t('removeTitle')}
                   >
                     <Trash2 size={16} />
                   </button>
@@ -359,7 +362,7 @@ export function CustomerWishlist() {
                   {isOutOfStock && (
                     <div className="absolute inset-0 bg-white/70 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
                       <span className="px-3 py-1 bg-slate-800 text-white text-[10px] font-black rounded-full uppercase tracking-wider">
-                        Hết hàng
+                        {t('outOfStock')}
                       </span>
                     </div>
                   )}
@@ -378,13 +381,13 @@ export function CustomerWishlist() {
                     {/* Hoạt chất chính */}
                     {item.active_ingredient && (
                       <p className="text-[11px] text-slate-500 font-medium truncate" title={item.active_ingredient}>
-                        Hoạt chất: <span className="text-slate-700">{item.active_ingredient}</span>
+                        {t('activeIngredient')} <span className="text-slate-700">{item.active_ingredient}</span>
                       </p>
                     )}
 
                     {/* Đơn vị tính */}
                     <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                      <span>Đơn vị: {item.unit || 'Hộp'}</span>
+                      <span>{t('unitLabel', { unit: item.unit || t('defaultUnit') })}</span>
                       {item.dosage_form && <span>• {item.dosage_form}</span>}
                     </div>
                   </div>
@@ -393,9 +396,9 @@ export function CustomerWishlist() {
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                     <div>
                       <span className="text-base font-black text-rose-600">
-                        {(item.price || 0).toLocaleString('vi-VN')}₫
+                        {formatVND(item.price || 0, i18n.resolvedLanguage)}
                       </span>
-                      <span className="text-[10px] text-slate-400 block font-semibold">/ {item.unit || 'Hộp'}</span>
+                      <span className="text-[10px] text-slate-400 block font-semibold">/ {item.unit || t('defaultUnit')}</span>
                     </div>
 
                     <button
@@ -415,12 +418,12 @@ export function CustomerWishlist() {
                       ) : isAdded ? (
                         <>
                           <CheckCircle2 size={14} />
-                          Đã thêm
+                          {t('added')}
                         </>
                       ) : (
                         <>
                           <ShoppingCart size={14} />
-                          Thêm giỏ
+                          {t('addToCart')}
                         </>
                       )}
                     </button>
@@ -441,22 +444,22 @@ export function CustomerWishlist() {
             <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mb-4">
               <AlertCircle size={24} />
             </div>
-            <h3 className="text-lg font-black text-slate-900">Làm trống danh sách yêu thích?</h3>
+            <h3 className="text-lg font-black text-slate-900">{t('confirmClearTitle')}</h3>
             <p className="text-slate-500 text-xs sm:text-sm mt-2 leading-relaxed">
-              Bạn có chắc chắn muốn xóa toàn bộ {totalCount} sản phẩm khỏi danh sách yêu thích không? Thao tác này không thể hoàn tác.
+              {t('confirmClearDesc', { count: totalCount })}
             </p>
             <div className="flex items-center justify-end gap-3 mt-6">
               <button
                 onClick={() => setShowClearModal(false)}
                 className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-all cursor-pointer"
               >
-                Hủy bỏ
+                {t('cancel')}
               </button>
               <button
                 onClick={handleConfirmClear}
                 className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all shadow-md shadow-rose-200 cursor-pointer"
               >
-                Xác nhận xóa hết
+                {t('confirmClearBtn')}
               </button>
             </div>
           </div>

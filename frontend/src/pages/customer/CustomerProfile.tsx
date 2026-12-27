@@ -37,6 +37,9 @@ import { userService } from '../../services/auth/user.service';
 import { customerService, CustomerClinicalSafety } from '../../services/sales/customer.service';
 import { notifyAuthTokenChanged } from '../../utils/authEvents';
 import { CustomerAccountSidebar, AccountSidebarItem } from '../../components/customer/CustomerAccountSidebar';
+import { useTranslation } from 'react-i18next';
+import { formatNumber, formatVND } from '../../i18n/format';
+import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 
 interface LoyaltyData {
   userId?: string;
@@ -62,6 +65,7 @@ type TabType = 'profile' | 'address' | 'loyalty' | 'security';
  * 4. Cải thiện UI/UX, dữ liệu thực tế cho sửa hồ sơ, địa chỉ và đổi mật khẩu.
  */
 export function CustomerProfile() {
+  const { t, i18n } = useTranslation('account');
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -232,7 +236,7 @@ export function CustomerProfile() {
     setEditSuccess('');
 
     if (!editFullName.trim()) {
-      setEditError('Họ và tên không được để trống.');
+      setEditError(t('profile.editNameRequired'));
       return;
     }
 
@@ -244,14 +248,14 @@ export function CustomerProfile() {
         address: editAddress.trim(),
       });
 
-      setEditSuccess('Cập nhật hồ sơ thành công!');
+      setEditSuccess(t('profile.editSuccess'));
       window.dispatchEvent(new Event('loyaltyUpdated'));
       await fetchProfileData();
       setTimeout(() => {
         setIsEditModalOpen(false);
       }, 1000);
     } catch (error: any) {
-      setEditError(error.response?.data?.message || error.message || 'Không thể lưu hồ sơ.');
+      setEditError(getLocalizedErrorMessage(error, 'account:profile.editError'));
     } finally {
       setIsSavingProfile(false);
     }
@@ -264,7 +268,7 @@ export function CustomerProfile() {
     setAddressSuccess('');
 
     if (!addressInput.trim()) {
-      setAddressError('Vui lòng nhập địa chỉ cụ thể (Số nhà, tên đường, phường/xã, quận/huyện).');
+      setAddressError(t('profile.addressRequired'));
       return;
     }
 
@@ -276,11 +280,11 @@ export function CustomerProfile() {
         address: addressInput.trim(),
       });
 
-      setAddressSuccess('Đã lưu địa chỉ nhận hàng mặc định thành công!');
+      setAddressSuccess(t('profile.addressSaved'));
       setUser((prev) => ({ ...prev, address: addressInput.trim() }));
       setTimeout(() => setAddressSuccess(''), 3500);
     } catch (error: any) {
-      setAddressError(error.response?.data?.message || error.message || 'Lỗi khi cập nhật địa chỉ.');
+      setAddressError(getLocalizedErrorMessage(error, 'account:profile.addressSaveError'));
     } finally {
       setIsSavingAddress(false);
     }
@@ -293,18 +297,18 @@ export function CustomerProfile() {
     setPasswordSuccess('');
 
     if (newPassword.length < 6) {
-      setPasswordError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      setPasswordError(t('profile.passwordTooShort'));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('Mật khẩu xác nhận không khớp với mật khẩu mới.');
+      setPasswordError(t('profile.passwordMismatch'));
       return;
     }
 
     setIsChangingPassword(true);
     try {
       await authService.changePassword(oldPassword, newPassword);
-      setPasswordSuccess('Đổi mật khẩu thành công! Bạn sẽ được đăng xuất sau 2 giây...');
+      setPasswordSuccess(t('profile.passwordSuccess'));
 
       setTimeout(() => {
         localStorage.removeItem('token');
@@ -313,7 +317,7 @@ export function CustomerProfile() {
         navigate('/auth/login');
       }, 2000);
     } catch (error: any) {
-      setPasswordError(error.response?.data?.message || error.message || 'Mật khẩu cũ không chính xác.');
+      setPasswordError(getLocalizedErrorMessage(error, 'account:profile.passwordWrong'));
     } finally {
       setIsChangingPassword(false);
     }
@@ -333,13 +337,13 @@ export function CustomerProfile() {
     if (user.fullName && user.fullName !== 'Người dùng') {
       score += 25;
     } else {
-      missing.push('Họ và tên');
+      missing.push(t('profile.missingName'));
     }
 
     if (user.phone && user.phone !== 'Chưa cập nhật') {
       score += 25;
     } else {
-      missing.push('Số điện thoại');
+      missing.push(t('profile.missingPhone'));
     }
 
     if (user.email) {
@@ -351,13 +355,13 @@ export function CustomerProfile() {
     if (user.address && user.address !== 'Chưa cập nhật') {
       score += 15;
     } else {
-      missing.push('Địa chỉ nhận hàng');
+      missing.push(t('profile.missingAddress'));
     }
 
     if (clinical?.hasCompletedHealthOnboarding) {
       score += 15;
     } else {
-      missing.push('Sổ sức khỏe số');
+      missing.push(t('profile.missingHealthRecord'));
     }
 
     return { percentage: Math.min(100, score), missing };
@@ -374,7 +378,7 @@ export function CustomerProfile() {
 
   if (accPts >= 10000) {
     currentTierName = 'Diamond';
-    nextTierName = 'Tối Đa (Max)';
+    nextTierName = t('profile.maxTier');
     tierProgress = 100;
     pointsNeeded = 0;
   } else if (accPts >= 5000) {
@@ -398,31 +402,31 @@ export function CustomerProfile() {
   const vouchers = [
     {
       code: 'CSKH5K',
-      title: 'Voucher Tri Ân Đánh Giá CSKH',
-      discount: '5.000đ',
-      minOrder: '50.000đ',
-      desc: 'Áp dụng cho mọi đơn hàng khi mua thuốc tại quầy hoặc online.',
-      badge: 'Đặc Quyền Đánh Giá',
+      title: t('profile.vouchers.v1Title'),
+      discount: formatVND(5000, i18n.resolvedLanguage),
+      minOrder: formatVND(50000, i18n.resolvedLanguage),
+      desc: t('profile.vouchers.v1Desc'),
+      badge: t('profile.vouchers.v1Badge'),
       badgeColor: 'bg-sky-500 text-white',
       expiry: '31/12/2026',
     },
     {
       code: 'FREESHIP50K',
-      title: 'Miễn Phí Giao Thuốc Tận Nơi',
-      discount: '100% Phí Ship',
-      minOrder: '150.000đ',
-      desc: 'Áp dụng giao thuốc tận nơi trong bán kính 10km.',
-      badge: 'Freeship Hỏa Tốc',
+      title: t('profile.vouchers.v2Title'),
+      discount: t('profile.vouchers.v2Discount'),
+      minOrder: formatVND(150000, i18n.resolvedLanguage),
+      desc: t('profile.vouchers.v2Desc'),
+      badge: t('profile.vouchers.v2Badge'),
       badgeColor: 'bg-blue-600 text-white',
       expiry: '31/12/2026',
     },
     {
       code: 'VIPMEMBER',
-      title: 'Ưu Đãi Đặc Quyền Hội Viên',
-      discount: '10.000đ',
-      minOrder: '200.000đ',
-      desc: 'Chiết khấu trực tiếp dành riêng cho khách hàng thân thiết.',
-      badge: 'Hội Viên Thân Thiết',
+      title: t('profile.vouchers.v3Title'),
+      discount: formatVND(10000, i18n.resolvedLanguage),
+      minOrder: formatVND(200000, i18n.resolvedLanguage),
+      desc: t('profile.vouchers.v3Desc'),
+      badge: t('profile.vouchers.v3Badge'),
       badgeColor: 'bg-amber-600 text-white',
       expiry: '31/12/2026',
     },
@@ -432,7 +436,7 @@ export function CustomerProfile() {
     return (
       <div className="max-w-6xl mx-auto w-full py-16 px-4 flex flex-col items-center justify-center text-slate-500">
         <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-sm font-bold">Đang tải thông tin tài khoản...</p>
+        <p className="text-sm font-bold">{t('profile.loading')}</p>
       </div>
     );
   }
@@ -446,13 +450,13 @@ export function CustomerProfile() {
         <div>
           <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold mb-1">
             <Link to="/" className="hover:text-blue-600 transition-colors">
-              Trang chủ
+              {t('profile.home')}
             </Link>
             <span>/</span>
-            <span className="text-slate-800 font-bold">Tài khoản của tôi</span>
+            <span className="text-slate-800 font-bold">{t('profile.breadcrumb')}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-            Quản Lý Tài Khoản Khách Hàng
+            {t('profile.pageTitle')}
           </h1>
         </div>
 
@@ -462,7 +466,7 @@ export function CustomerProfile() {
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-50 border border-teal-200 hover:bg-teal-100 text-teal-800 text-xs font-black transition-all shadow-sm self-start sm:self-auto cursor-pointer"
         >
           <HeartPulse size={16} className="text-teal-600" />
-          <span>Sổ Sức Khỏe Số & QR Code</span>
+          <span>{t('profile.passportBtn')}</span>
           <ExternalLink size={13} className="text-teal-500" />
         </Link>
       </div>
@@ -494,10 +498,10 @@ export function CustomerProfile() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                   <div>
                     <h3 className="text-base font-black text-slate-900">
-                      Thông Tin Cá Nhân Cơ Bản
+                      {t('profile.personalTitle')}
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Dữ liệu định danh tài khoản và nhận diện thành viên tại quầy thuốc ABC
+                      {t('profile.personalSubtitle')}
                     </p>
                   </div>
                   <button
@@ -505,36 +509,36 @@ export function CustomerProfile() {
                     onClick={handleOpenEditModal}
                     className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                   >
-                    <span>Chỉnh sửa</span>
+                    <span>{t('profile.editBtn')}</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-                    <span className="font-semibold text-slate-400 block">Họ và tên</span>
+                    <span className="font-semibold text-slate-400 block">{t('profile.fullNameLabel')}</span>
                     <strong className="text-slate-900 text-sm font-black block">
-                      {user.fullName}
+                      {user.fullName === 'Người dùng' ? t('profile.defaultName') : user.fullName}
                     </strong>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-                    <span className="font-semibold text-slate-400 block">Số điện thoại liên hệ</span>
+                    <span className="font-semibold text-slate-400 block">{t('profile.phoneLabel')}</span>
                     <strong className="text-slate-900 text-sm font-black block font-mono">
-                      {user.phone}
+                      {user.phone === 'Chưa cập nhật' ? t('profile.notUpdated') : user.phone}
                     </strong>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-                    <span className="font-semibold text-slate-400 block">Địa chỉ Email</span>
+                    <span className="font-semibold text-slate-400 block">{t('profile.emailLabel')}</span>
                     <strong className="text-slate-900 text-sm font-black block">
-                      {user.email || 'Chưa cập nhật'}
+                      {user.email || t('profile.notUpdated')}
                     </strong>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-                    <span className="font-semibold text-slate-400 block">Địa chỉ nhận hàng</span>
+                    <span className="font-semibold text-slate-400 block">{t('profile.addressLabel')}</span>
                     <strong className="text-slate-900 text-sm font-black block truncate">
-                      {user.address || 'Chưa thiết lập địa chỉ'}
+                      {user.address || t('profile.addressUnset')}
                     </strong>
                   </div>
                 </div>
@@ -548,13 +552,13 @@ export function CustomerProfile() {
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-teal-950 flex items-center gap-2">
-                      <span>Sổ Sức Khỏe Số (Digital Health Passport)</span>
+                      <span>{t('profile.passportCardTitle')}</span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-100 text-sky-800">
-                        {clinical?.hasCompletedHealthOnboarding ? 'Đã kích hoạt' : 'Chưa thiết lập'}
+                        {clinical?.hasCompletedHealthOnboarding ? t('profile.passportActive') : t('profile.passportUnset')}
                       </span>
                     </h4>
                     <p className="text-xs text-teal-700 mt-1 max-w-md">
-                      Bảo vệ bạn trước nguy cơ dị ứng thuốc và chống chỉ định qua AI mỗi khi mua thuốc tại mọi chi nhánh.
+                      {t('profile.passportCardDesc')}
                     </p>
                   </div>
                 </div>
@@ -563,7 +567,7 @@ export function CustomerProfile() {
                   to="/customer/medical-record"
                   className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-black shadow-sm flex items-center gap-1.5 transition-all shrink-0 cursor-pointer"
                 >
-                  <span>Xem hồ sơ y tế & QR</span>
+                  <span>{t('profile.viewPassportBtn')}</span>
                   <ArrowRight size={13} />
                 </Link>
               </div>
@@ -576,10 +580,10 @@ export function CustomerProfile() {
               <div className="border-b border-slate-100 pb-4">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <MapPin className="text-blue-600" size={18} />
-                  <span>Sổ Địa Chỉ Giao Hàng</span>
+                  <span>{t('profile.addressTitle')}</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Địa chỉ này sẽ được tự động điền khi bạn đặt thuốc giao tận nhà
+                  {t('profile.addressSubtitle')}
                 </p>
               </div>
 
@@ -599,17 +603,17 @@ export function CustomerProfile() {
               <form onSubmit={handleSaveAddress} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Địa chỉ nhận hàng mặc định:
+                    {t('profile.defaultAddressLabel')}
                   </label>
                   <textarea
                     rows={3}
                     value={addressInput}
                     onChange={(e) => setAddressInput(e.target.value)}
-                    placeholder="VD: Số 123 Đường Nguyễn Trãi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh"
+                    placeholder={t('profile.addressPlaceholder')}
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors"
                   />
                   <span className="text-[11px] text-slate-400 mt-1 block">
-                    * Vui lòng nhập chi tiết số nhà, tên đường để Shipper nhà thuốc giao hỏa tốc chính xác.
+                    {t('profile.addressHint')}
                   </span>
                 </div>
 
@@ -620,7 +624,7 @@ export function CustomerProfile() {
                     className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                   >
                     <Save size={14} />
-                    <span>{isSavingAddress ? 'Đang lưu...' : 'Lưu địa chỉ nhận hàng'}</span>
+                    <span>{isSavingAddress ? t('profile.saving') : t('profile.saveAddressBtn')}</span>
                   </button>
                 </div>
               </form>
@@ -639,15 +643,15 @@ export function CustomerProfile() {
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
-                        Đặc Quyền Hội Viên
+                        {t('profile.loyaltyEyebrow')}
                       </span>
                       <h4 className="text-base font-black text-white">
-                        Hạng {currentTierName}
+                        {t('profile.loyaltyTier', { tier: currentTierName })}
                       </h4>
                     </div>
                   </div>
                   <span className="px-3 py-1 rounded-full text-xs font-black bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                    Hệ số x{loyalty.multiplier || 1.0}
+                    {t('profile.multiplier', { val: loyalty.multiplier || 1.0 })}
                   </span>
                 </div>
 
@@ -655,28 +659,28 @@ export function CustomerProfile() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                   <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Điểm Hiện Có
+                      {t('profile.currentPoints')}
                     </span>
                     <span className="text-xl font-black text-amber-300 mt-1 block font-mono">
-                      {(loyalty.points || 0).toLocaleString()} <span className="text-xs font-bold">pts</span>
+                      {formatNumber(loyalty.points || 0, i18n.resolvedLanguage)} <span className="text-xs font-bold">pts</span>
                     </span>
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Giá Trị Quy Đổi
+                      {t('profile.redeemValue')}
                     </span>
                     <span className="text-xl font-black text-sky-300 mt-1 block font-mono">
-                      {(loyalty.points || 0).toLocaleString()} <span className="text-xs font-bold">VNĐ</span>
+                      {formatVND(loyalty.points || 0, i18n.resolvedLanguage)}
                     </span>
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Điểm Tích Lũy Toàn Bộ
+                      {t('profile.totalPoints')}
                     </span>
                     <span className="text-xl font-black text-sky-300 mt-1 block font-mono">
-                      {(loyalty.accumulatedPoints || loyalty.points || 0).toLocaleString()} <span className="text-xs font-bold">pts</span>
+                      {formatNumber(loyalty.accumulatedPoints || loyalty.points || 0, i18n.resolvedLanguage)} <span className="text-xs font-bold">pts</span>
                     </span>
                   </div>
                 </div>
@@ -685,7 +689,7 @@ export function CustomerProfile() {
                 <div className="space-y-2 pt-2 border-t border-white/10">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-300 font-semibold">
-                      Tiến độ lên hạng <strong className="text-white">{nextTierName}</strong>:
+                      {t('profile.progressPrefix')} <strong className="text-white">{nextTierName}</strong>:
                     </span>
                     <span className="font-bold text-amber-300">{tierProgress}%</span>
                   </div>
@@ -697,11 +701,11 @@ export function CustomerProfile() {
                   </div>
                   {pointsNeeded > 0 ? (
                     <p className="text-[11px] text-slate-400">
-                      Tích lũy thêm <strong className="text-amber-300">{pointsNeeded.toLocaleString()} điểm</strong> để đạt cấp bậc {nextTierName}.
+                      {t('profile.pointsNeeded', { points: formatNumber(pointsNeeded, i18n.resolvedLanguage), tier: nextTierName })}
                     </p>
                   ) : (
                     <p className="text-[11px] text-sky-400 font-bold">
-                      🎉 Bạn đã đạt cấp bậc cao nhất trong hệ thống nhà thuốc!
+                      {t('profile.maxTierReached')}
                     </p>
                   )}
                 </div>
@@ -712,9 +716,9 @@ export function CustomerProfile() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                     <Gift className="text-pink-600" size={16} />
-                    <span>Kho Voucher Quà Tặng ({vouchers.length})</span>
+                    <span>{t('profile.vouchersTitle', { count: vouchers.length })}</span>
                   </h3>
-                  <span className="text-xs text-slate-400 font-medium">Bấm mã để sao chép</span>
+                  <span className="text-xs text-slate-400 font-medium">{t('profile.vouchersHint')}</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -727,7 +731,7 @@ export function CustomerProfile() {
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${v.badgeColor}`}>
                           {v.badge}
                         </span>
-                        <span className="text-[10px] font-bold text-slate-400">HSD: {v.expiry}</span>
+                        <span className="text-[10px] font-bold text-slate-400">{t('profile.voucherExpiry', { date: v.expiry })}</span>
                       </div>
 
                       <div>
@@ -745,7 +749,7 @@ export function CustomerProfile() {
                           className="px-3 py-1 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
                         >
                           {copiedCode === v.code ? <Check size={12} /> : <Copy size={12} />}
-                          <span>{copiedCode === v.code ? 'Đã chép' : 'Sao chép'}</span>
+                          <span>{copiedCode === v.code ? t('profile.copied') : t('profile.copy')}</span>
                         </button>
                       </div>
                     </div>
@@ -761,10 +765,10 @@ export function CustomerProfile() {
               <div className="border-b border-slate-100 pb-4">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                   <Lock className="text-blue-600" size={18} />
-                  <span>Bảo Mật Tài Khoản & Đổi Mật Khẩu</span>
+                  <span>{t('profile.securityTitle')}</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Đổi mật khẩu định kỳ để bảo vệ tài khoản và lịch sử đơn thuốc của bạn
+                  {t('profile.securitySubtitle')}
                 </p>
               </div>
 
@@ -784,7 +788,7 @@ export function CustomerProfile() {
               <form onSubmit={handleChangePassword} className="space-y-4 max-w-lg">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Mật khẩu hiện tại:
+                    {t('profile.currentPasswordLabel')}
                   </label>
                   <div className="relative">
                     <input
@@ -792,7 +796,7 @@ export function CustomerProfile() {
                       value={oldPassword}
                       onChange={(e) => setOldPassword(e.target.value)}
                       required
-                      placeholder="Nhập mật khẩu đang dùng"
+                      placeholder={t('profile.currentPasswordPlaceholder')}
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors pr-10"
                     />
                     <button
@@ -807,7 +811,7 @@ export function CustomerProfile() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Mật khẩu mới:
+                    {t('profile.newPasswordLabel')}
                   </label>
                   <div className="relative">
                     <input
@@ -815,7 +819,7 @@ export function CustomerProfile() {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       required
-                      placeholder="Ít nhất 6 ký tự"
+                      placeholder={t('profile.newPasswordPlaceholder')}
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors pr-10"
                     />
                     <button
@@ -830,14 +834,14 @@ export function CustomerProfile() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Xác nhận mật khẩu mới:
+                    {t('profile.confirmPasswordLabel')}
                   </label>
                   <input
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
-                    placeholder="Nhập lại mật khẩu mới"
+                    placeholder={t('profile.confirmPasswordPlaceholder')}
                     className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -849,7 +853,7 @@ export function CustomerProfile() {
                     className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                   >
                     <Lock size={14} />
-                    <span>{isChangingPassword ? 'Đang cập nhật...' : 'Cập nhật mật khẩu mới'}</span>
+                    <span>{isChangingPassword ? t('profile.updating') : t('profile.updatePasswordBtn')}</span>
                   </button>
                 </div>
               </form>
@@ -866,7 +870,7 @@ export function CustomerProfile() {
           <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <span>Chỉnh Sửa Hồ Sơ Cá Nhân</span>
+                <span>{t('profile.editModalTitle')}</span>
               </h3>
               <button
                 type="button"
@@ -893,40 +897,40 @@ export function CustomerProfile() {
             <form onSubmit={handleSaveProfile} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Họ và tên:
+                  {t('profile.editFullNameLabel')}
                 </label>
                 <input
                   type="text"
                   value={editFullName}
                   onChange={(e) => setEditFullName(e.target.value)}
                   required
-                  placeholder="Nhập họ và tên đầy đủ"
+                  placeholder={t('profile.editFullNamePlaceholder')}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Số điện thoại:
+                  {t('profile.editPhoneLabel')}
                 </label>
                 <input
                   type="text"
                   value={editPhone}
                   onChange={(e) => setEditPhone(e.target.value)}
-                  placeholder="Nhập số điện thoại nhận thông báo"
+                  placeholder={t('profile.editPhonePlaceholder')}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Địa chỉ giao hàng mặc định:
+                  {t('profile.editAddressLabel')}
                 </label>
                 <textarea
                   rows={2}
                   value={editAddress}
                   onChange={(e) => setEditAddress(e.target.value)}
-                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
+                  placeholder={t('profile.editAddressPlaceholder')}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500 transition-colors"
                 />
               </div>
@@ -937,7 +941,7 @@ export function CustomerProfile() {
                   onClick={() => setIsEditModalOpen(false)}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
-                  Hủy bỏ
+                  {t('profile.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -947,12 +951,12 @@ export function CustomerProfile() {
                   {isSavingProfile ? (
                     <>
                       <Loader2 size={14} className="animate-spin text-white" />
-                      <span>Đang lưu...</span>
+                      <span>{t('profile.saving')}</span>
                     </>
                   ) : (
                     <>
                       <Save size={14} />
-                      <span>Lưu thay đổi</span>
+                      <span>{t('profile.saveChanges')}</span>
                     </>
                   )}
                 </button>

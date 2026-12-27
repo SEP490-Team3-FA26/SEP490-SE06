@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { orderService } from "../services/sales/order.service";
 import { cartService } from "../services/sales/cart.service";
 import { MessageItem } from "../components/chat/ChatMessage";
 import { ChatDrugItem } from "../components/chat/DrugCard";
+import { formatVND, resolveIntlLocale } from "../i18n/format";
+import { getLocalizedErrorMessage } from "../i18n/errorMessage";
 
 export interface CheckoutCustomerInfo {
   name?: string;
@@ -31,6 +34,7 @@ export function useChatPayOSCheckout({
   onError,
   onLoginRequired,
 }: UseChatPayOSCheckoutParams) {
+  const { t, i18n } = useTranslation("ai");
   const [isProcessingOrder, setIsProcessingOrder] = useState<boolean>(false);
   const [cartCount, setCartCount] = useState<number>(0);
 
@@ -167,10 +171,10 @@ export function useChatPayOSCheckout({
         );
 
         const customerName =
-          customerInfo?.name || customerInfo?.fullName || "Khách hàng mua online";
+          customerInfo?.name || customerInfo?.fullName || t("checkoutHook.defaultCustomerName");
         const customerPhone = customerInfo?.phone || "0900000000";
         const customerAddress =
-          customerInfo?.address || "Nhận tại nhà thuốc ABC Pharmacy";
+          customerInfo?.address || t("checkoutHook.defaultAddress");
 
         const orderPayload = {
           patientName: customerName,
@@ -201,8 +205,12 @@ export function useChatPayOSCheckout({
             sender: "bot",
             text:
               customIntro ||
-              `Dạ vâng! Dược sĩ Bồ Câu đã tạo thành công mã thanh toán VietQR (PayOS) cho đơn hàng #${orderCode} với tổng tiền ${totalAmount.toLocaleString("vi-VN")}₫ gồm ${itemsToOrder.length} sản phẩm. Bạn hãy dùng App Ngân hàng quét mã QR dưới đây để thanh toán nhé:`,
-            timestamp: new Date().toLocaleTimeString("vi-VN", {
+              t("checkoutHook.introCart", {
+                orderCode,
+                total: formatVND(totalAmount, i18n.resolvedLanguage),
+                count: itemsToOrder.length,
+              }),
+            timestamp: new Date().toLocaleTimeString(resolveIntlLocale(i18n.resolvedLanguage), {
               hour: "2-digit",
               minute: "2-digit",
             }),
@@ -224,18 +232,16 @@ export function useChatPayOSCheckout({
 
           onSuccessMessage(payosBotMsg);
         } else {
-          throw new Error("Không nhận được phản hồi link thanh toán từ PayOS");
+          throw new Error(t("checkoutHook.noPayosLink"));
         }
       } catch (err: any) {
         console.error("Lỗi tạo mã thanh toán PayOS trong Chat:", err);
-        const errMsg =
-          err.response?.data?.message || err.message || "Không thể kết nối cổng PayOS";
-        onError(errMsg);
+        onError(getLocalizedErrorMessage(err, "ai:checkoutHook.payosError"));
       } finally {
         setIsProcessingOrder(false);
       }
     },
-    [customerInfo, getCartItems, onEmptyCart, onError, onSuccessMessage]
+    [customerInfo, getCartItems, i18n.resolvedLanguage, onEmptyCart, onError, onLoginRequired, onSuccessMessage, t]
   );
 
   // Mua ngay 1 sản phẩm thuốc đề xuất
@@ -252,10 +258,10 @@ export function useChatPayOSCheckout({
 
       await processPayOSOrder(
         [item],
-        `Dược sĩ đã tạo mã thanh toán VietQR (PayOS) cho sản phẩm "${drug.name}". Bạn vui lòng quét mã bên dưới để hoàn tất nhé:`
+        t("checkoutHook.introBuyNow", { name: drug.name })
       );
     },
-    [processPayOSOrder]
+    [processPayOSOrder, t]
   );
 
   return {

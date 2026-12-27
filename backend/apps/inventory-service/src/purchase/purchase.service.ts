@@ -15,7 +15,6 @@ import { MedicineLocation } from "../medicine/schemas/medicine-location.schema";
 import {
   claimMainLocationSlot,
   ensureNoActiveStockAtOtherMainBin,
-  findAvailableBinOrReserve,
   pickLeastLoadedReserveSlot,
   syncBinLocationsStatus,
 } from "../medicine/warehouse-location.helper";
@@ -211,6 +210,7 @@ export class PurchaseService {
         slotType: isRes ? 'RESERVE' : 'MAIN',
       };
       // Chặn trường hợp truyền trực tiếp tọa độ MAIN mới khi thuốc vẫn còn tồn ở ô MAIN cũ
+      // hoặc ô MAIN đích đã thuộc về thuốc khác (theo quy hoạch hoặc tồn kho thực tế).
       if (!isRes) {
         await ensureNoActiveStockAtOtherMainBin(
           this.batchModel,
@@ -219,6 +219,49 @@ export class PurchaseService {
           resolved,
           session,
         );
+
+        if (this.locationModel && typeof this.locationModel.findOne === 'function') {
+          const ownerLocQ: any = this.locationModel.findOne({
+            zone: resolved.zone,
+            rack: resolved.rack,
+            shelf: resolved.shelf,
+            bin: resolved.bin,
+          });
+          if (session && typeof ownerLocQ?.session === 'function') ownerLocQ.session(session);
+          const ownerLoc = typeof ownerLocQ?.lean === 'function'
+            ? await ownerLocQ.lean().exec()
+            : await ownerLocQ.exec();
+          if (ownerLoc && String(ownerLoc.medicineId) !== String(medicineId)) {
+            throw new RpcException({
+              statusCode: 409,
+              message: `Ô Kệ chính ${resolved.zone}-${resolved.rack}-T${resolved.shelf}-B${resolved.bin} đã quy hoạch cho "${ownerLoc.medicineName || 'thuốc khác'}". Với thuốc chưa có vị trí riêng, vui lòng xếp vào ô trống trên Kệ Dự Trữ (RESERVE)!`,
+            });
+          }
+        }
+
+        if (this.batchModel && typeof this.batchModel.findOne === 'function') {
+          const otherBatchQ: any = this.batchModel.findOne({
+            branchId: 'CENTRAL_WH',
+            medicineId: { $ne: String(medicineId) },
+            'location.zone': resolved.zone,
+            'location.rack': resolved.rack,
+            'location.shelf': resolved.shelf,
+            'location.bin': resolved.bin,
+            'location.slotType': { $ne: 'RESERVE' },
+            stock: { $gt: 0 },
+            status: { $nin: ['REMOVED', 'DELETED', 'DISPOSED'] },
+          });
+          if (session && typeof otherBatchQ?.session === 'function') otherBatchQ.session(session);
+          const otherBatch = typeof otherBatchQ?.lean === 'function'
+            ? await otherBatchQ.lean().exec()
+            : await otherBatchQ.exec();
+          if (otherBatch) {
+            throw new RpcException({
+              statusCode: 409,
+              message: `Ô Kệ chính ${resolved.zone}-${resolved.rack}-T${resolved.shelf}-B${resolved.bin} đang chứa tồn kho của thuốc khác. Vui lòng chọn ô trống ở Kệ Dự Trữ (RESERVE)!`,
+            });
+          }
+        }
       }
     } else {
       const plannedQ = this.locationModel.findOne({ medicineId });
@@ -233,13 +276,14 @@ export class PurchaseService {
           slotType: 'MAIN',
         };
       } else {
-        const autoLoc = await findAvailableBinOrReserve(this.batchModel, this.locationModel, medicine?.category, session);
+        // Thuốc chưa có vị trí quy hoạch riêng trên kệ chính -> xếp thẳng vào ô trống ít tải ở Kệ Dự Trữ (RESERVE)
+        const reserveLoc = await pickLeastLoadedReserveSlot(this.batchModel, session);
         resolved = {
-          zone: autoLoc.zone,
-          rack: autoLoc.rack,
-          shelf: Number(autoLoc.shelf),
-          bin: Number(autoLoc.bin),
-          slotType: autoLoc.slotType === 'RESERVE' ? 'RESERVE' : 'MAIN',
+          zone: 'RESERVE',
+          rack: reserveLoc.rack,
+          shelf: Number(reserveLoc.shelf),
+          bin: Number(reserveLoc.bin),
+          slotType: 'RESERVE',
         };
       }
     }

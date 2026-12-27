@@ -4,6 +4,7 @@ import { Sidebar, NavItem } from "../components/ui/Sidebar";
 import { Header } from "../components/ui/Header";
 import { notifyAuthTokenChanged } from "../utils/authEvents";
 import { authService } from "../services/auth/auth.service";
+import i18n from "../i18n";
 
 interface BaseDashboardLayoutProps {
   navItems: NavItem[];
@@ -33,6 +34,22 @@ export function BaseDashboardLayout({ navItems, userRole }: BaseDashboardLayoutP
       return next;
     });
   };
+
+  // Đảm bảo khu vực nội bộ luôn hiển thị tiếng Việt (kể cả thẻ html lang và tiêu đề tab),
+  // nhưng tuyệt đối KHÔNG ghi đè lựa chọn ngôn ngữ của khách trong localStorage ('i18nextLng').
+  useEffect(() => {
+    const prevLang = document.documentElement.lang;
+    const prevTitle = document.title;
+    document.documentElement.lang = "vi";
+    const viTitle = i18n.t("appTitle", { ns: "common", lng: "vi" });
+    if (viTitle && viTitle !== "appTitle") {
+      document.title = viTitle;
+    }
+    return () => {
+      document.documentElement.lang = prevLang || (i18n.resolvedLanguage?.startsWith("en") ? "en" : "vi");
+      document.title = prevTitle;
+    };
+  }, []);
 
   // Keyboard shortcut Ctrl+B or Cmd+B to toggle sidebar collapse
   useEffect(() => {
