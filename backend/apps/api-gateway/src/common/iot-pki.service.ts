@@ -439,10 +439,19 @@ export class IotPkiService implements OnModuleInit {
       this.logger.log(`[IoT-PKI] Da khoi tao Gateway mTLS Client Cert (CN=api-gateway)`);
     }
 
-    // 4. Bootstrap RFC 5280 CRL rỗng nếu chưa có
+    // 4. Bootstrap RFC 5280 CRL rỗng nếu chưa có (hoặc bổ sung crl.revoked.sha256 khi nâng cấp từ volume cũ)
     if (!fs.existsSync(this.getCrlPath())) {
       await this.writeCrlFile(caCert, caSigningKey, signingAlgorithm, []);
       this.logger.log(`[IoT-PKI] Da khoi tao RFC 5280 CRL tai ${this.getCrlPath()}`);
+    } else if (!fs.existsSync(this.getCrlRevokedHashPath())) {
+      const existingSerials = this.readExistingCrlSerials();
+      const sortedSerials = Array.from(existingSerials.keys())
+        .map((s) => (s.length % 2 === 1 ? `0${s}` : s).toUpperCase())
+        .sort()
+        .join('\n');
+      const revokedSetHash = crypto.createHash('sha256').update(sortedSerials).digest('hex');
+      this.writeFileAtomic(this.getCrlRevokedHashPath(), `${revokedSetHash}\n`, 0o644);
+      this.logger.log(`[IoT-PKI] Da bo sung crl.revoked.sha256 tu crl.pem hien co`);
     }
 
     this.initialized = true;

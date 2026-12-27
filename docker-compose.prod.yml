@@ -250,7 +250,7 @@ services:
       IOT_MOSQUITTO_GID: "1883"
       IOT_MQTT_PUBLIC_URI: ${IOT_MQTT_PUBLIC_URI:-mqtts://mqtt.abcpharmacy.store:8883}
       IOT_OTA_ALLOWED_HOSTS: ${IOT_OTA_ALLOWED_HOSTS:-abcpharmacy.store,www.abcpharmacy.store}
-      IOT_OTA_SIGNING_PUBKEY_PEM: ${IOT_OTA_SIGNING_PUBKEY_PEM:-}
+      # Lưu ý: KHÔNG gán IOT_OTA_SIGNING_PUBKEY_PEM mặc định rỗng ở đây để tránh ghi đè giá trị trong backend/.env (env_file)
       CORS_ORIGINS: ${CORS_ORIGINS:-https://abcpharmacy.store,https://www.abcpharmacy.store}
     group_add:
       - "1883"

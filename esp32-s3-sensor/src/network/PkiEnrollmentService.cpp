@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <time.h>
 #include <sys/time.h>
+#include <lwip/sockets.h>
 #include <esp_system.h>
 #include <cJSON.h>
 #include <mbedtls/pk.h>
@@ -15,6 +16,8 @@
 #include <mbedtls/sha256.h>
 #include <mbedtls/platform_util.h>
 #include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
 
 PkiEnrollmentService::PkiEnrollmentService()
     : ramClientKeyPem(""),
@@ -106,6 +109,197 @@ bool PkiEnrollmentService::parseHttpsUrl(const String &url, String &host, uint16
     return host.length() > 0 && port > 0;
 }
 
+time_t PkiEnrollmentService::getCompileTimeEpoch() {
+    static const char *MONTHS[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    char monStr[8] = {0};
+    int day = 1, year = 2026;
+    int hour = 0, minute = 0, sec = 0;
+    if (sscanf(__DATE__, "%3s %d %d", monStr, &day, &year) != 3) {
+        return 1767225600; // 2026-01-01 fallback
+    }
+    sscanf(__TIME__, "%d:%d:%d", &hour, &minute, &sec);
+    unsigned month = 1;
+    for (unsigned i = 0; i < 12; i++) {
+        if (strncasecmp(monStr, MONTHS[i], 3) == 0) {
+            month = i + 1;
+            break;
+        }
+    }
+    if (year < 2026) return 1767225600;
+    int64_t epoch = daysFromCivil(year, month, static_cast<unsigned>(day)) * 86400LL
+                    + static_cast<int64_t>(hour) * 3600LL
+                    + static_cast<int64_t>(minute) * 60LL
+                    + static_cast<int64_t>(sec);
+    return (epoch >= 1767225600LL) ? static_cast<time_t>(epoch) : 1767225600;
+}
+
+static int verifyCertIgnoreFutureOnly(void *data, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+    (void)data;
+    (void)crt;
+    (void)depth;
+    if (flags != nullptr) {
+        // Chi bo qua co BADCERT_FUTURE trong buoc bootstrap RTC khi mach tat nguon > 90 ngay
+        // (dong ho chip cham hon cert Cloudflare moi xoay); TUYET DOI KHONG bo qua BADCERT_EXPIRED,
+        // NOT_TRUSTED hay CN_MISMATCH de chong MITM dung chung chi het han gia mao gio!
+        *flags &= ~MBEDTLS_X509_BADCERT_FUTURE;
+    }
+    return 0;
+}
+
+time_t PkiEnrollmentService::fetchDateViaMbedTlsTimeBootstrap(const String &host, uint16_t port, const String &path) {
+    mbedtls_net_context serverFd;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_x509_crt cacert;
+
+    mbedtls_net_init(&serverFd);
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_x509_crt_init(&cacert);
+
+    time_t parsedEpoch = 0;
+    char portStr[8];
+    snprintf(portStr, sizeof(portStr), "%u", static_cast<unsigned int>(port));
+
+    do {
+        int ret = mbedtls_x509_crt_parse(
+            &cacert,
+            reinterpret_cast<const unsigned char *>(ROOT_CA_BUNDLE),
+            strlen(ROOT_CA_BUNDLE) + 1
+        );
+        if (ret < 0) {
+            Serial.printf("[RTC-HTTPS] LOI parse ROOT_CA_BUNDLE (-0x%04X)\n", (unsigned int)(-ret));
+            break;
+        }
+
+        ret = mbedtls_net_connect(&serverFd, host.c_str(), portStr, MBEDTLS_NET_PROTO_TCP);
+        if (ret != 0) {
+            Serial.printf("[RTC-HTTPS] Fallback connect TCP that bai (-0x%04X)\n", (unsigned int)(-ret));
+            break;
+        }
+        struct timeval sockTimeout = { .tv_sec = 5, .tv_usec = 0 };
+        setsockopt(serverFd.fd, SOL_SOCKET, SO_RCVTIMEO, &sockTimeout, sizeof(sockTimeout));
+        setsockopt(serverFd.fd, SOL_SOCKET, SO_SNDTIMEO, &sockTimeout, sizeof(sockTimeout));
+
+        ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+                                          MBEDTLS_SSL_TRANSPORT_STREAM,
+                                          MBEDTLS_SSL_PRESET_DEFAULT);
+        if (ret != 0) break;
+
+        mbedtls_ssl_conf_min_version(&conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
+        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&conf, &cacert, nullptr);
+        mbedtls_ssl_conf_verify(&conf, verifyCertIgnoreFutureOnly, nullptr);
+        mbedtls_ssl_conf_rng(&conf, PkiEnrollmentService::espHwRng, nullptr);
+        mbedtls_ssl_conf_read_timeout(&conf, 5000);
+
+        ret = mbedtls_ssl_setup(&ssl, &conf);
+        if (ret != 0) break;
+
+        ret = mbedtls_ssl_set_hostname(&ssl, host.c_str());
+        if (ret != 0) break;
+
+        mbedtls_ssl_set_bio(&ssl, &serverFd, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
+
+        while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
+            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+                Serial.printf("[RTC-HTTPS] Fallback TLS handshake that bai (-0x%04X)\n", (unsigned int)(-ret));
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        if (ret != 0) break;
+
+        uint32_t verifyFlags = mbedtls_ssl_get_verify_result(&ssl);
+        if (verifyFlags != 0) {
+            Serial.printf("[RTC-HTTPS] Fallback TU CHOI: verifyFlags=0x%x (Root CA / CN khong hop le!)\n",
+                          (unsigned int)verifyFlags);
+            break;
+        }
+
+        String hostHeader = (port == 443) ? host : (host + ":" + String(port));
+        char reqBuf[256];
+        int reqLen = snprintf(
+            reqBuf, sizeof(reqBuf),
+            "HEAD %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ESP32-S3-ZeroTrust/%s\r\nConnection: close\r\n\r\n",
+            path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
+        );
+        if (reqLen <= 0 || reqLen >= static_cast<int>(sizeof(reqBuf))) break;
+
+        size_t sent = 0;
+        while (sent < static_cast<size_t>(reqLen)) {
+            ret = mbedtls_ssl_write(&ssl, reinterpret_cast<const unsigned char *>(reqBuf) + sent,
+                                    static_cast<size_t>(reqLen) - sent);
+            if (ret > 0) {
+                sent += static_cast<size_t>(ret);
+            } else if (ret != MBEDTLS_ERR_SSL_WANT_WRITE && ret != MBEDTLS_ERR_SSL_WANT_READ) {
+                break;
+            }
+        }
+        if (sent < static_cast<size_t>(reqLen)) break;
+
+        char respBuf[1024];
+        size_t totalRead = 0;
+        while (totalRead < sizeof(respBuf) - 1) {
+            ret = mbedtls_ssl_read(&ssl, reinterpret_cast<unsigned char *>(respBuf) + totalRead,
+                                   sizeof(respBuf) - 1 - totalRead);
+            if (ret > 0) {
+                totalRead += static_cast<size_t>(ret);
+                respBuf[totalRead] = '\0';
+                if (strstr(respBuf, "\r\n\r\n") != nullptr) break;
+            } else if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+            } else {
+                break;
+            }
+        }
+        respBuf[totalRead] = '\0';
+
+        if (totalRead > 0) {
+            String respStr(respBuf);
+            int lineStart = 0;
+            bool statusChecked = false;
+            bool statusOk = false;
+            while (lineStart < static_cast<int>(respStr.length())) {
+                int lineEnd = respStr.indexOf('\n', lineStart);
+                String line = (lineEnd >= 0) ? respStr.substring(lineStart, lineEnd) : respStr.substring(lineStart);
+                line.trim();
+                if (line.length() == 0) break;
+                if (!statusChecked) {
+                    statusChecked = true;
+                    if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
+                        statusOk = true;
+                    } else {
+                        break;
+                    }
+                } else {
+                    String lower = line;
+                    lower.toLowerCase();
+                    if (lower.startsWith("date:")) {
+                        String dateVal = line.substring(5);
+                        dateVal.trim();
+                        parsedEpoch = parseHttpDateHeader(dateVal);
+                        break;
+                    }
+                }
+                if (lineEnd < 0) break;
+                lineStart = lineEnd + 1;
+            }
+            if (!statusOk) parsedEpoch = 0;
+        }
+        mbedtls_ssl_close_notify(&ssl);
+    } while (false);
+
+    mbedtls_x509_crt_free(&cacert);
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    mbedtls_net_free(&serverFd);
+    return parsedEpoch;
+}
+
 bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
     if (WiFi.status() != WL_CONNECTED || healthUrl == nullptr) {
         return false;
@@ -118,64 +312,75 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
         return false;
     }
 
+    time_t parsedEpoch = 0;
+    bool httpStatusOk = false;
+
     WiFiClientSecure client;
     client.setCACert(ROOT_CA_BUNDLE);
     client.setTimeout(5);
 
-    if (!client.connect(host.c_str(), port, 5000)) {
-        Serial.printf("[RTC-HTTPS] Khong the ket noi TLS toi %s:%u!\n", host.c_str(), port);
-        return false;
-    }
+    if (client.connect(host.c_str(), port, 5000)) {
+        String hostHeader = (port == 443) ? host : (host + ":" + String(port));
+        client.printf(
+            "HEAD %s HTTP/1.1\r\n"
+            "Host: %s\r\n"
+            "User-Agent: ESP32-S3-ZeroTrust/%s\r\n"
+            "Connection: close\r\n\r\n",
+            path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
+        );
 
-    String hostHeader = (port == 443) ? host : (host + ":" + String(port));
-    client.printf(
-        "HEAD %s HTTP/1.1\r\n"
-        "Host: %s\r\n"
-        "User-Agent: ESP32-S3-ZeroTrust/%s\r\n"
-        "Connection: close\r\n\r\n",
-        path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
-    );
-
-    uint32_t waitStart = millis();
-    while (!client.available() && client.connected() && (millis() - waitStart < 4000)) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-
-    time_t parsedEpoch = 0;
-    bool statusLineChecked = false;
-    bool httpStatusOk = false;
-    uint32_t readDeadline = millis() + 4000;
-    while ((client.connected() || client.available()) && millis() < readDeadline) {
-        if (!client.available()) {
-            vTaskDelay(pdMS_TO_TICKS(5));
-            continue;
+        uint32_t waitStart = millis();
+        while (!client.available() && client.connected() && (millis() - waitStart < 4000)) {
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
-        String line = client.readStringUntil('\n');
-        line.trim();
-        if (line.length() == 0) break;
-        if (!statusLineChecked) {
-            statusLineChecked = true;
-            // Bat buoc HTTP/1.x 200 OK truoc khi tin tuong header Date (tranh trang loi/proxy 5xx)
-            if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
-                httpStatusOk = true;
-            } else {
-                Serial.printf("[RTC-HTTPS] Tu choi dong bo gio: trang thai HTTP khong hop le (%s)\n", line.c_str());
+
+        bool statusLineChecked = false;
+        uint32_t readDeadline = millis() + 4000;
+        while ((client.connected() || client.available()) && millis() < readDeadline) {
+            if (!client.available()) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
+            }
+            String line = client.readStringUntil('\n');
+            line.trim();
+            if (line.length() == 0) break;
+            if (!statusLineChecked) {
+                statusLineChecked = true;
+                // Bat buoc HTTP/1.x 200 OK truoc khi tin tuong header Date (tranh trang loi/proxy 5xx)
+                if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
+                    httpStatusOk = true;
+                } else {
+                    Serial.printf("[RTC-HTTPS] Tu choi dong bo gio: trang thai HTTP khong hop le (%s)\n", line.c_str());
+                    break;
+                }
+                continue;
+            }
+            String lower = line;
+            lower.toLowerCase();
+            if (lower.startsWith("date:")) {
+                String dateVal = line.substring(5);
+                dateVal.trim();
+                parsedEpoch = parseHttpDateHeader(dateVal);
                 break;
             }
-            continue;
         }
-        String lower = line;
-        lower.toLowerCase();
-        if (lower.startsWith("date:")) {
-            String dateVal = line.substring(5);
-            dateVal.trim();
-            parsedEpoch = parseHttpDateHeader(dateVal);
-            break;
-        }
+        client.stop();
+    } else {
+        // Fallback an toan cho tinh huong mach tat nguon > 90 ngay va Cloudflare xoay cert:
+        // van xac thuc du chu ky Root CA + CN/SAN, chi bo qua co EXPIRED/FUTURE cho rieng buoc HEAD /health
+        Serial.printf("[RTC-HTTPS] Strict TLS toi %s:%u that bai -> Thu bootstrap RTC (xac thuc Root CA + CN)...\n",
+                      host.c_str(), port);
+        parsedEpoch = fetchDateViaMbedTlsTimeBootstrap(host, port, path);
+        httpStatusOk = (parsedEpoch >= 1700000000);
     }
-    client.stop();
 
+    time_t minFloor = getCompileTimeEpoch();
     if (httpStatusOk && parsedEpoch >= 1700000000) {
+        if (parsedEpoch + 86400 < minFloor) {
+            Serial.printf("[RTC-HTTPS] CANH BAO: Tu choi moc gio cu hon thoi diem build (%lld < %lld)!\n",
+                          (long long)parsedEpoch, (long long)minFloor);
+            return false;
+        }
         time_t curEpoch = time(nullptr);
         if (curEpoch >= 1700000000 && parsedEpoch + 300 < curEpoch) {
             Serial.printf("[RTC-HTTPS] CANH BAO: Tu choi giat lui dong ho (%lld < %lld)!\n",

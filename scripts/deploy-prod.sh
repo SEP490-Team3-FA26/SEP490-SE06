@@ -34,7 +34,9 @@ if command -v ufw > /dev/null 2>&1; then
   ufw allow 24700/tcp > /dev/null 2>&1 || true
   ufw allow 80/tcp > /dev/null 2>&1 || true
   ufw allow 443/tcp > /dev/null 2>&1 || true
-  ufw limit 8883/tcp comment 'IoT MQTTS mTLS' > /dev/null 2>&1 || ufw allow 8883/tcp > /dev/null 2>&1 || true
+  # Dùng ufw allow thay vì ufw limit (6 conn/30s/IP) để tránh chặn nhầm nhiều mạch ESP32 chung NAT Wi-Fi khi reconnect đồng loạt sau CRL reload; Mosquitto đã giới hạn max_connections + mTLS bắt buộc
+  ufw delete limit 8883/tcp > /dev/null 2>&1 || true
+  ufw allow 8883/tcp comment 'IoT MQTTS mTLS' > /dev/null 2>&1 || true
 
   # Thu hồi triệt để các cổng nội bộ nếu từng mở trước đây
   ufw delete allow 3000/tcp > /dev/null 2>&1 || true

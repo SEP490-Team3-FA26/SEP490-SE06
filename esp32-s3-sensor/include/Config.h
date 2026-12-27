@@ -28,7 +28,7 @@ constexpr const char *LITTLEFS_PARTITION_LABEL = "littlefs";
 // =========================================================================
 constexpr float TEMP_MIN_DEFAULT = 15.0f;       // Nhiet do toi thieu GSP (*C)
 constexpr float TEMP_MAX_DEFAULT = 30.0f;       // Nhiet do toi da GSP (*C)
-constexpr float HUM_ALERT_THRESHOLD = 75.0f;    // Do am vuot nguong -> canh bao (%RH)
+constexpr float HUM_ALERT_THRESHOLD = 70.0f;    // Do am vuot nguong -> canh bao (%RH, khop Backend/Frontend 70%)
 constexpr float FIRE_ALERT_THRESHOLD = 50.0f;   // Nhiet do >= 50 *C -> bao dong hoa hoan (coi + LED do)
 
 // =========================================================================

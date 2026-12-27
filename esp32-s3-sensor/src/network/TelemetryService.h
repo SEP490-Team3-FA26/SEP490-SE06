@@ -100,8 +100,16 @@ private:
     volatile bool mqttConnected;
     volatile bool revokedState;
     volatile bool stopMqttRequested;
+    volatile bool clearCertsOnRevoke;
     volatile bool otaRollbackConfirmed;
+    uint8_t consecutiveTlsErrors;
     bool rtcSynced;
+
+    // Giu nguyen bo chung chi da duoc Admin duyet trong RAM de retry mTLS handshake
+    // ma khong phai poll lai /enroll/status (tranh het cua so 60s CERT_DELIVERY_WINDOW_MS)
+    bool hasApprovedBundle;
+    EnrollmentBundle approvedBundle;
+    uint32_t lastMtlsEnrollRetryMs;
 
     // Native ESP-IDF MQTT client + luu giu PEM strings on dinh trong suot vong doi client
     esp_mqtt_client_handle_t mqttClient;

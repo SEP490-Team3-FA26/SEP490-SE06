@@ -1,4 +1,5 @@
 #include "StorageManager.h"
+#include <LittleFS.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <wifi_provisioning/manager.h>
@@ -188,6 +189,9 @@ String StorageManager::getOrCreateBlePop() {
         }
     }
     if (pop.length() < 8) {
+#ifdef FW_ENV_PROD_HARDENED
+        Serial.println("[BLE-SEC] CANH BAO: Thieu ble_pop nap san tu nha may (iot_factory NVS) -> Dang sinh TRNG tam thoi!");
+#endif
         // Sinh ma PoP 10 ky tu ngau nhien tu Hardware TRNG (khong bao gio hardcode!)
         // Loai bo cac ky tu de nham lan (0/O, 1/I/L)
         static const char ALPHABET[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -386,10 +390,20 @@ void StorageManager::saveSensorSettings(const SensorSettings &settings) {
     this->unlockNvs();
 }
 
+void StorageManager::clearMtlsCredentials() {
+    this->lockNvs();
+    Preferences pPki;
+    if (pPki.begin(NS_PKI, false)) {
+        pPki.clear();
+        pPki.end();
+    }
+    this->unlockNvs();
+}
+
 void StorageManager::factoryReset() {
     this->lockNvs();
 
-    // Xoa sach cau hinh ung dung + PoP + Wi-Fi
+    // Xoa sach cau hinh ung dung + Wi-Fi (giu nguyen NS_FACTORY PoP tem QR va NS_MONO boot_cnt)
     Preferences pCfg;
     if (pCfg.begin(NS_CFG, false)) {
         pCfg.clear();
@@ -411,6 +425,21 @@ void StorageManager::factoryReset() {
     }
 
     this->unlockNvs();
+
+    // Xoa sach backlog telemetry & snapshot lich su tren LittleFS (tranh ro ri du lieu co so cu sang co so moi)
+    StorageManager::lockFs();
+    const char *staleFiles[] = {
+        "/telemetry_offline.bin",
+        "/telemetry_temp.bin",
+        "/telemetry_fifo.bin",
+        "/history.bin",
+    };
+    for (const char *path : staleFiles) {
+        if (LittleFS.exists(path)) {
+            LittleFS.remove(path);
+        }
+    }
+    StorageManager::unlockFs();
 
     // Reset WiFiProv provisioning state + Wi-Fi driver NVS credentials
     wifi_prov_mgr_reset_provisioning();

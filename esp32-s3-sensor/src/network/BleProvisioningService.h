@@ -24,6 +24,9 @@ public:
     // (hoac ngay khi boot neu thiet bi da hoan tat Zero-Trust Enrollment)
     void shutdownBle();
 
+    // Don dep wifi_prov_mgr ben ngoai event callback sau khi ARDUINO_EVENT_PROV_END ket thuc
+    void processPendingDeinit();
+
     // In lai QR JSON payload tren Serial theo dinh dang chuan Espressif
     void printQrPayload() const;
 
@@ -37,7 +40,9 @@ public:
 private:
     StorageManager &storage;
     volatile BleProvState state;
-    bool provActive;
+    volatile bool provActive;
+    volatile bool provDeinitPending;
+    volatile bool rejectedWeakCred;
     bool bleReleased;
     String serviceName;
     String pop;

@@ -17,7 +17,7 @@ set -eu
 
 CERT_DIR="/mosquitto/certs"
 CONFIG_FILE="/mosquitto/config/mosquitto.conf"
-REQUIRED_FILES="ca.crt server.crt server.key crl.pem"
+REQUIRED_FILES="ca.crt server.crt server.key crl.pem crl.revoked.sha256"
 WAIT_INTERVAL=1
 CRL_POLL_INTERVAL=5
 

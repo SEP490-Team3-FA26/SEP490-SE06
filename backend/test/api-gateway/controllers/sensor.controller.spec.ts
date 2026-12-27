@@ -121,6 +121,31 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
             curSeq = Number(cur) || 0;
           }
         }
+        if (script.includes('BATCH_DEDUP_ADVANCE')) {
+          if (args.length < 2 || args.length % 2 !== 0) return 0;
+          let prevB = -1;
+          let prevS = 0;
+          for (let i = 0; i < args.length; i += 2) {
+            const b = Number(args[i]);
+            const s = Number(args[i + 1]);
+            if (!Number.isFinite(b) || !Number.isFinite(s) || b < 0 || s <= 0) return 0;
+            if (i > 0 && (b < prevB || (b === prevB && s <= prevS))) return 0;
+            prevB = b;
+            prevS = s;
+          }
+          let firstFresh = 0;
+          for (let i = 0; i < args.length; i += 2) {
+            const b = Number(args[i]);
+            const s = Number(args[i + 1]);
+            if (b > curBoot || (b === curBoot && s > curSeq)) {
+              firstFresh = Math.floor(i / 2) + 1;
+              break;
+            }
+          }
+          if (firstFresh === 0) return 0;
+          redisStore.set(key, `${prevB}:${prevS}`);
+          return firstFresh;
+        }
         for (let i = 0; i < args.length; i += 2) {
           const b = Number(args[i]);
           const s = Number(args[i + 1]);
@@ -223,6 +248,56 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
     });
 
+    it('TC-SENSOR-NORM-07: Quá lạnh (<tempMin), quá ẩm (>humMax) và batch quá nhiệt liên tiếp đều kích hoạt cảnh báo GSP', async () => {
+      // 1. Quá lạnh (<15°C) 3 mẫu liên tiếp -> bắn cảnh báo nhiệt độ thấp GSP
+      for (const seq of [61, 62, 63]) {
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq, metrics: { temperature: 10.5, humidity: 50.0 } })),
+        );
+      }
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
+      expect(mockPushService.sendToFacilityManager.mock.calls[0][2].title).toContain('NHIỆT ĐỘ THẤP');
+
+      // Xóa cooldown để kiểm tra tiếp kịch bản quá ẩm và batch
+      redisStore.delete('iot:alert:cd:ESP32S3_A1B2C3');
+      redisStore.delete('iot:alert:viol:ESP32S3_A1B2C3');
+
+      // 2. Độ ẩm > 70% 3 mẫu liên tiếp -> bắn cảnh báo độ ẩm cao GSP
+      for (const seq of [64, 65, 66]) {
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq, metrics: { temperature: 24.0, humidity: 82.0 } })),
+        );
+      }
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(2);
+      expect(mockPushService.sendToFacilityManager.mock.calls[1][2].title).toContain('ĐỘ ẨM CAO');
+
+      redisStore.delete('iot:alert:cd:ESP32S3_A1B2C3');
+      redisStore.delete('iot:alert:viol:ESP32S3_A1B2C3');
+
+      // 3. Batch offline gần đây gồm 3 mẫu quá nhiệt liên tiếp (35°C) -> phải đạt ngưỡng debounce >= 3 và bắn push + sensor:alert
+      const nowSec = Math.floor(Date.now() / 1000);
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(
+          JSON.stringify({
+            batch: true,
+            records: [
+              { boot: 1, seq: 67, timestamp: nowSec - 15, metrics: { temperature: 35.0, humidity: 55.0 } },
+              { boot: 1, seq: 68, timestamp: nowSec - 14, metrics: { temperature: 35.2, humidity: 55.0 } },
+              { boot: 1, seq: 69, timestamp: nowSec - 13, metrics: { temperature: 35.4, humidity: 55.0 } },
+            ],
+          }),
+        ),
+      );
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(3);
+      expect(roomEmitMock).toHaveBeenCalledWith(
+        'sensor:alert',
+        expect.objectContaining({ deviceId: 'ESP32S3_A1B2C3' }),
+      );
+    });
+
     it('TC-SENSOR-NORM-05: Chặn tự reset seq qua /status và chấp nhận reboot hợp lệ bằng monotonic (boot, seq)', async () => {
       // 1. Thiết bị gửi boot=1, seq=500 trước khi reboot
       await mqttService.handleMqttMessage(
@@ -255,6 +330,54 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       );
       expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
       expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('2:1');
+    });
+
+    it('TC-SENSOR-NORM-06: Offline batch tự khử trùng lặp gói đầu do PUBACK timeout và không kích hoạt báo cháy realtime cho lịch sử cũ > 5 phút', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      // Giả lập seq=50 đã từng được Gateway nhận (nhưng ESP32 bị timeout PUBACK nên đẩy vào Flash)
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ boot: 1, seq: 50, metrics: { temperature: 25.0, humidity: 55.0 } })),
+      );
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+
+      // Batch lịch sử cách đây 1 giờ gồm [50 (trùng), 51 (55°C cũ), 52 (24°C cũ)]
+      const staleBatch = Buffer.from(
+        JSON.stringify({
+          batch: true,
+          records: [
+            { boot: 1, seq: 50, timestamp: nowSec - 3600, metrics: { temperature: 25.0, humidity: 55.0 } },
+            { boot: 1, seq: 51, timestamp: nowSec - 3599, metrics: { temperature: 55.0, humidity: 40.0 } },
+            { boot: 1, seq: 52, timestamp: nowSec - 3598, metrics: { temperature: 24.0, humidity: 55.0 } },
+          ],
+        }),
+      );
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', staleBatch);
+
+      // Phải giữ lại 2 bản ghi mới (51, 52), nâng watermark lên 1:52, và KHÔNG bắn báo cháy realtime cho dữ liệu cũ 1 giờ
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
+      const batchPayload = JSON.parse(mockInventoryClient.emit.mock.calls[1][1]);
+      expect(batchPayload.records.map((r: any) => r.seq)).toEqual([51, 52]);
+      expect(batchPayload.records[0].status.alert).toBe(true);
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:52');
+      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
+
+      // Batch thuần replay [51, 52] phải bị loại bỏ hoàn toàn
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', staleBatch);
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
+
+      // Batch gần đây (30 giây trước) có 55°C VẪN phải kích hoạt báo cháy realtime
+      const recentFireBatch = Buffer.from(
+        JSON.stringify({
+          batch: true,
+          records: [
+            { boot: 1, seq: 53, timestamp: nowSec - 30, metrics: { temperature: 55.0, humidity: 40.0 } },
+          ],
+        }),
+      );
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', recentFireBatch);
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(3);
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
     });
 
     it('TC-SENSOR-NORM-04: Endpoint Admin IT provisionDevice KHÔNG trả deviceSecret và getStations lấy trực tiếp từ Gateway', async () => {

@@ -15,6 +15,9 @@ public:
     PkiEnrollmentService();
     ~PkiEnrollmentService();
 
+    // Moc thoi gian compile (__DATE__/__TIME__) lam san RTC tranh loi BADCERT_FUTURE voi cert 90 ngay
+    static time_t getCompileTimeEpoch();
+
     // Dong bo RTC duy nhat qua HTTPS HEAD /health Date header (xac thuc Root CA, KHONG dung NTP UDP!)
     static bool syncTimeViaHttpsDate(const char *healthUrl = TIME_SYNC_URL);
 
@@ -46,4 +49,5 @@ private:
     static int64_t daysFromCivil(int y, unsigned m, unsigned d);
     static time_t parseHttpDateHeader(const String &dateStr);
     static bool parseHttpsUrl(const String &url, String &host, uint16_t &port, String &path);
+    static time_t fetchDateViaMbedTlsTimeBootstrap(const String &host, uint16_t port, const String &path);
 };

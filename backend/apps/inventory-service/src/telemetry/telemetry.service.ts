@@ -75,6 +75,7 @@ export class TelemetryService implements OnModuleInit {
     const targetType: 'WAREHOUSE' | 'BRANCH' =
       stationMeta.targetType === 'BRANCH' ? 'BRANCH' : 'WAREHOUSE';
     const targetId = String(stationMeta.targetId || 'CENTRAL_WH').trim();
+    const tempMin = Number(stationMeta.tempMin ?? 15.0);
     const tempMax = Number(stationMeta.tempMax ?? 30.0);
     const humMax = Number(stationMeta.humMax ?? 70.0);
     const fireThreshold = Number(stationMeta.fireThreshold ?? 50.0);
@@ -83,7 +84,8 @@ export class TelemetryService implements OnModuleInit {
       const ts = Number(item.timestamp) || Math.floor(Date.now() / 1000);
       const temp = Number(item.metrics?.temperature ?? 0);
       const hum = Number(item.metrics?.humidity ?? 0);
-      const isGspViolated = temp > tempMax || hum > humMax || temp >= fireThreshold;
+      const isGspViolated =
+        temp > tempMax || temp < tempMin || hum > humMax || temp >= fireThreshold;
 
       return {
         deviceId,

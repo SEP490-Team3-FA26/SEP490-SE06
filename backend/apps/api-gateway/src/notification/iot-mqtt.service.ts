@@ -30,7 +30,7 @@ const HUM_MIN_PHYSICAL = 0;
 const HUM_MAX_PHYSICAL = 100;
 const ALERT_COOLDOWN_SEC = 30;
 const ALERT_VIOLATION_WINDOW_SEC = 60;
-const SEQ_TTL_SEC = 86400;
+const BATCH_LIVE_ALERT_WINDOW_SEC = 300; // Chỉ phát báo cháy/cảnh báo realtime cho bản ghi batch mới trong vòng 5 phút gần nhất
 const MAX_LOCAL_SEQ_ENTRIES = 500;
 
 /**
@@ -65,6 +65,61 @@ for i = 1, #ARGV, 2 do
 end
 redis.call('SET', key, tostring(curBoot) .. ':' .. tostring(curSeq))
 return 1
+`;
+
+/**
+ * Redis Lua script nguyên tử dành riêng cho Offline Batch:
+ * 1. Bắt buộc nội bộ batch phải tăng nghiêm ngặt (chống payload trộn thứ tự/giả mạo).
+ * 2. Bỏ qua các bản ghi đầu batch đã từng được Gateway nhận (do timeout PUBACK QoS 1 ở mạch ESP32)
+ *    thay vì hủy sạch 19 bản ghi mới hợp lệ phía sau.
+ * 3. Trả về vị trí 1-based của bản ghi mới đầu tiên (hoặc 0 nếu toàn bộ là replay/không hợp lệ).
+ */
+const ATOMIC_ADVANCE_BATCH_SEQ_LUA = `
+-- BATCH_DEDUP_ADVANCE
+local key = KEYS[1]
+if #ARGV < 2 or (#ARGV % 2) ~= 0 then
+  return 0
+end
+local prevB = -1
+local prevS = 0
+for i = 1, #ARGV, 2 do
+  local b = tonumber(ARGV[i])
+  local s = tonumber(ARGV[i + 1])
+  if not b or not s or b < 0 or s <= 0 then
+    return 0
+  end
+  if i > 1 and ((b < prevB) or (b == prevB and s <= prevS)) then
+    return 0
+  end
+  prevB = b
+  prevS = s
+end
+local cur = redis.call('GET', key)
+local curBoot = 0
+local curSeq = 0
+if cur then
+  local sep = string.find(cur, ':')
+  if sep then
+    curBoot = tonumber(string.sub(cur, 1, sep - 1)) or 0
+    curSeq = tonumber(string.sub(cur, sep + 1)) or 0
+  else
+    curSeq = tonumber(cur) or 0
+  end
+end
+local firstFreshIdx = 0
+for i = 1, #ARGV, 2 do
+  local b = tonumber(ARGV[i])
+  local s = tonumber(ARGV[i + 1])
+  if (b > curBoot) or (b == curBoot and s > curSeq) then
+    firstFreshIdx = math.floor((i + 1) / 2)
+    break
+  end
+end
+if firstFreshIdx == 0 then
+  return 0
+end
+redis.call('SET', key, tostring(prevB) .. ':' .. tostring(prevS))
+return firstFreshIdx
 `;
 
 @Injectable()
@@ -527,6 +582,120 @@ export class IotMqttService
     }
   }
 
+  private filterAndAdvanceLocalBatchSeq(
+    deviceId: string,
+    pairs: Array<{ boot: number; seq: number }>,
+  ): number {
+    if (!Array.isArray(pairs) || pairs.length === 0) return -1;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      if (!Number.isInteger(p.boot) || p.boot < 0 || !Number.isInteger(p.seq) || p.seq <= 0) {
+        return -1;
+      }
+      if (i > 0) {
+        const prev = pairs[i - 1];
+        if (p.boot < prev.boot || (p.boot === prev.boot && p.seq <= prev.seq)) {
+          return -1;
+        }
+      }
+    }
+    if (this.localSeqWatermark.size >= MAX_LOCAL_SEQ_ENTRIES && !this.localSeqWatermark.has(deviceId)) {
+      const oldest = this.localSeqWatermark.keys().next().value;
+      if (oldest) this.localSeqWatermark.delete(oldest);
+    }
+    const cur = this.localSeqWatermark.get(deviceId) || { boot: 0, seq: 0 };
+    const firstFresh = pairs.findIndex(
+      (p) => p.boot > cur.boot || (p.boot === cur.boot && p.seq > cur.seq),
+    );
+    if (firstFresh < 0) return -1;
+    const last = pairs[pairs.length - 1];
+    this.localSeqWatermark.set(deviceId, { boot: last.boot, seq: last.seq });
+    return firstFresh;
+  }
+
+  /**
+   * Chống Replay & khử trùng lặp cục bộ cho batch offline (trả về chỉ số 0-based của bản ghi mới đầu tiên, hoặc -1 nếu loại bỏ).
+   */
+  private async filterAndAdvanceBatchSeq(
+    deviceId: string,
+    pairs: Array<{ boot: number; seq: number }>,
+  ): Promise<number> {
+    if (!Array.isArray(pairs) || pairs.length === 0) return -1;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      if (!Number.isInteger(p.boot) || p.boot < 0 || !Number.isInteger(p.seq) || p.seq <= 0) {
+        return -1;
+      }
+      if (i > 0) {
+        const prev = pairs[i - 1];
+        if (p.boot < prev.boot || (p.boot === prev.boot && p.seq <= prev.seq)) {
+          this.logger.warn(
+            `[IoT-MQTT-SEC] Batch chua thu tu (boot,seq) khong don dieu tu ${deviceId} -> Loai bo`,
+          );
+          return -1;
+        }
+      }
+    }
+
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') {
+      const idx = this.filterAndAdvanceLocalBatchSeq(deviceId, pairs);
+      if (idx < 0) {
+        this.logger.warn(`[IoT-MQTT-SEC] Phat hien Replay batch (local fallback) tu ${deviceId} -> Loai bo`);
+      }
+      return idx;
+    }
+
+    const key = `iot:seq:${deviceId}`;
+    try {
+      if (typeof (client as any).eval === 'function') {
+        const argv: string[] = [];
+        for (const p of pairs) {
+          argv.push(String(p.boot), String(p.seq));
+        }
+        const firstFreshOneBased = Number(
+          await (client as any).eval(ATOMIC_ADVANCE_BATCH_SEQ_LUA, 1, key, ...argv),
+        );
+        if (!Number.isInteger(firstFreshOneBased) || firstFreshOneBased <= 0) {
+          this.logger.warn(
+            `[IoT-MQTT-SEC] Phat hien Replay/Out-of-order batch (boot,seq) tu ${deviceId} -> Loai bo`,
+          );
+          return -1;
+        }
+        const last = pairs[pairs.length - 1];
+        this.localSeqWatermark.set(deviceId, { boot: last.boot, seq: last.seq });
+        return firstFreshOneBased - 1;
+      }
+
+      const rawPrev = await client.get(key);
+      let curBoot = 0;
+      let curSeq = 0;
+      if (rawPrev !== null) {
+        const parts = String(rawPrev).split(':');
+        if (parts.length === 2) {
+          curBoot = Number(parts[0]) || 0;
+          curSeq = Number(parts[1]) || 0;
+        } else {
+          curSeq = Number(rawPrev) || 0;
+        }
+      }
+      const firstFresh = pairs.findIndex(
+        (p) => p.boot > curBoot || (p.boot === curBoot && p.seq > curSeq),
+      );
+      if (firstFresh < 0) {
+        this.logger.warn(`[IoT-MQTT-SEC] Phat hien Replay batch tu ${deviceId} -> Loai bo`);
+        return -1;
+      }
+      const last = pairs[pairs.length - 1];
+      await client.set(key, `${last.boot}:${last.seq}`);
+      this.localSeqWatermark.set(deviceId, { boot: last.boot, seq: last.seq });
+      return firstFresh;
+    } catch (err: any) {
+      this.logger.warn(`[IoT-MQTT] Loi kiem tra Redis batch seq cho ${deviceId}, dung local fallback: ${err?.message}`);
+      return this.filterAndAdvanceLocalBatchSeq(deviceId, pairs);
+    }
+  }
+
   private getTargetRealtimeRooms(station: VerifiedStationContext): {
     facilityRoom: string;
     managerRoom: string;
@@ -568,14 +737,19 @@ export class IotMqttService
   }
 
   /**
-   * Đếm số lần vi phạm liên tiếp bằng Redis (`INCR` + `EXPIRE 60`), fallback sang local bounded Map khi Redis mất kết nối
+   * Đếm số lần vi phạm liên tiếp bằng Redis (`INCR` + `EXPIRE 60`), fallback sang local bounded Map khi Redis mất kết nối.
+   * Hỗ trợ `step > 1` cho batch offline chứa nhiều mẫu vi phạm liên tiếp.
    */
-  private async incrementViolationCount(deviceId: string): Promise<number> {
+  private async incrementViolationCount(deviceId: string, step = 1): Promise<number> {
+    const safeStep = Math.max(1, Math.min(3, Math.floor(step)));
     const client = this.redisService?.getClient?.();
     if (client && client.status === 'ready') {
       try {
         const key = `iot:alert:viol:${deviceId}`;
-        const count = await client.incr(key);
+        let count = 0;
+        for (let i = 0; i < safeStep; i++) {
+          count = await client.incr(key);
+        }
         await client.expire(key, ALERT_VIOLATION_WINDOW_SEC);
         return count;
       } catch {
@@ -584,7 +758,7 @@ export class IotMqttService
     }
     const now = Date.now();
     const cur = this.localViolationCount.get(deviceId);
-    const next = cur && now < cur.expireAt ? cur.count + 1 : 1;
+    const next = cur && now < cur.expireAt ? cur.count + safeStep : safeStep;
     this.localViolationCount.set(deviceId, {
       count: next,
       expireAt: now + ALERT_VIOLATION_WINDOW_SEC * 1000,
@@ -606,13 +780,20 @@ export class IotMqttService
   private async evaluateTemperatureAlerts(
     station: VerifiedStationContext,
     temp: number,
+    hum?: number,
+    violationStep = 1,
   ): Promise<void> {
     const { deviceId, name: stationName, targetType, targetId, facilityName } = station;
+    const tempMin = Number(station.tempMin ?? 15.0);
     const tempThreshold = Number(station.tempMax ?? 30.0);
+    const humThreshold = Number(station.humMax ?? 70.0);
     const fireThreshold = Number(station.fireThreshold ?? 50.0);
 
     const isFireEmergency = temp >= fireThreshold;
     const isOverTemp = temp > tempThreshold;
+    const isUnderTemp = temp < tempMin;
+    const isOverHum = hum !== undefined && Number.isFinite(hum) && hum > humThreshold;
+    const isGspViolated = isOverTemp || isUnderTemp || isOverHum;
 
     const { facilityRoom, managerRoom } = this.getTargetRealtimeRooms(station);
     const facilityLabel =
@@ -690,24 +871,55 @@ export class IotMqttService
       return;
     }
 
-    if (isOverTemp) {
-      const count = await this.incrementViolationCount(deviceId);
+    if (isGspViolated) {
+      const count = await this.incrementViolationCount(deviceId, violationStep);
       if (count < 3) return;
 
       const cooldownAcquired = await this.acquireAlertCooldown(deviceId);
       if (!cooldownAcquired) return;
 
+      let title: string;
+      let body: string;
+      let notifMessage: string;
+      let currentValue = temp;
+      let thresholdValue = tempThreshold;
+      let severity: 'WARNING' | 'CRITICAL' = 'WARNING';
+
+      if (isOverTemp) {
+        title = `CẢNH BÁO QUÁ NHIỆT GSP • ${facilityLabel}`;
+        body = `Nhiệt độ tại ${facilityLabel} (${stationName}) là ${temp}°C, vượt ngưỡng an toàn ${tempThreshold}°C!`;
+        notifMessage = `Nhiệt độ tại ${facilityLabel} (${stationName}) đạt ${temp}°C, vượt ngưỡng GSP ${tempThreshold}°C!`;
+        currentValue = temp;
+        thresholdValue = tempThreshold;
+        severity = temp > tempThreshold + 3.0 ? 'CRITICAL' : 'WARNING';
+      } else if (isUnderTemp) {
+        title = `CẢNH BÁO NHIỆT ĐỘ THẤP GSP • ${facilityLabel}`;
+        body = `Nhiệt độ tại ${facilityLabel} (${stationName}) giảm xuống ${temp}°C, thấp hơn ngưỡng tối thiểu ${tempMin}°C!`;
+        notifMessage = `Nhiệt độ tại ${facilityLabel} (${stationName}) giảm xuống ${temp}°C, dưới ngưỡng GSP ${tempMin}°C!`;
+        currentValue = temp;
+        thresholdValue = tempMin;
+        severity = temp < tempMin - 3.0 ? 'CRITICAL' : 'WARNING';
+      } else {
+        const humVal = Number(hum);
+        title = `CẢNH BÁO ĐỘ ẨM CAO GSP • ${facilityLabel}`;
+        body = `Độ ẩm tại ${facilityLabel} (${stationName}) là ${humVal}%, vượt ngưỡng an toàn ${humThreshold}%!`;
+        notifMessage = `Độ ẩm tại ${facilityLabel} (${stationName}) đạt ${humVal}%, vượt ngưỡng GSP ${humThreshold}%!`;
+        currentValue = humVal;
+        thresholdValue = humThreshold;
+        severity = humVal > humThreshold + 10.0 ? 'CRITICAL' : 'WARNING';
+      }
+
       this.logger.warn(
-        `[IOT PUSH TRIGGERED] ${facilityLabel} (${deviceId}) nhiet do ${temp}C > ${tempThreshold}C lien tuc ${count} mau -> Canh bao GSP`,
+        `[IOT PUSH TRIGGERED] ${facilityLabel} (${deviceId}) vi pham GSP (T=${temp}C, H=${hum ?? '--'}%) lien tuc ${count} mau -> Canh bao GSP`,
       );
 
       this.pushService
         .sendToFacilityManager(targetType, targetId, {
-          title: `CẢNH BÁO QUÁ NHIỆT GSP • ${facilityLabel}`,
-          body: `Nhiệt độ tại ${facilityLabel} (${stationName}) là ${temp}°C, vượt ngưỡng an toàn ${tempThreshold}°C!`,
+          title,
+          body,
           channelId: 'iot_temperature_critical',
           sound: 'default',
-          severity: 'WARNING',
+          severity,
           data: {
             type: 'IOT_TEMPERATURE_ALERT',
             deviceId,
@@ -716,7 +928,8 @@ export class IotMqttService
             targetType,
             targetId,
             temp: String(temp),
-            threshold: String(tempThreshold),
+            ...(hum !== undefined ? { humidity: String(hum) } : {}),
+            threshold: String(thresholdValue),
           },
         })
         .catch((e) => this.logger.error(`Loi gui push alert: ${e?.message}`));
@@ -725,7 +938,7 @@ export class IotMqttService
         .create({
           type: 'IOT_TEMPERATURE_ALERT',
           targetRooms: [facilityRoom, 'admin'],
-          message: `Nhiệt độ tại ${facilityLabel} (${stationName}) đạt ${temp}°C, vượt ngưỡng GSP ${tempThreshold}°C!`,
+          message: notifMessage,
         })
         .catch((e) => this.logger.warn(`Loi luu notification DB: ${e?.message}`));
 
@@ -735,9 +948,9 @@ export class IotMqttService
           stationName,
           targetType,
           targetId,
-          currentValue: temp,
-          thresholdValue: tempThreshold,
-          severity: temp > tempThreshold + 3.0 ? 'CRITICAL' : 'WARNING',
+          currentValue,
+          thresholdValue,
+          severity,
         })
         .catch((e) => this.logger.warn(`Loi luu iot_alert DB: ${e?.message}`));
       return;
@@ -769,22 +982,34 @@ export class IotMqttService
         this.validateAndNormalizeRecord(r, nowSec, true),
       );
 
-      const seqOk = await this.checkAndAdvanceSeq(
+      const firstFreshIdx = await this.filterAndAdvanceBatchSeq(
         station.deviceId,
         normalizedRecords.map((r: any) => ({ boot: r.boot, seq: r.seq })),
       );
-      if (!seqOk) return;
+      if (firstFreshIdx < 0) return;
 
-      for (const rec of normalizedRecords) {
+      const freshRecords =
+        firstFreshIdx > 0 ? normalizedRecords.slice(firstFreshIdx) : normalizedRecords;
+      if (firstFreshIdx > 0) {
+        this.logger.warn(
+          `[IoT-MQTT] Bo qua ${firstFreshIdx} ban ghi trung lap QoS 1 o dau batch tu ${station.deviceId}, giu lai ${freshRecords.length} ban ghi moi`,
+        );
+      }
+
+      for (const rec of freshRecords) {
         const t = rec.metrics.temperature;
         const h = rec.metrics.humidity;
         rec.status.alert =
-          rec.status.alert || t > station.tempMax || h > station.humMax || t >= station.fireThreshold;
+          rec.status.alert ||
+          t > station.tempMax ||
+          t < station.tempMin ||
+          h > station.humMax ||
+          t >= station.fireThreshold;
       }
 
-      const latest = normalizedRecords[normalizedRecords.length - 1];
+      const latest = freshRecords[freshRecords.length - 1];
+      const { facilityRoom, viewerRooms } = this.getTargetRealtimeRooms(station);
       if (this.wsGateway?.server) {
-        const { viewerRooms } = this.getTargetRealtimeRooms(station);
         for (const room of viewerRooms) {
           this.wsGateway.server.to(room).emit('sensor:telemetry', {
             deviceId: station.deviceId,
@@ -797,11 +1022,69 @@ export class IotMqttService
         }
       }
 
-      const maxTempInBatch = normalizedRecords.reduce(
-        (max: number, r: any) => Math.max(max, r.metrics.temperature),
-        normalizedRecords[0].metrics.temperature,
+      // Chỉ kích hoạt cảnh báo cháy/vi phạm GSP realtime cho các mẫu mới trong cửa sổ 5 phút gần nhất
+      // (dữ liệu quá khứ cũ vẫn được lưu MongoDB kèm status.alert=true phục vụ kiểm toán GSP)
+      const recentFreshRecords = freshRecords.filter(
+        (r: any) => r.timestamp >= nowSec - BATCH_LIVE_ALERT_WINDOW_SEC,
       );
-      await this.evaluateTemperatureAlerts(station, maxTempInBatch);
+      if (recentFreshRecords.length > 0) {
+        const recentAlerts = recentFreshRecords.filter((r: any) => r.status.alert);
+        if (recentAlerts.length > 0 && this.wsGateway?.server) {
+          const alertRec = recentAlerts[recentAlerts.length - 1];
+          this.wsGateway.server.to(facilityRoom).emit('sensor:alert', {
+            deviceId: station.deviceId,
+            stationName: station.name,
+            facilityName: station.facilityName,
+            targetType: station.targetType,
+            targetId: station.targetId,
+            title: `CẢNH BÁO NHIỆT ĐỘ / ĐỘ ẨM • ${station.facilityName}`,
+            metrics: alertRec.metrics,
+            temp: alertRec.metrics.temperature,
+            timestamp: alertRec.timestamp,
+          });
+        }
+
+        const fireRec = recentFreshRecords.reduce(
+          (best: any, r: any) =>
+            r.metrics.temperature >= station.fireThreshold &&
+            (!best || r.metrics.temperature > best.metrics.temperature)
+              ? r
+              : best,
+          null,
+        );
+        if (fireRec) {
+          await this.evaluateTemperatureAlerts(
+            station,
+            fireRec.metrics.temperature,
+            fireRec.metrics.humidity,
+            1,
+          );
+        } else {
+          const isRecGspViolated = (r: any) =>
+            r.metrics.temperature > station.tempMax ||
+            r.metrics.temperature < station.tempMin ||
+            r.metrics.humidity > station.humMax;
+          let trailingViolations = 0;
+          for (let i = recentFreshRecords.length - 1; i >= 0; i--) {
+            if (isRecGspViolated(recentFreshRecords[i])) {
+              trailingViolations++;
+            } else {
+              break;
+            }
+          }
+          const latestRecent = recentFreshRecords[recentFreshRecords.length - 1];
+          if (trailingViolations > 0) {
+            await this.evaluateTemperatureAlerts(
+              station,
+              latestRecent.metrics.temperature,
+              latestRecent.metrics.humidity,
+              trailingViolations,
+            );
+          } else {
+            await this.resetViolationCount(station.deviceId);
+          }
+        }
+      }
       this.iotDeviceService.touchLastSeen(station.deviceId, latest.metrics);
 
       this.inventoryClient.emit(
@@ -809,7 +1092,7 @@ export class IotMqttService
         JSON.stringify({
           deviceId: station.deviceId,
           isBatch: true,
-          records: normalizedRecords,
+          records: freshRecords,
           stationMeta,
           receivedAt: new Date().toISOString(),
         }),
@@ -828,6 +1111,7 @@ export class IotMqttService
     const isAlert =
       normalizedRecord.status.alert ||
       temp > station.tempMax ||
+      temp < station.tempMin ||
       hum > station.humMax ||
       temp >= station.fireThreshold;
     normalizedRecord.status.alert = isAlert;
@@ -860,7 +1144,7 @@ export class IotMqttService
       }
     }
 
-    await this.evaluateTemperatureAlerts(station, temp);
+    await this.evaluateTemperatureAlerts(station, temp, hum, 1);
     this.iotDeviceService.touchLastSeen(station.deviceId, normalizedRecord.metrics);
 
     this.inventoryClient.emit(

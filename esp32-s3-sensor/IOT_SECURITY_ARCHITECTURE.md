@@ -26,8 +26,9 @@ flowchart TB
     end
 
     subgraph VPS["Docker Production Network (wdp301-network)"]
-        MOSQ["Eclipse Mosquitto 2.x (64MB RAM)<br/>:8883 External mTLS (ESP32)<br/>:8884 Internal mTLS (api-gateway)<br/>CN-based ACL + LWT + SIGHUP CRL Watcher"]
-        PKI[("Shared Volume: iot_pki<br/>api-gateway (:rw) /app/iot-pki<br/>mosquitto (:ro) /mosquitto/certs")]
+        MOSQ["Eclipse Mosquitto 2.x (64MB RAM)<br/>:8883 External mTLS (ESP32, acl.external.conf)<br/>:8884 Internal mTLS (api-gateway, acl.internal.conf)<br/>Per-Listener ACL + LWT + Active-Session CRL Enforcer"]
+        PKI_PRIV[("Volume iot_pki (Private)<br/>CHỈ api-gateway (:rw) /app/iot-pki<br/>ca.key, gateway.key (0600, uid 1000)")]
+        PKI_BRK[("Volume iot_pki_broker (Broker)<br/>api-gateway (:rw) /app/iot-pki-broker<br/>mosquitto (:ro) /mosquitto/certs<br/>ca.crt, server.crt/key (0640), crl.pem")]
         GW["API Gateway (Single Source of Truth)<br/>IotPkiService + IotDeviceService + IotMqttService<br/>RBAC & Branch Isolation"]
         REDIS[("Redis 7<br/>0ms Revoke (iot:revoked:*)<br/>Anti-Replay (iot:seq:*)<br/>Alert Cooldown/Debounce<br/>Pub/Sub Cache Invalidation")]
         KAFKA["Apache Kafka<br/>sensor.telemetry.ingest<br/>(kèm verified stationMeta)"]
@@ -46,8 +47,9 @@ flowchart TB
     CHIP -- "HEAD /health (RTC) + POST/GET /api/sensor/enroll/*" --> CF_PROXY --> NGINX --> GW
     SHT -- "MQTTS + mTLS (Client Cert CN=deviceId)" --> CF_DNS --> MOSQ
     MOSQ <-- "MQTTS + mTLS :8884 (CN=api-gateway)" --> GW
-    PKI -. ":rw" .-> GW
-    PKI -. ":ro" .-> MOSQ
+    PKI_PRIV -. ":rw (isolated)" .-> GW
+    PKI_BRK -. ":rw" .-> GW
+    PKI_BRK -. ":ro" .-> MOSQ
     GW <--> REDIS
     GW <--> MONGO
     GW --> KAFKA --> INV --> MONGO
@@ -74,38 +76,43 @@ flowchart TB
 
 ## 2. Internal PKI (ECDSA P-256) & Chống Deadlock Khởi Động
 
-### 2.1 Cấu Trúc Kho Chứng Chỉ (`iot_pki` Volume)
+### 2.1 Cấu Trúc Kho Chứng Chỉ Tách Biệt (`iot_pki` & `iot_pki_broker` Volumes)
 
-Toàn bộ hạ tầng chứng chỉ nội bộ nằm trong Docker named volume `iot_pki`, được gắn (mount) theo nguyên tắc đặc quyền tối thiểu (**Least Privilege**):
-- `api-gateway`: gắn **Đọc/Ghi (`:rw`)** tại `/app/iot-pki` (`IOT_PKI_DIR=/app/iot-pki`).
-- `mosquitto`: gắn **Chỉ đọc (`:ro`)** tại `/mosquitto/certs`.
+Hệ thống tách hoàn toàn khóa bí mật CA/Gateway khỏi chứng chỉ của Broker thành 2 Docker named volumes độc lập theo nguyên tắc đặc quyền tối thiểu (**Least Privilege**), kết hợp user non-root `node` (`uid 1000`, supplementary group `mosquitto` `gid 1883`):
+- **`iot_pki` (Private Volume — CHỈ `api-gateway`):** gắn `:rw` tại `/app/iot-pki` (`IOT_PKI_DIR=/app/iot-pki`, `1000:1000`, `chmod 700`). Container `mosquitto` **tuyệt đối không mount volume này**, nên `ca.key` và `gateway.key` không thể bị lộ ngay cả khi broker bị xâm nhập.
+- **`iot_pki_broker` (Broker Volume):** `api-gateway` gắn `:rw` tại `/app/iot-pki-broker` (`IOT_PKI_BROKER_DIR=/app/iot-pki-broker`, `1000:1883`, `chmod 750`); `mosquitto` gắn **Chỉ đọc (`:ro`)** tại `/mosquitto/certs`.
 
-| Tập tin | Chmod | Chủ sở hữu / Quyền đọc | Mục đích & Chuẩn kỹ thuật |
-|---|---:|---|---|
-| `ca.crt` | `0644` | Gateway + Mosquitto | Chứng chỉ **ABC Pharmacy IoT Root CA** (ECDSA P-256, hiệu lực 10 năm, `CA:TRUE, pathlen:0`, `keyCertSign, cRLSign`) |
-| `ca.key` | `0600` | **CHỈ `api-gateway` (uid 0)** | Khóa bí mật Root CA. Tiến trình `mosquitto` (uid 1883) **không có quyền đọc**, chống lộ Root CA ngay cả khi broker bị xâm nhập |
-| `server.crt` | `0644` | Gateway + Mosquitto | Chứng chỉ máy chủ Mosquitto (ECDSA P-256, 3 năm, `serverAuth`, SAN: `DNS:mqtt.abcpharmacy.store, DNS:mosquitto, IP:127.0.0.1`) |
-| `server.key` | `0644` | Gateway + Mosquitto (uid 1883) | Khóa bí mật TLS của Mosquitto (cần quyền đọc cho uid 1883 để reload `SIGHUP` không lỗi quyền) |
-| `gateway.crt` | `0644` | Gateway | Chứng chỉ Client mTLS của API Gateway (`CN=api-gateway`, `clientAuth`, 3 năm) |
-| `gateway.key` | `0600` | **CHỈ `api-gateway` (uid 0)** | Khóa bí mật Client mTLS của API Gateway |
-| `crl.pem` | `0644` | Gateway (ghi atomic) + Mosquitto (đọc) | Danh sách thu hồi chứng chỉ chuẩn **RFC 5280 X.509 CRL** (ghi qua file tạm rồi `rename` nguyên tử để tránh Mosquitto đọc phải file dở dang) |
+| Tập tin | Volume | Chmod / Owner | Mục đích & Chuẩn kỹ thuật |
+|---|---|---:|---|
+| `ca.crt` | `iot_pki` & `iot_pki_broker` | `0644` | Chứng chỉ **ABC Pharmacy IoT Root CA** (ECDSA P-256, hiệu lực 10 năm, `CA:TRUE, pathlen:0`, `keyCertSign, cRLSign`) |
+| `ca.key` | **CHỈ `iot_pki`** | `0600` (`1000:1000`) | Khóa bí mật Root CA. **Không bao giờ mount vào Mosquitto** |
+| `gateway.crt` | **CHỈ `iot_pki`** | `0644` (`1000:1000`) | Chứng chỉ Client mTLS của API Gateway (`CN=api-gateway`, `clientAuth`, 3 năm) |
+| `gateway.key` | **CHỈ `iot_pki`** | `0600` (`1000:1000`) | Khóa bí mật Client mTLS của API Gateway. **Không bao giờ mount vào Mosquitto** |
+| `server.crt` | `iot_pki_broker` | `0644` | Chứng chỉ máy chủ Mosquitto (ECDSA P-256, 3 năm, `serverAuth`, SAN: `DNS:mqtt.abcpharmacy.store, DNS:mosquitto, DNS:localhost, IP:127.0.0.1`) |
+| `server.key` | `iot_pki_broker` | `0640` (`1000:1883`) | Khóa bí mật TLS của Mosquitto — chỉ đọc bởi `api-gateway` (`uid 1000`) và group `mosquitto` (`gid 1883`), **không world-readable** |
+| `crl.pem` | `iot_pki_broker` | `0644` | Danh sách thu hồi chứng chỉ chuẩn **RFC 5280 X.509 CRL** (ghi qua file tạm rồi `rename` nguyên tử) |
+| `crl.revoked.sha256` | `iot_pki_broker` | `0644` | Dấu vân tay SHA-256 danh sách serial bị thu hồi để phân biệt thu hồi mới (restart broker cắt phiên sống) với gia hạn `nextUpdate` 24h (`SIGHUP` zero-downtime) |
 
 ### 2.2 Cơ Chế Chống Chicken-and-Egg Deadlock Khi Triển Khai Mới
 
-Khi triển khai mới trên VPS sạch (`docker compose -f docker-compose.prod.yml up -d`), `mosquitto` không thể tự ghi vào volume `:ro`, còn `api-gateway` cần kết nối tới `mosquitto`. Hệ thống giải quyết triệt để vòng lặp phụ thuộc bằng 3 lớp phối hợp:
+Khi triển khai mới trên VPS sạch (`docker compose -f docker-compose.prod.yml up -d`), `mosquitto` không thể tự ghi vào volume `:ro`, còn `api-gateway` cần kết nối tới `mosquitto`. Hệ thống giải quyết triệt để vòng lặp phụ thuộc bằng 4 lớp phối hợp:
 
-1. **Không khai báo `depends_on` vòng tròn** giữa `api-gateway` và `mosquitto` trong `docker-compose.prod.yml`.
-2. **`IotPkiService` trong `api-gateway`** tự động kiểm tra `/app/iot-pki` lúc khởi động (dùng pure Node.js WebCrypto, không phụ thuộc binary hệ điều hành) và tạo đủ 7 tập tin PKI nêu trên nếu chưa tồn tại (tuyệt đối không ghi đè chứng chỉ đã có). Đồng thời `IotMqttService` tự thử kết nối lại (`reconnectPeriod`) một cách êm ái nếu Mosquitto chưa sẵn sàng.
-3. **`backend/docker/mosquitto/entrypoint.sh`** kiểm tra 4 tập tin bắt buộc (`ca.crt`, `server.crt`, `server.key`, `crl.pem`) trước khi khởi chạy `/usr/sbin/mosquitto`:
+1. **One-shot init container `iot-pki-init`** chuẩn hóa quyền sở hữu `1000:1000` (`700`) cho `iot_pki` và `1000:1883` (`750`) cho `iot_pki_broker` trước khi `api-gateway` và `mosquitto` khởi động.
+2. **Không khai báo `depends_on` vòng tròn** giữa `api-gateway` và `mosquitto` trong `docker-compose.prod.yml`.
+3. **`IotPkiService` trong `api-gateway`** tự động kiểm tra `/app/iot-pki` & `/app/iot-pki-broker` lúc khởi động (dùng pure Node.js WebCrypto) và tạo đủ các tập tin PKI nếu chưa tồn tại (tuyệt đối không ghi đè chứng chỉ đã có). Đồng thời `IotMqttService` tự thử kết nối lại (`reconnectPeriod: 5000`) nếu Mosquitto chưa sẵn sàng.
+4. **`backend/docker/mosquitto/entrypoint.sh`** kiểm tra đủ 5 tập tin bắt buộc (`ca.crt`, `server.crt`, `server.key`, `crl.pem`, `crl.revoked.sha256`) trước khi khởi chạy `/usr/sbin/mosquitto`:
    - Nếu chưa có, script chờ sạch sẽ mỗi 1 giây (không crash-loop container).
-   - Ngay khi `api-gateway` (hoặc script pre-deploy `backend/docker/mosquitto/init-pki.sh`) tạo xong file, Mosquitto lập tức mở cổng `8883` và `8884`.
-   - Sau khi khởi động, vòng lặp nền nhẹ (< 1MB RAM) kiểm tra `sha256sum` của `crl.pem` và `server.crt` mỗi **5 giây**; khi có thay đổi (Admin IT thu hồi thiết bị), script tự gửi tín hiệu **`SIGHUP`** cho tiến trình Mosquitto để nạp lại CRL tức thời mà không ngắt kết nối của các thiết bị hợp lệ khác.
+   - Sau khi khởi động, vòng lặp nền nhẹ (< 1MB RAM) kiểm tra mỗi **5 giây**:
+     - Nếu `crl.revoked.sha256` thay đổi (có thiết bị mới bị thu hồi) → **restart gọn Mosquitto (~200ms)** để cắt đứt ngay lập tức phiên TCP/mTLS đang sống của thiết bị bị mất cắp.
+     - Nếu chỉ `crl.pem` (gia hạn `nextUpdate` định kỳ 24h) hoặc `server.crt` thay đổi → gửi **`SIGHUP` zero-downtime**.
 
-> **Tùy chọn Pre-Bootstrap Offline (OpenSSL):** Quản trị viên có thể chủ động tạo trước bộ PKI vào Docker volume `wdp301_iot_pki` trước khi chạy Compose bằng script [init-pki.sh](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/init-pki.sh):
+> **Tùy chọn Pre-Bootstrap Offline (OpenSSL):** Quản trị viên có thể chủ động tạo trước bộ PKI vào 2 Docker volumes bằng script [init-pki.sh](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/init-pki.sh):
 > ```bash
-> docker volume create wdp301_iot_pki
+> docker volume create wdp301_iot_pki && docker volume create wdp301_iot_pki_broker
 > docker run --rm \
 >   -v wdp301_iot_pki:/pki \
+>   -v wdp301_iot_pki_broker:/pki-broker \
+>   -e IOT_PKI_BROKER_DIR=/pki-broker \
 >   -v "$PWD/backend/docker/mosquitto/init-pki.sh:/init-pki.sh:ro" \
 >   alpine:3.20 sh -c "apk add --no-cache openssl && sh /init-pki.sh /pki"
 > ```
@@ -118,14 +125,14 @@ Khi triển khai mới trên VPS sạch (`docker compose -f docker-compose.prod.
 - **Ứng dụng tương thích:** Ứng dụng chính chủ **ESP BLE Provisioning** của Espressif trên iOS App Store và Google Play.
 - **Định danh & Mã PoP duy nhất cho từng mạch:**
   - Tên dịch vụ BLE: `PROV_<6-ky-tu-cuoi-MAC>` (ví dụ `PROV_A1B2C3`).
-  - Mã `PoP`: chuỗi ngẫu nhiên 8–12 ký tự alphanumeric sinh bởi bộ tạo số ngẫu nhiên phần cứng (`esp_fill_random`) khi mạch chưa cấu hình, lưu trong NVS (tuyệt đối không hardcode mật khẩu dùng chung).
-  - Mạch in ra Serial chuỗi JSON QR chuẩn Espressif để kỹ thuật viên quét bằng app:
+  - Mã `PoP`: chuỗi ngẫu nhiên 10 ký tự alphanumeric sinh bởi bộ tạo số ngẫu nhiên phần cứng (`esp_fill_random`), lưu ở namespace NVS riêng `iot_factory` (được bảo toàn qua Factory Reset để khớp tem QR in trên vỏ thiết bị; với profile `esp32s3_prod_hardened`, PoP phải được nạp sẵn vào phân vùng NVS tại nhà máy bằng `nvs_partition_gen.py` trước khi khóa eFuse vì Serial bị ẩn PoP).
+  - Mạch bản `esp32s3_dev` in ra Serial chuỗi JSON QR chuẩn Espressif để kỹ thuật viên quét bằng app:
     ```json
     {"ver":"v1","name":"PROV_A1B2C3","pop":"K9M4P7X2Q8","transport":"ble"}
     ```
 - **Thu hồi bề mặt tấn công sau cài đặt:**
   - Ngay khi kết nối Wi-Fi và hoàn tất bắt tay MQTTS mTLS thành công, firmware giải phóng hoàn toàn bộ nhớ BLE (`WIFI_PROV_SCHEME_HANDLER_FREE_BTDM`), đóng hẳn BLE quảng bá.
-  - Để cấu hình lại Wi-Fi hoặc cấp lại thiết bị, nhân viên phải **thao tác vật lý** nhấn giữ nút `BOOT` (`GPIO 0`) trong **5 giây** để xóa NVS và quay về chế độ BLE Provisioning.
+  - Để cấu hình lại Wi-Fi hoặc cấp lại thiết bị, nhân viên phải **thao tác vật lý** nhấn giữ nút `BOOT` (`GPIO 0`) trong **5 giây** để xóa NVS (Wi-Fi, Private Key, Certs, Config) cùng toàn bộ backlog LittleFS (`/telemetry_offline.bin`, `/history.bin`) tránh rò rỉ dữ liệu giữa các cơ sở, giữ nguyên `iot_factory` (PoP) & `iot_mono` (`boot_cnt`), rồi quay về chế độ BLE Provisioning.
 
 ---
 
@@ -194,11 +201,11 @@ sequenceDiagram
 | Method & Endpoint | Phân quyền | Request / Response chính |
 |---|---|---|
 | `POST /api/sensor/enroll/request` | Public (Nginx rate-limit `1r/s`, `burst=10`, `32KB`, `429`) | Body: `{ deviceId, csrPem, fwVersion? }` → `{ status: "PENDING_APPROVAL", deviceId, fingerprint }` |
-| `GET /api/sensor/enroll/status` | Public (Nginx rate-limit `1r/s`, `burst=10`, `429`) | Query: `?deviceId=&fingerprint=` → `{ status: "PENDING_APPROVAL" }` hoặc `{ status: "ACTIVE", certPem, caCertPem, mqttUri, config: { v, tempMin, tempMax, humMax, fireThreshold } }` (cấp trong cửa sổ 5 phút kể từ lần giao đầu tiên) hoặc `{ status: "REJECTED" }` |
-| `GET /api/sensor/admin/devices` | JWT + `@Roles('admin')` | Danh sách toàn bộ trạm, trạng thái PKI, `pendingFingerprint`, `certSerial`, `certFingerprint`, `certExpiresAt`, `online`, `fwVersion` |
+| `GET /api/sensor/enroll/status` | Public (Nginx rate-limit `1r/s`, `burst=10`, `429`) | Query: `?deviceId=&fingerprint=` → `{ status: "PENDING_APPROVAL" }` hoặc `{ status: "ACTIVE", certPem, caCertPem, mqttUri, config: { v, tempMin, tempMax, humMax, fireThreshold } }` (cấp tối đa trong cửa sổ **60 giây** từ lần giao đầu tiên và xóa `certPem` khỏi DB ngay khi thiết bị online mTLS) hoặc `{ status: "REJECTED" }` |
+| `GET /api/sensor/admin/devices` | JWT + `@Roles('admin')` | Danh sách toàn bộ trạm, trạng thái PKI, `pendingFingerprint`, `pendingCandidateFingerprints` (tối đa 5 ứng viên CSR chống Enrollment Squatting), `certSerial`, `certFingerprint`, `certExpiresAt`, `online`, `fwVersion` |
 | `POST /api/sensor/admin/devices` | JWT + `@Roles('admin')` | Tạo trạm mới ở trạng thái `AWAITING_ENROLL` (15 phút), không trả về secret |
 | `PATCH /api/sensor/admin/devices/:deviceId` | JWT + `@Roles('admin')` | Cập nhật cơ sở/ngưỡng GSP -> tăng `configVersion` -> tự đẩy MQTT retained `cmd` |
-| `POST /api/sensor/admin/devices/:deviceId/approve-enroll` | JWT + `@Roles('admin')` | Ký X.509 Client Cert từ CSR đang chờ -> `ACTIVE` |
+| `POST /api/sensor/admin/devices/:deviceId/approve-enroll` | JWT + `@Roles('admin')` | Body bắt buộc `{ fingerprint }` (đối chiếu constant-time với ứng viên CSR) -> Ký X.509 Client Cert -> `ACTIVE` |
 | `POST /api/sensor/admin/devices/:deviceId/reopen-enroll` | JWT + `@Roles('admin')` | Thu hồi cert cũ vào CRL (nếu có) -> mở lại cửa sổ `AWAITING_ENROLL` 15 phút |
 | `POST /api/sensor/admin/devices/:deviceId/revoke` | JWT + `@Roles('admin')` | Ghi `certSerial` vào CRL + set Redis `iot:revoked:<deviceId>` + bắn `/cmd` `revoked` -> `REVOKED` |
 | `POST /api/sensor/admin/devices/:deviceId/ota` | JWT + `@Roles('admin')` | Body: `{ version, url, sha256, signature }` -> phát lệnh Signed OTA qua MQTT `/cmd` |
@@ -210,19 +217,21 @@ sequenceDiagram
 
 ### 5.1 Cấu Hình Listener & ACL
 
-Cấu hình chuẩn hóa tại [mosquitto.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/mosquitto.conf) và [acl.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.conf):
+Cấu hình chuẩn hóa tại [mosquitto.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/mosquitto.conf), [acl.external.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.external.conf) và [acl.internal.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.internal.conf):
 
 - **Không có listener plaintext** (không mở cổng 1883); `allow_anonymous false`; tối thiểu `tls_version tlsv1.2`; `require_certificate true`; `use_identity_as_username true`.
-- **Giới hạn tài nguyên chống DoS:** `max_packet_size 131072` (128KB), `max_inflight_messages 20`, `max_queued_messages 500`, `max_keepalive 120`, bộ nhớ container giới hạn `64m`.
-- **Hai Listener tách biệt:**
-  - **Cổng `8883` (External):** Publish ra host (`8883:8883`) cho các trạm ESP32-S3 kết nối tới `mqtts://mqtt.abcpharmacy.store:8883`.
-  - **Cổng `8884` (Internal Docker Network):** Chỉ nội bộ mạng `wdp301-network`, không mở ra host; `api-gateway` kết nối `mqtts://mosquitto:8884` bằng chứng chỉ `gateway.crt` (`CN=api-gateway`).
+- **Giới hạn tài nguyên chống DoS:** `max_packet_size 32768` (32KB), `message_size_limit 32768`, `max_inflight_messages 20`, `max_queued_messages 100`, `max_keepalive 60`, `per_listener_settings true`, bộ nhớ container giới hạn `64m`, chỉ bật cipher AEAD + PFS (`ECDHE-ECDSA-AES128-GCM-SHA256`, ...).
+- **Hai Listener tách biệt hoàn toàn ACL (`per_listener_settings true`):**
+  - **Cổng `8883` (External — `acl.external.conf`):** Publish ra host (`8883:8883`) cho các trạm ESP32-S3 kết nối tới `mqtts://mqtt.abcpharmacy.store:8883` (`max_connections 100`). **Không có luật `user api-gateway` trên cổng 8883**.
+  - **Cổng `8884` (Internal Docker Network — `acl.internal.conf`):** Chỉ nội bộ mạng `wdp301-network`, không mở ra host (`max_connections 10`); `api-gateway` kết nối `mqtts://mosquitto:8884` bằng chứng chỉ `gateway.crt` (`CN=api-gateway`).
 - **Quy tắc ACL theo Common Name (`%u = X.509 CN`):**
   ```text
+  # acl.external.conf (Listener 8883 - ESP32-S3 ONLY)
   pattern write abcpharmacy/devices/%u/telemetry
   pattern write abcpharmacy/devices/%u/status
   pattern read  abcpharmacy/devices/%u/cmd
 
+  # acl.internal.conf (Listener 8884 - API Gateway ONLY)
   user api-gateway
   topic readwrite abcpharmacy/devices/#
   ```
@@ -232,33 +241,34 @@ Cấu hình chuẩn hóa tại [mosquitto.conf](file:///c:/Users/PhucHe/Download
 
 | Topic | Hướng | QoS / Retain | Cấu trúc JSON |
 |---|---|---|---|
-| `abcpharmacy/devices/<deviceId>/telemetry` | ESP32 → Gateway | QoS 1 / `retain=false` | **Bản tin đơn:** `{ "device_id": "<id>", "batch": false, "count": 1, "timestamp": <epoch>, "seq": <uint32>, "metrics": { "temperature": 24.5, "humidity": 55.0, "dew_point": 14.9, "vpd": 1.38 }, "diagnostics": { "chip_temp": 38.2, "cpu_load": 12.4, "cpu0": 10.1, "cpu1": 14.7, "free_heap": 182400, "uptime_sec": 3600, "wifi_rssi": -58 }, "status": { "alert": false, "sensor_valid": true } }`<br/>**Bản tin lô (flush offline backlog):** `{ "device_id": "<id>", "batch": true, "count": N, "records": [ { "timestamp", "seq", "metrics": { ... }, "diagnostics": { ... }, "status": { ... } }, ... ] }` *(Gateway luôn lấy `deviceId` từ topic, từ chối nếu `device_id` trong payload lệch)* |
+| `abcpharmacy/devices/<deviceId>/telemetry` | ESP32 → Gateway | QoS 1 / `retain=false` | **Bản tin đơn:** `{ "device_id": "<id>", "batch": false, "count": 1, "timestamp": <epoch>, "boot": <uint32>, "seq": <uint32>, "metrics": { "temperature": 24.5, "humidity": 55.0, "dew_point": 14.9, "vpd": 1.38 }, "diagnostics": { "chip_temp": 38.2, "cpu_load": 12.4, "cpu0": 10.1, "cpu1": 14.7, "free_heap": 182400, "uptime_sec": 3600, "wifi_rssi": -58 }, "status": { "alert": false, "sensor_valid": true } }`<br/>**Bản tin lô (flush offline backlog):** `{ "device_id": "<id>", "batch": true, "count": N, "records": [ { "timestamp", "boot", "seq", "metrics": { ... }, "diagnostics": { ... }, "status": { ... } }, ... ] }` *(Gateway luôn lấy `deviceId` từ topic, từ chối gói `retain=true` và từ chối nếu `device_id` trong payload lệch)* |
 | `abcpharmacy/devices/<deviceId>/status` | ESP32 → Gateway (LWT) | QoS 1 / **`retain=true`** | Online: `{"online":true,"fw_version":"5.0.0","ip":"..."}`<br/>LWT (Broker tự phát khi mất kết nối): `{"online":false,"reason":"lwt_disconnect"}` |
-| `abcpharmacy/devices/<deviceId>/cmd` | Gateway → ESP32 | QoS 1 / Theo loại lệnh | **Config (`retain=true`):** `{"type":"config","v":2,"tempMin":15,"tempMax":30,"humMax":70,"fireThreshold":50}`<br/>**OTA (`retain=false`):** `{"type":"ota","version":"5.0.1","url":"https://...","sha256":"<64-hex>","signature":"<base64-der>"}`<br/>**Revoked (`retain=true`):** `{"type":"revoked","reason":"..."}` |
+| `abcpharmacy/devices/<deviceId>/cmd` | Gateway → ESP32 | QoS 1 / Theo loại lệnh | **Config (`retain=true`):** `{"type":"config","v":2,"tempMin":15,"tempMax":30,"humMax":70,"fireThreshold":50}`<br/>**OTA (`retain=false`):** `{"type":"ota","version":"5.0.1","url":"https://...","sha256":"<64-hex>","signature":"<base64-der>"}`<br/>**Revoked (`retain=false`):** `{"type":"revoked","reason":"..."}` *(không retain để tránh khóa nhầm mạch sau khi Re-enroll; mạch offline bị chặn trực tiếp bằng CRL ở tầng TLS)* |
 
-### 5.3 Phòng Thủ Thu Hồi Chứng Chỉ 2 Lớp (0ms Redis + RFC 5280 CRL)
+### 5.3 Phòng Thủ Thu Hồi Chứng Chỉ 2 Lớp (0ms Redis + RFC 5280 CRL + Active Session Sever)
 
 Khi Admin IT nhấn **Thu hồi (Revoke)** một thiết bị bị mất hoặc nghi ngờ bị xâm nhập:
 1. **Lớp 1 — Chặn 0ms tại tầng Ứng dụng (`API Gateway` + `Redis`):**
-   - Đặt khóa `iot:revoked:<deviceId> = 1` trong Redis và phát sự kiện Redis Pub/Sub `iot:device:control` để toàn bộ replica API Gateway xóa `stationCache` trong `< 10ms`.
+   - Đặt khóa bền vững `iot:revoked:<deviceId> = 1` trong Redis (không đặt TTL, Redis chạy `volatile-lru` nên không bao giờ bị evict) và phát sự kiện Redis Pub/Sub `iot:device:control` để toàn bộ replica API Gateway xóa `stationCache` trong `< 10ms`. Khi Redis mất kết nối, Gateway tự chuyển sang **fail-closed** (`bypassCache: true`, đọc thẳng MongoDB).
    - Mọi bản tin telemetry rơi vào từ thời điểm này đều bị `IotMqttService` hủy bỏ ngay lập tức, không đẩy vào Kafka/Socket.IO.
-   - Đồng thời gửi lệnh `{"type":"revoked","reason":"..."}` (`retain=true`) xuống `/cmd` yêu cầu thiết bị tự ngắt kết nối và nháy đèn báo thu hồi.
-2. **Lớp 2 — Chặn ở tầng TLS Handshake (`Mosquitto CRL`):**
-   - `IotPkiService` bổ sung `certSerial` vào danh sách thu hồi vĩnh viễn và ghi lại file `/app/iot-pki/crl.pem` nguyên tử (`rename`, hiệu lực `nextUpdate = 365 ngày` và tự động làm mới định kỳ mỗi 24 giờ bởi `IotDeviceService` để không bao giờ xảy ra sự cố hết hạn CRL toàn hệ thống).
-   - Tiến trình giám sát trong `entrypoint.sh` phát hiện `sha256sum` của `crl.pem` thay đổi trong vòng **<= 5 giây** và gửi `SIGHUP` tới Mosquitto.
-   - Mọi kết nối TLS mới dùng chứng chỉ đó bị Mosquitto từ chối ngay tại tầng mật mã OpenSSL (X.509 Certificate Revoked).
+   - Đồng thời gửi lệnh `{"type":"revoked","reason":"..."}` (`retain=false`) xuống `/cmd` yêu cầu thiết bị đang kết nối xóa cert khỏi NVS, ngắt MQTT và bật đèn báo đỏ.
+2. **Lớp 2 — Cắt phiên đang sống & chặn TLS Handshake (`Mosquitto CRL`):**
+   - `IotPkiService` bổ sung `certSerial` vào danh sách thu hồi vĩnh viễn và ghi lại nguyên tử (`rename`) hai tập tin `/app/iot-pki-broker/crl.pem` (`nextUpdate = 365 ngày`, tự gia hạn mỗi 24 giờ) và `/app/iot-pki-broker/crl.revoked.sha256`.
+   - Tiến trình giám sát trong `entrypoint.sh` phát hiện `crl.revoked.sha256` thay đổi trong vòng **<= 5 giây** và **restart gọn Mosquitto (~200ms)** để cắt đứt ngay socket TCP/mTLS đang sống của thiết bị bị thu hồi (vì `SIGHUP` trên Mosquitto 2.x chỉ chặn handshake mới).
+   - Mọi kết nối TLS mới dùng chứng chỉ đó bị Mosquitto từ chối ngay tại tầng mật mã OpenSSL (X.509 Certificate Revoked); ESP32 tự dừng spam reconnect sau 3 lần TLS Fatal Alert liên tiếp và nháy LED cảnh báo.
 
 ### 5.4 Chống Replay Attack & Kiến Trúc Single Source of Truth
 
-- **Anti-Replay:** `IotMqttService` kiểm tra số thứ tự `seq` tăng dần trong Redis (`iot:seq:<deviceId>`) kết hợp kiểm tra biên vật lý (`-40°C <= temp <= 125°C`, `0% <= hum <= 100%`) và gắn mốc thời gian máy chủ (Server Timestamp). Khi thiết bị khởi động lại (mất điện / hoàn tất Signed OTA) và thiết lập phiên mTLS mới (`status` với `online: true` và `retain=false`), Gateway tự xóa watermark `iot:seq:<deviceId>`, đồng thời ESP32 khởi tạo `packetSeq` nối tiếp từ bản ghi cuối cùng trong `/telemetry_offline.bin` để xả hàng đợi ngoại tuyến lẫn gói tin realtime liên tục mà không bị rơi gói.
+- **Anti-Replay nguyên tử `(boot, seq)`:** `IotMqttService` kiểm tra cặp số thứ tự đơn điệu tăng `(boot, seq)` bằng **Redis Lua Script nguyên tử** (`iot:seq:<deviceId>`, không đặt TTL) chống TOCTOU Race Condition, kết hợp kiểm tra biên vật lý (`-40°C <= temp <= 125°C`, `0% <= hum <= 100%`) và gắn mốc thời gian máy chủ. Thiết bị lưu `boot_cnt` đơn điệu trong namespace NVS `iot_mono` (không bị xóa khi reboot hay Factory Reset) và **tuyệt đối không cho phép `/status` reset `iot:seq`**. Với offline batch, Lua script `ATOMIC_ADVANCE_BATCH_SEQ_LUA` khử trùng lặp cục bộ các bản ghi đầu batch khi PUBACK timeout mà vẫn giữ chặt tính đơn điệu.
+- **Cảnh báo GSP đa chiều & cô lập cơ sở:** `evaluateTemperatureAlerts` giám sát đủ 4 ngưỡng: hỏa hoạn (`temp >= fireThreshold`, kích hoạt ngay với Redis Cooldown `SET ... EX 30 NX`), quá nhiệt (`temp > tempMax`), quá lạnh (`temp < tempMin`) và quá ẩm (`hum > humMax`) với Redis Debounce `INCR ... EX 60` (>= 3 mẫu liên tiếp, hỗ trợ cả đơn lẻ và batch mới trong cửa sổ 5 phút gần nhất).
 - **Single Source of Truth (Xóa bỏ Split-Brain):**
   - Chỉ `api-gateway` sở hữu và ghi collection `sensor_stations`.
   - Mọi truy vấn từ người dùng (`GET /api/sensor/stations`, `latest`, `history`) đều được Gateway kiểm tra RBAC + Branch Isolation (`resolveAuthorizedStation`, fail-closed) trước khi truy vấn dữ liệu chuỗi thời gian từ `inventory-service`.
   - Khi phát sự kiện Kafka `sensor.telemetry.ingest`, Gateway đính kèm trực tiếp `stationMeta: { targetType, targetId, tempMin, tempMax, humMax, fireThreshold }` để `inventory-service` lưu trực tiếp vào `sensor_telemetries` mà không cần duy trì bản sao `sensor_stations`.
-- **Stateless Alerting (Redis):**
+- **Stateless Alerting (Redis + Bounded Local Fallback):**
   - Debounce vi phạm liên tiếp: `INCR iot:alert:viol:<deviceId>` kèm `EX 60`.
   - Cooldown đẩy thông báo (Push/Socket/Notification): `SET iot:alert:cd:<deviceId> 1 EX 30 NX`.
-  - Không còn bất kỳ `Map` trạng thái nào trên RAM Gateway.
+  - Khi Redis tạm gián đoạn, tự fallback sang bounded Map giới hạn cứng (không fail-open).
 
 ---
 
@@ -278,7 +288,7 @@ Thay vì dùng NTP UDP cổng 123 (dễ bị giả mạo trên mạng LAN/ISP), 
 - **Thuật toán:** ECDSA P-256 (`prime256v1`) + SHA-256.
 - **Khóa công khai nhúng trong firmware:** [OtaSigningKey.h](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/esp32-s3-sensor/include/OtaSigningKey.h) định nghĩa hằng số `static const char OTA_SIGNING_PUBKEY_PEM[]` (SPKI PEM).
 - **Khóa bí mật ký bản phát hành:** Lưu **offline hoàn toàn** trên máy của Release Engineer / Admin IT (tuyệt đối không lưu trên VPS, không commit vào Git; `.gitignore` đã chặn `*.pem`).
-- **Định dạng chữ ký:** `signature` là chuỗi **Base64 của chữ ký ECDSA-SHA256 mã hóa ASN.1 DER** ký trực tiếp trên toàn bộ byte nhị phân `.bin`; `sha256` là chuỗi 64 ký tự hex viết thường. Định dạng này tương thích 1:1 giữa Node.js `crypto.sign('sha256', buf, { key, dsaEncoding: 'der' })` và ESP-IDF `mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash32, 32, derSig, derLen)`.
+- **Định dạng chữ ký ràng buộc phiên bản (Version-Bound Anti-Downgrade):** `signature` là chuỗi **Base64 của chữ ký ECDSA-SHA256 mã hóa ASN.1 DER** ký trên chuỗi manifest chuẩn hóa `ABC_OTA_V1\n<version>\n<sha256_lowercase_hex>\n`; `sha256` là chuỗi 64 ký tự hex viết thường băm trên toàn bộ `.bin`. Định dạng này tương thích 1:1 giữa Node.js `crypto.sign('sha256', signingPayload, { key, dsaEncoding: 'der' })`, xác minh phía Gateway (`IOT_OTA_SIGNING_PUBKEY_PEM`, fail-closed trên Production), và ESP-IDF `mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, manifestHash32, 32, derSig, derLen)` ngay **trước khi tải `.bin`** (chống mòn Flash từ lệnh giả mạo và chống hạ cấp Mix-and-Match).
 
 ### 7.2 Bảng Phân Vùng 16MB & Cơ Chế Anti-Rollback
 
@@ -382,25 +392,29 @@ Khi chuyển từ giai đoạn phát triển (`[env:esp32s3_dev]`) sang sản xu
 
 1. Tạo bản ghi DNS `mqtt.abcpharmacy.store` → `<IP_VPS>` ở chế độ **DNS Only (Grey Cloud)** trên Cloudflare.
 2. Mở cổng `8883/TCP` trên tường lửa VPS (`sudo ufw allow 8883/tcp`).
-3. Kiểm tra biến môi trường `.env` trên VPS (nếu cần ghi đè giá trị mặc định trong `docker-compose.prod.yml`):
+3. Kiểm tra biến môi trường `backend/.env` trên VPS (nếu cần ghi đè giá trị mặc định trong `docker-compose.prod.yml`):
    ```env
    IOT_MQTT_URL=mqtts://mosquitto:8884
    IOT_PKI_DIR=/app/iot-pki
+   IOT_PKI_BROKER_DIR=/app/iot-pki-broker
    IOT_MQTT_PUBLIC_URI=mqtts://mqtt.abcpharmacy.store:8883
+   IOT_OTA_ALLOWED_HOSTS=abcpharmacy.store,www.abcpharmacy.store
+   IOT_OTA_SIGNING_PUBKEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
    CORS_ORIGINS=https://abcpharmacy.store,https://www.abcpharmacy.store
    ```
 4. Triển khai stack:
    ```bash
-   docker compose -f docker-compose.prod.yml up -d mosquitto api-gateway frontend
+   docker compose -f docker-compose.prod.yml up -d iot-pki-init mosquitto api-gateway frontend
    ```
 5. Xác minh tự động khởi tạo PKI & kết nối Mosquitto thành công (không deadlock):
    ```bash
    docker logs --tail 50 wdp301-mosquitto
    docker logs --tail 50 wdp301-gateway
-   docker exec wdp301-gateway ls -la /app/iot-pki
+   docker exec wdp301-gateway ls -la /app/iot-pki /app/iot-pki-broker
    ```
    Kết quả kỳ vọng:
-   - `/app/iot-pki` có đủ 7 file (`ca.crt`, `ca.key`, `server.crt`, `server.key`, `gateway.crt`, `gateway.key`, `crl.pem`), với `ca.key` và `gateway.key` quyền `0600`.
+   - `/app/iot-pki` (`700`, `1000:1000`) chứa `ca.crt`, `ca.key` (`0600`), `gateway.crt`, `gateway.key` (`0600`).
+   - `/app/iot-pki-broker` (`750`, `1000:1883`) chứa `ca.crt`, `server.crt`, `server.key` (`0640`), `crl.pem`, `crl.revoked.sha256` (tuyệt đối không có `ca.key` hay `gateway.key`).
    - `wdp301-mosquitto` báo `Opening ipv4 listen socket on port 8883` và `8884`, và ghi nhận `New client connected ... as api-gateway`.
 
 ### 10.2 Quy Trình Đưa 1 Trạm ESP32-S3 Mới Vào Hoạt Động
@@ -448,7 +462,7 @@ echo ""
 
 - [docker-compose.prod.yml](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/docker-compose.prod.yml) — Dịch vụ `mosquitto`, volume `iot_pki`, cấu hình env cho `api-gateway`.
 - [mosquitto.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/mosquitto.conf) — Cấu hình Mosquitto 2.x mTLS (cổng 8883 & 8884).
-- [acl.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.conf) — Phân quyền topic theo X.509 Common Name (`%u`) và `user api-gateway`.
+- [acl.external.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.external.conf) & [acl.internal.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/acl.internal.conf) — Phân quyền cô lập per-listener (port 8883 chỉ cho ESP32 theo X.509 CN `%u`, port 8884 nội bộ cho `user api-gateway`).
 - [entrypoint.sh](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/entrypoint.sh) — Chống deadlock khởi động + tự động `SIGHUP` reload CRL mỗi 5 giây.
 - [init-pki.sh](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/mosquitto/init-pki.sh) — Script OpenSSL tùy chọn tạo sẵn bộ PKI offline trước khi deploy.
 - [nginx.frontend.conf](file:///c:/Users/PhucHe/Downloads/JS/wdp/WDP301/backend/docker/nginx.frontend.conf) — Endpoint `/health` cho RTC sync & rate-limit nghiêm ngặt cho `/api/sensor/enroll/*`.

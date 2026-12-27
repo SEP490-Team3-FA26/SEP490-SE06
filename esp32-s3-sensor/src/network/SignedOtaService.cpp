@@ -205,6 +205,7 @@ bool SignedOtaService::performSignedOta(const SignedOtaRequest &req) {
             return false;
         }
         http.collectHeaders(headerKeys, 1);
+        http.addHeader("Accept-Encoding", "identity");
         http.addHeader("User-Agent", String("ESP32-S3-SignedOTA/") + FIRMWARE_VERSION);
         httpCode = http.GET();
 

@@ -11,6 +11,8 @@ BleProvisioningService::BleProvisioningService(StorageManager &storage)
     : storage(storage),
       state(BLE_PROV_IDLE),
       provActive(false),
+      provDeinitPending(false),
+      rejectedWeakCred(false),
       bleReleased(false),
       serviceName(""),
       pop(""),
@@ -53,8 +55,12 @@ void BleProvisioningService::handleProvEvent(arduino_event_t *sys_event) {
                     mbedtls_platform_zeroize(const_cast<char *>(this->recvPassword.c_str()), this->recvPassword.length());
                     this->recvPassword = "";
                 }
+                this->rejectedWeakCred = true;
                 this->state = BLE_PROV_FAILED;
+                esp_wifi_disconnect();
+                wifi_prov_mgr_reset_sm_state_on_failure();
             } else {
+                this->rejectedWeakCred = false;
                 this->recvSsid = String(ssidBuf);
                 this->recvPassword = String(passBuf);
                 Serial.printf("[BLE-PROV] Da nhan thong tin Wi-Fi WPA2/WPA3 qua kenh ma hoa BLE (SSID: %s). Dang thu ket noi...\n",
@@ -68,26 +74,42 @@ void BleProvisioningService::handleProvEvent(arduino_event_t *sys_event) {
             Serial.printf("[BLE-PROV] Ket noi Wi-Fi that bai (Reason: %d)!\n",
                           (int)sys_event->event_info.prov_fail_reason);
             if (sys_event->event_info.prov_fail_reason == WIFI_PROV_STA_AUTH_ERROR) {
-                Serial.println("[BLE-PROV] -> Sai mat khau Wi-Fi! Vui long kiem tra lai hoac giu nut BOOT 5s de thu lai.");
+                Serial.println("[BLE-PROV] -> Sai mat khau Wi-Fi! Cho phep nhap lai ngay tren app ESP BLE Provisioning...");
             } else {
-                Serial.println("[BLE-PROV] -> Khong tim thay mang Wi-Fi (AP not found)!");
+                Serial.println("[BLE-PROV] -> Khong tim thay mang Wi-Fi (AP not found)! Cho phep chon lai tren app...");
+            }
+            this->recvSsid = "";
+            if (this->recvPassword.length() > 0) {
+                mbedtls_platform_zeroize(const_cast<char *>(this->recvPassword.c_str()), this->recvPassword.length());
+                this->recvPassword = "";
             }
             this->state = BLE_PROV_FAILED;
+            // Reset state machine de nguoi dung co the gui lai thong tin Wi-Fi ngay ma khong can reboot mach
+            wifi_prov_mgr_reset_sm_state_on_failure();
             break;
 
         case ARDUINO_EVENT_PROV_CRED_SUCCESS:
+            if (this->rejectedWeakCred || this->recvPassword.length() < 8) {
+                Serial.println("[BLE-SEC] Bo qua PROV_CRED_SUCCESS tu mang Wi-Fi Open/mat khau yeu -> Ngat ket noi!");
+                esp_wifi_disconnect();
+                this->state = BLE_PROV_FAILED;
+                break;
+            }
             Serial.println("[BLE-PROV] Ket noi Wi-Fi thanh cong! Chuan bi buoc X.509 CSR Enrollment & mTLS...");
             this->state = BLE_PROV_WIFI_CONNECTED;
             break;
 
         case ARDUINO_EVENT_PROV_END:
             Serial.println("[BLE-PROV] Ket thuc phien BLE Provisioning (WIFI_PROV_SCHEME_HANDLER_FREE_BTDM).");
+            // Khong goi wifi_prov_mgr_deinit() truc tiep ben trong event callback de tranh deadlock/double-deinit;
+            // danh dau co de TelemetryTask goi processPendingDeinit() an toan ben ngoai callback.
             this->provActive = false;
-            wifi_prov_mgr_deinit();
+            this->provDeinitPending = true;
             break;
 
         case ARDUINO_EVENT_WIFI_STA_GOT_IP:
-            if (this->state == BLE_PROV_ADVERTISING || this->state == BLE_PROV_IDLE) {
+            if (!this->rejectedWeakCred && this->recvPassword.length() >= 8 &&
+                (this->state == BLE_PROV_ADVERTISING || this->state == BLE_PROV_IDLE)) {
                 this->state = BLE_PROV_WIFI_CONNECTED;
             }
             break;
@@ -104,6 +126,8 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
     this->recvSsid = "";
     this->recvPassword = "";
     this->provActive = true;
+    this->provDeinitPending = false;
+    this->rejectedWeakCred = false;
     this->state = BLE_PROV_ADVERTISING;
 
     WiFi.onEvent(BleProvisioningService::onSysProvEvent);
@@ -149,6 +173,13 @@ void BleProvisioningService::printQrPayload() const {
     Serial.println("==================================================================");
 }
 
+void BleProvisioningService::processPendingDeinit() {
+    if (this->provDeinitPending) {
+        this->provDeinitPending = false;
+        wifi_prov_mgr_deinit();
+    }
+}
+
 void BleProvisioningService::shutdownBle() {
     if (this->bleReleased) {
         this->state = BLE_PROV_SHUTDOWN;
@@ -159,6 +190,10 @@ void BleProvisioningService::shutdownBle() {
         wifi_prov_mgr_stop_provisioning();
         wifi_prov_mgr_deinit();
         this->provActive = false;
+        this->provDeinitPending = false;
+    } else if (this->provDeinitPending) {
+        this->provDeinitPending = false;
+        wifi_prov_mgr_deinit();
     }
 
     esp_bt_controller_status_t btStatus = esp_bt_controller_get_status();

@@ -63,7 +63,10 @@ public:
     void loadSensorSettings(SensorSettings &settings);
     void saveSensorSettings(const SensorSettings &settings);
 
-    // Xoa sach toan bo NVS (Wi-Fi, Certs, Private Key, PoP, Config) khi giu nut BOOT 5 giay
+    // Xoa chung chi mTLS da bi thu hoi (iot_pki) khi nhan lenh REVOKED de reboot khong ket noi lai bang cert cu
+    void clearMtlsCredentials();
+
+    // Xoa sach NVS (Wi-Fi, Certs, Private Key, Config) + LittleFS backlog khi giu nut BOOT 5 giay (giu PoP nha may & boot_cnt)
     void factoryReset();
 
     // Bo dem so lan khoi dong don dieu & moc thoi gian RTC (luu o namespace rieng KHONG bi xoa khi Factory Reset)

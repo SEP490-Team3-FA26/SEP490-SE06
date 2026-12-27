@@ -32,8 +32,12 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       mqttConnected(false),
       revokedState(false),
       stopMqttRequested(false),
+      clearCertsOnRevoke(false),
       otaRollbackConfirmed(false),
+      consecutiveTlsErrors(0),
       rtcSynced(false),
+      hasApprovedBundle(false),
+      lastMtlsEnrollRetryMs(0),
       mqttClient(nullptr),
       activeMqttUri(""),
       activeCaCertPem(""),
@@ -88,12 +92,13 @@ TelemetryService::~TelemetryService() {
 void TelemetryService::init(bool alreadyEnrolled) {
     this->enrolledMode = alreadyEnrolled;
     this->bootCount = this->storage.incrementBootCount();
-    // Khoi tao RTC tu moc thoi gian tin cay gan nhat trong NVS (hoac moc san 2026-01-01)
-    // de mbedTLS CONFIG_MBEDTLS_HAVE_TIME_DATE=y xac thuc duoc TLS ngay tu ket noi /health dau tien
+    // Khoi tao RTC tu moc lon nhat giua (last_epoch trong NVS, thoi diem build firmware)
+    // de mbedTLS CONFIG_MBEDTLS_HAVE_TIME_DATE=y xac thuc duoc cert 90 ngay cua Cloudflare
     if (time(nullptr) < 1700000000) {
         time_t seedEpoch = this->storage.loadLastKnownEpoch();
-        if (seedEpoch < 1767225600) {
-            seedEpoch = 1767225600; // 2026-01-01T00:00:00Z floor
+        time_t compileEpoch = PkiEnrollmentService::getCompileTimeEpoch();
+        if (compileEpoch > seedEpoch) {
+            seedEpoch = compileEpoch;
         }
         struct timeval tv = { .tv_sec = seedEpoch, .tv_usec = 0 };
         settimeofday(&tv, nullptr);
@@ -148,7 +153,7 @@ void TelemetryService::init(bool alreadyEnrolled) {
                   alreadyEnrolled ? "ENROLLED (MQTTS mTLS)" : "UNPROVISIONED (BLE -> CSR Enrollment)");
 
     // 3. Khoi tao FreeRTOS Queue & Task tren Core 0 (Stack 16384B an toan cho mbedTLS ECDSA + CSR + HTTPS + OTA)
-    this->telemetryQueue = xQueueCreate(16, sizeof(TelemetryPayload));
+    this->telemetryQueue = xQueueCreate(32, sizeof(TelemetryPayload));
     if (this->telemetryQueue) {
         BaseType_t ok = xTaskCreatePinnedToCore(
             TelemetryService::telemetryTaskStatic,
@@ -188,6 +193,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
     switch (event->event_id) {
         case MQTT_EVENT_CONNECTED: {
             this->mqttConnected = true;
+            this->consecutiveTlsErrors = 0;
             if (this->mqttEventGroup) {
                 xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
             }
@@ -287,6 +293,21 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
                               (unsigned int)event->error_handle->esp_tls_stack_err,
                               (unsigned int)event->error_handle->esp_tls_cert_verify_flags,
                               (int)event->error_handle->connect_return_code);
+
+                // Phat hien Mosquitto CRL tu choi chung chi bi thu hoi (mbedTLS MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE = 0x7780)
+                // khi thiet bi dang offline luc Admin bam Revoke -> ngung spam handshake moi 5s & bat den bao do
+                int stackErr = event->error_handle->esp_tls_stack_err;
+                bool isTlsFatalAlert = (stackErr == 0x7780 || stackErr == -0x7780);
+                if (this->enrolledMode && isTlsFatalAlert) {
+                    if (this->consecutiveTlsErrors < 255) {
+                        this->consecutiveTlsErrors++;
+                    }
+                    if (this->consecutiveTlsErrors >= 3) {
+                        Serial.println("[MQTT-SEC] Chung chi mTLS bi Broker tu choi lien tiep (CRL/Revoked) -> Ngung spam reconnect! Giu nut BOOT 5s de Enroll lai.");
+                        this->revokedState = true;
+                        this->stopMqttRequested = true;
+                    }
+                }
             }
             break;
 
@@ -386,7 +407,8 @@ void TelemetryService::handleCommandPayload(const String &jsonPayload) {
         Serial.println("[MQTT-SEC] Ngung ket noi MQTT (khong spam reconnect). Giu nut BOOT 5s de Factory Reset & Enroll lai!");
         Serial.println("==================================================================");
         this->revokedState = true;
-        this->stopMqttRequested = true; // Dung client tu TelemetryTask (khong goi stop trong event callback!)
+        this->clearCertsOnRevoke = true;
+        this->stopMqttRequested = true; // Dung client & xoa cert NVS tu TelemetryTask (khong goi trong event callback!)
     }
 
     cJSON_Delete(root);
@@ -501,6 +523,9 @@ void TelemetryService::runEnrollmentStep() {
     }
     backoffUntilMs = 0;
 
+    // Don dep wifi_prov_mgr an toan ben ngoai event callback sau khi BLE Provisioning ket thuc
+    this->bleProv.processPendingDeinit();
+
     // 1. Cho BLE Provisioning hoan tat ket noi Wi-Fi
     if (!wifiAdopted) {
         if (!this->bleProv.isWifiProvisioned()) {
@@ -534,102 +559,125 @@ void TelemetryService::runEnrollmentStep() {
         }
     }
 
-    // 3. Sinh cap khoa ECDSA P-256 + PKCS#10 CSR + SPKI Fingerprint trong RAM
-    if (!this->pkiEnroll.hasKeypair()) {
-        if (!this->pkiEnroll.generateKeypairAndCsr(this->activeDeviceId)) {
-            lastActionMs = millis();
-            vTaskDelay(pdMS_TO_TICKS(3000));
-            return;
-        }
-        lastBannerMs = millis();
-        lastActionMs = 0;
-    }
-
-    // 4. Gui POST /api/sensor/enroll/request (thu lai moi 10s neu Admin chua mo cua so 15 phut)
-    if (!this->pkiEnroll.isRequestSubmitted()) {
-        if (lastActionMs != 0 && (millis() - lastActionMs < 10000)) return;
-        lastActionMs = millis();
-        if (!this->pkiEnroll.submitEnrollmentRequest(this->activeDeviceId)) {
-            Serial.println("[PKI-ENROLL] Se tu dong thu gui lai CSR sau 10 giay (hay tao thiet bi / mo cua so tren Admin IT)...");
-            return;
-        }
-        lastActionMs = millis();
-        return;
-    }
-
-    // 5. Poll GET /api/sensor/enroll/status moi 5 giay cho den khi Admin IT bam Duyet
-    if (millis() - lastActionMs < ENROLL_POLL_INTERVAL_MS) {
-        return;
-    }
-    lastActionMs = millis();
-
-    EnrollmentBundle bundle;
-    EnrollPollStatus pollSt = this->pkiEnroll.pollEnrollmentStatus(this->activeDeviceId, bundle);
-    if (pollSt == ENROLL_POLL_PENDING) {
-        if (millis() - lastBannerMs >= 30000) {
-            lastBannerMs = millis();
-            this->pkiEnroll.printFingerprintBanner(this->activeDeviceId);
-        }
-        return;
-    }
-
-    if (pollSt == ENROLL_POLL_REJECTED) {
-        Serial.println("[PKI-ENROLL] CSR bi tu choi -> Xoa khoa tam RAM, cho 15 giay truoc khi thu lai...");
-        this->pkiEnroll.clearRamSecrets();
-        backoffUntilMs = millis() + 15000;
-        lastActionMs = 0;
-        return;
-    }
-
-    if (pollSt == ENROLL_POLL_APPROVED) {
-        // Gan thong tin Wi-Fi tu BLE Provisioning (van dang o tren RAM)
-        bundle.wifiSsid = this->wifiService.getSSID();
-        bundle.wifiPass = this->wifiService.getPassword();
-
-        // A6 RULE: Chi ghi Wi-Fi + Private Key + Cert + Root CA vao NVS SAU KHI MQTTS mTLS handshake thanh cong!
-        Serial.println("[PKI-ENROLL] Dang kiem thu MQTTS mTLS handshake bang chung chi trong RAM (A6 Rule)...");
-        if (this->startMqttClient(bundle.mqttUri, bundle.caCertPem, bundle.clientCertPem, bundle.clientKeyPem) &&
-            this->waitForMqttConnected(15000)) {
-            Serial.println("[PKI-ENROLL] XAC MINH MQTTS mTLS THANH CONG! Tien hanh commit vao Flash NVS...");
-
-            if (this->storage.commitEnrollment(bundle)) {
-                if (bundle.hasConfig) {
-                    if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
-                    this->sharedSettings.configVersion = bundle.config.configVersion;
-                    this->sharedSettings.tempMin = bundle.config.tempMin;
-                    this->sharedSettings.tempMax = bundle.config.tempMax;
-                    this->sharedSettings.humMax = bundle.config.humMax;
-                    this->sharedSettings.fireThreshold = bundle.config.fireThreshold;
-                    if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
-                }
-
-                // Xoa khoa tam trong PkiEnrollmentService, bundle RAM va tat han BLE de giai phong BT RAM!
-                if (bundle.clientKeyPem.length() > 0) {
-                    mbedtls_platform_zeroize(
-                        const_cast<char *>(bundle.clientKeyPem.c_str()),
-                        bundle.clientKeyPem.length()
-                    );
-                    bundle.clientKeyPem = "";
-                }
-                if (bundle.wifiPass.length() > 0) {
-                    mbedtls_platform_zeroize(
-                        const_cast<char *>(bundle.wifiPass.c_str()),
-                        bundle.wifiPass.length()
-                    );
-                    bundle.wifiPass = "";
-                }
-                this->pkiEnroll.clearRamSecrets();
-                this->bleProv.shutdownBle();
-                this->enrolledMode = true;
-                Serial.println("[ZERO-TRUST] HOAN TAT ENROLLMENT! BLE da tat, MQTTS mTLS dang hoat dong toan phan.");
-            } else {
-                Serial.println("[PKI-ENROLL] LOI: Commit NVS that bai! Dung ket noi de thu lai.");
-                this->stopAndDestroyMqttClient();
+    // 3..5. Chi sinh khoa & poll /enroll/status neu chua nhan duoc bundle chung chi da duyet
+    if (!this->hasApprovedBundle) {
+        if (!this->pkiEnroll.hasKeypair()) {
+            if (!this->pkiEnroll.generateKeypairAndCsr(this->activeDeviceId)) {
+                lastActionMs = millis();
+                vTaskDelay(pdMS_TO_TICKS(3000));
+                return;
             }
+            lastBannerMs = millis();
+            lastActionMs = 0;
+        }
+
+        if (!this->pkiEnroll.isRequestSubmitted()) {
+            if (lastActionMs != 0 && (millis() - lastActionMs < 10000)) return;
+            lastActionMs = millis();
+            if (!this->pkiEnroll.submitEnrollmentRequest(this->activeDeviceId)) {
+                Serial.println("[PKI-ENROLL] Se tu dong thu gui lai CSR sau 10 giay (hay tao thiet bi / mo cua so tren Admin IT)...");
+                return;
+            }
+            lastActionMs = millis();
+            return;
+        }
+
+        if (millis() - lastActionMs < ENROLL_POLL_INTERVAL_MS) {
+            return;
+        }
+        lastActionMs = millis();
+
+        EnrollmentBundle bundle;
+        EnrollPollStatus pollSt = this->pkiEnroll.pollEnrollmentStatus(this->activeDeviceId, bundle);
+        if (pollSt == ENROLL_POLL_PENDING) {
+            if (millis() - lastBannerMs >= 30000) {
+                lastBannerMs = millis();
+                this->pkiEnroll.printFingerprintBanner(this->activeDeviceId);
+            }
+            return;
+        }
+
+        if (pollSt == ENROLL_POLL_REJECTED) {
+            Serial.println("[PKI-ENROLL] CSR bi tu choi -> Xoa khoa tam RAM, cho 15 giay truoc khi thu lai...");
+            this->pkiEnroll.clearRamSecrets();
+            backoffUntilMs = millis() + 15000;
+            lastActionMs = 0;
+            return;
+        }
+
+        if (pollSt != ENROLL_POLL_APPROVED) {
+            return;
+        }
+
+        // Giu bundle hop le trong RAM cua TelemetryService de retry mTLS neu broker/mang tam gian doan
+        // (khong vut bo de tranh het han cua so 60s CERT_DELIVERY_WINDOW_MS tren Gateway)
+        this->approvedBundle.deviceId = bundle.deviceId;
+        this->approvedBundle.wifiSsid = this->wifiService.getSSID();
+        this->approvedBundle.wifiPass = this->wifiService.getPassword();
+        this->approvedBundle.clientKeyPem = bundle.clientKeyPem;
+        this->approvedBundle.clientCertPem = bundle.clientCertPem;
+        this->approvedBundle.caCertPem = bundle.caCertPem;
+        this->approvedBundle.mqttUri = bundle.mqttUri;
+        this->approvedBundle.config = bundle.config;
+        this->approvedBundle.hasConfig = bundle.hasConfig;
+        this->hasApprovedBundle = true;
+        this->lastMtlsEnrollRetryMs = 0;
+    }
+
+    // 6. A6 RULE: Chi ghi Wi-Fi + Private Key + Cert + Root CA vao NVS SAU KHI MQTTS mTLS handshake thanh cong!
+    if (this->lastMtlsEnrollRetryMs != 0 && (millis() - this->lastMtlsEnrollRetryMs < 5000)) {
+        return;
+    }
+    this->lastMtlsEnrollRetryMs = millis();
+
+    Serial.println("[PKI-ENROLL] Dang kiem thu MQTTS mTLS handshake bang chung chi trong RAM (A6 Rule)...");
+    if (this->startMqttClient(this->approvedBundle.mqttUri,
+                              this->approvedBundle.caCertPem,
+                              this->approvedBundle.clientCertPem,
+                              this->approvedBundle.clientKeyPem) &&
+        this->waitForMqttConnected(15000)) {
+        Serial.println("[PKI-ENROLL] XAC MINH MQTTS mTLS THANH CONG! Tien hanh commit vao Flash NVS...");
+
+        if (this->storage.commitEnrollment(this->approvedBundle)) {
+            if (this->approvedBundle.hasConfig) {
+                if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+                this->sharedSettings.configVersion = this->approvedBundle.config.configVersion;
+                this->sharedSettings.tempMin = this->approvedBundle.config.tempMin;
+                this->sharedSettings.tempMax = this->approvedBundle.config.tempMax;
+                this->sharedSettings.humMax = this->approvedBundle.config.humMax;
+                this->sharedSettings.fireThreshold = this->approvedBundle.config.fireThreshold;
+                if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+            }
+
+            // Zeroize khoa tam trong approvedBundle RAM, PkiEnrollmentService va tat han BLE!
+            if (this->approvedBundle.clientKeyPem.length() > 0) {
+                mbedtls_platform_zeroize(
+                    const_cast<char *>(this->approvedBundle.clientKeyPem.c_str()),
+                    this->approvedBundle.clientKeyPem.length()
+                );
+                this->approvedBundle.clientKeyPem = "";
+            }
+            if (this->approvedBundle.wifiPass.length() > 0) {
+                mbedtls_platform_zeroize(
+                    const_cast<char *>(this->approvedBundle.wifiPass.c_str()),
+                    this->approvedBundle.wifiPass.length()
+                );
+                this->approvedBundle.wifiPass = "";
+            }
+            this->approvedBundle.clientCertPem = "";
+            this->approvedBundle.caCertPem = "";
+            this->hasApprovedBundle = false;
+            this->pkiEnroll.clearRamSecrets();
+            this->bleProv.shutdownBle();
+            this->enrolledMode = true;
+            Serial.println("[ZERO-TRUST] HOAN TAT ENROLLMENT! BLE da tat, MQTTS mTLS dang hoat dong toan phan.");
         } else {
-            Serial.println("[PKI-ENROLL] MQTTS mTLS handshake THAT BAI -> KHONG ghi de NVS (A6 Rule)! Se thu lai...");
+            Serial.println("[PKI-ENROLL] LOI: Commit NVS that bai! Dung ket noi de thu lai.");
             this->stopAndDestroyMqttClient();
         }
+    } else {
+        Serial.println("[PKI-ENROLL] MQTTS mTLS handshake THAT BAI -> Giu nguyen cert trong RAM & thu lai sau 5s (A6 Rule)!");
+        this->stopAndDestroyMqttClient();
     }
 }
 
@@ -643,6 +691,11 @@ void TelemetryService::telemetryTaskLoop() {
         if (this->stopMqttRequested) {
             this->stopMqttRequested = false;
             this->stopAndDestroyMqttClient();
+            if (this->clearCertsOnRevoke) {
+                this->clearCertsOnRevoke = false;
+                this->storage.clearMtlsCredentials();
+                Serial.println("[MQTT-SEC] Da xoa chung chi bi thu hoi khoi NVS (khoi dong lai se vao BLE Provisioning).");
+            }
         }
 
         // 2. Xu ly yeu cau Signed HTTPS OTA (chay doc lap ngoai MQTT event loop)
@@ -1037,15 +1090,28 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
         return;
     }
 
-    // Co ket noi MQTTS: Flush PSRAM xuong Flash roi gui bu theo thu tu thoi gian
+    // Co ket noi MQTTS: Xa backlog co gioi han moi nhip (toi da 2 batch thuong / 4 batch khi co canh bao)
+    // de giu thu tu don dieu (boot, seq) ma KHONG chan vong lap hang phut lam rot ban tin chay realtime
     if (this->psramCount > 0) {
         this->flushPsramToFlash();
     }
-    while (this->getFlashBacklogCount() > 0) {
+    const size_t maxBatchesThisTick = data.isAlert ? 4 : 2;
+    size_t flushedBatches = 0;
+    while (this->getFlashBacklogCount() > 0 && flushedBatches < maxBatchesThisTick) {
+        if (this->stopMqttRequested || this->revokedState) {
+            return;
+        }
         if (!this->flushBatchFromFlash()) {
             this->appendRecordToBuffer(rec);
             return;
         }
+        flushedBatches++;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (this->getFlashBacklogCount() > 0) {
+        // Van con backlog cu hon -> giu ban ghi hien tai vao buffer theo dung thu tu monotonic (boot, seq)
+        this->appendRecordToBuffer(rec);
+        return;
     }
 
     // Dong goi Telemetry JSON va gui qua MQTTS QoS 1

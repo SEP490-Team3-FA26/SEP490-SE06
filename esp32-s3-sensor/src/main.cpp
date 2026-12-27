@@ -239,7 +239,7 @@ void loop() {
       Serial.println("[SYSTEM] Dang nhan nut BOOT... Giu 5 giay de Factory Reset (NVS + Certs + PoP).");
     } else if (currentMillis - bootPressStartTime >= BOOT_HOLD_RESET_MS) {
       Serial.println("[SYSTEM] XAC NHAN: Da giu nut BOOT du 5 giay!");
-      Serial.println("[SYSTEM] Dang xoa sach NVS (Wi-Fi, ECDSA Private Key, X.509 Cert, Root CA, PoP)...");
+      Serial.println("[SYSTEM] Dang xoa sach NVS (Wi-Fi, ECDSA Private Key, X.509 Cert, Root CA) & LittleFS backlog...");
 
       digitalWrite(PIN_BUZZER, HIGH);
       digitalWrite(PIN_LED, HIGH);

@@ -219,6 +219,12 @@ describe('IotPkiService (Internal ECDSA P-256 CA, CSR Verification, X.509v3 Sign
         expect(fs.existsSync(path.join(brokerDir, 'server.key'))).toBe(true);
         expect(fs.existsSync(path.join(brokerDir, 'crl.pem'))).toBe(true);
         expect(fs.existsSync(path.join(brokerDir, 'crl.revoked.sha256'))).toBe(true);
+
+        // Mô phỏng nâng cấp từ volume cũ (có sẵn crl.pem nhưng thiếu crl.revoked.sha256) -> bootstrap phải tự tạo bổ sung
+        fs.unlinkSync(path.join(brokerDir, 'crl.revoked.sha256'));
+        const upgraded = new IotPkiService();
+        await upgraded.ensurePkiBootstrapped();
+        expect(fs.existsSync(path.join(brokerDir, 'crl.revoked.sha256'))).toBe(true);
       } finally {
         if (prevBrokerEnv === undefined) delete process.env.IOT_PKI_BROKER_DIR;
         else process.env.IOT_PKI_BROKER_DIR = prevBrokerEnv;
