@@ -1,7 +1,8 @@
 import { Controller, Post, Get, Patch, Query, Param, Body, Inject, OnModuleInit, UseGuards, Delete, Req, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
 import { NotificationService } from '../../modules/notification/notification.service';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
@@ -182,6 +183,7 @@ export class PurchaseRequisitionController implements OnModuleInit {
   @Patch(':id/status')
   @Roles('admin', 'director', 'head_branch', 'warehouse')
   async updatePurchaseRequisitionStatus(@Param('id') id: string, @Body() data: { status: string, rejectionReason?: string, approvedBy?: string }, @Req() req: any) {
+    assertValidObjectId(id, 'Mã PR');
     const approvedBy = req.user?.sub || req.user?.id;
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update_status', { id, status: data.status, approvedBy });
 
@@ -275,6 +277,7 @@ export class PurchaseRequisitionController implements OnModuleInit {
 
   @Patch(':id')
   async updatePurchaseRequisition(@Param('id') id: string, @Body() data: any) {
+    assertValidObjectId(id, 'Mã PR');
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update', { id, ...data });
 
     if (this.websocketGateway.server) {
@@ -286,6 +289,7 @@ export class PurchaseRequisitionController implements OnModuleInit {
 
   @Delete(':id')
   async deletePurchaseRequisition(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã PR');
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.delete', { id });
 
     if (this.websocketGateway.server) {

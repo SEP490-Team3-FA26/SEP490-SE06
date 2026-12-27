@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RBAC Audit Slides (5 trang) — WDP301 (Pass 3)</title>
+<style>
+  :root {
+    --bg: #0b1628; --card: #12233d; --border: rgba(255,255,255,0.12);
+    --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8;
+    --ok: #34d399; --warn: #fbbf24; --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); overflow: hidden; }
+  .deck { position: relative; width: 100vw; height: 100vh; }
+  .slide {
+    display: none; flex-direction: column; justify-content: center;
+    padding: 48px 72px 84px; width: 100%; height: 100%;
+    background: radial-gradient(circle at 85% 15%, rgba(56,189,248,0.12), transparent 45%), var(--bg);
+  }
+  .slide.active { display: flex; }
+  .eyebrow { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-bottom: 10px; }
+  h1 { font-size: 46px; line-height: 1.12; margin: 0 0 16px; letter-spacing: -0.02em; }
+  h2 { font-size: 34px; line-height: 1.2; margin: 0 0 24px; letter-spacing: -0.01em; }
+  .lead { font-size: 20px; color: var(--muted); max-width: 780px; margin: 0 0 28px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 26px 24px; }
+  .stat .num { font-size: 52px; font-weight: 800; line-height: 1; margin-bottom: 8px; }
+  .stat .lbl { font-size: 15px; color: var(--muted); font-weight: 600; }
+  .stat .delta { font-size: 13px; margin-top: 8px; color: var(--ok); font-weight: 600; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .danger { color: var(--danger); } .accent { color: var(--accent); }
+  .list { display: grid; gap: 12px; max-width: 1020px; }
+  .item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; font-size: 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .item code { font-family: ui-monospace, Menlo, monospace; font-size: 15px; color: #e2e8f0; }
+  .pill { padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .p-ok { background: rgba(52,211,153,0.18); color: var(--ok); }
+  .p-warn { background: rgba(251,191,36,0.18); color: var(--warn); }
+  .nav {
+    position: fixed; bottom: 0; left: 0; right: 0; height: 64px;
+    background: rgba(11,22,40,0.9); border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 36px;
+  }
+  .nav button { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .nav button:hover { border-color: var(--accent); }
+  .nav button:disabled { opacity: 0.4; cursor: default; }
+  .nav-info { font-size: 14px; color: var(--muted); }
+  .nav a { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
+  @media (max-width: 900px) {
+    .slide { padding: 28px 24px 80px; }
+    .grid-4, .grid-3 { grid-template-columns: 1fr 1fr; }
+    h1 { font-size: 32px; } h2 { font-size: 26px; } .stat .num { font-size: 36px; }
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+  <!-- Slide 1 -->
+  <section class="slide active">
+    <div class="eyebrow">WDP301 API Gateway · Pass 3</div>
+    <h1>Kiểm Toán Phân Quyền RBAC</h1>
+    <p class="lead">Đối chiếu chéo Pass 1 → Pass 2 → Pass 3 trên <code>http://localhost:4000</code> (<code>PASS3_ALL_CLEAN_VERIFIED</code>) và 38 controllers / 378 handlers.</p>
+    <div class="grid-4">
+      <div class="stat"><div class="num accent">393</div><div class="lbl">Tổng API kiểm toán</div><div class="delta">392 OpenAPI + /metrics</div></div>
+      <div class="stat"><div class="num ok">351</div><div class="lbl">Chặn 401 (351/351 Bearer)</div><div class="delta">Pass 1: 348 → 351</div></div>
+      <div class="stat"><div class="num ok">0</div><div class="lbl">Lỗi HTTP 5xx (dummy ID)</div><div class="delta">Pass 1: 8 → 0</div></div>
+      <div class="stat"><div class="num ok">0</div><div class="lbl">Live Surprise</div><div class="delta">Pass 1: 19 → 1 → 0</div></div>
+    </div>
+  </section>
+
+  <!-- Slide 2 -->
+  <section class="slide">
+    <div class="eyebrow">Phân bố bảo vệ · Pass 3</div>
+    <h2>Tình trạng khóa Auth &amp; Roles</h2>
+    <div class="grid-4">
+      <div class="stat"><div class="num ok">287</div><div class="lbl">JWT + @Roles()</div><div class="delta">Gốc: 275 → 277</div></div>
+      <div class="stat"><div class="num accent">64</div><div class="lbl">Chỉ JWT (gồm SSE)</div><div class="delta">MISSING_ROLES: 2 → 0</div></div>
+      <div class="stat"><div class="num ok">0</div><div class="lbl">Lệch Swagger Bearer</div><div class="delta">Pass 1: 6 → 1 → 0</div></div>
+      <div class="stat"><div class="num ok">0</div><div class="lbl">Thiếu ObjectId (:id)</div><div class="delta">Pass 1: 77 → 25 → 0</div></div>
+    </div>
+    <p class="lead" style="margin-top:26px;font-size:16px">0 <code>MISSING_GUARD</code> · 0 <code>MISSING_ROLES</code> · 0 <code>SWAGGER_MISMATCH</code> · 0 <code>usesBodyAny</code> · 0 timeout trên 385 endpoint live.</p>
+  </section>
+
+  <!-- Slide 3 -->
+  <section class="slide">
+    <div class="eyebrow">Pass 1 → Pass 2 → Pass 3</div>
+    <h2>Toàn bộ hạng mục đã khắc phục</h2>
+    <div class="list">
+      <div class="item"><code>GET /api/events/sse</code> (<code>SseJwtAuthGuard</code>)<span class="pill p-ok">200 → 401 thực</span></div>
+      <div class="item"><code>assertValidObjectId()</code> trên <strong>70</strong> route (gồm HR &amp; Marketing)<span class="pill p-ok">Thiếu OID: 77 → 0</span></div>
+      <div class="item">Fail-closed <code>branchId</code> trên 5 route (scan-ai, RFM, stock-transfers)<span class="pill p-ok">11 → 6</span></div>
+      <div class="item"><code>audit-logs/stream</code>, <code>test-iot-alert</code>, <code>vouchers</code>, 8 <code>sensor(s)</code><span class="pill p-ok">Khóa &amp; Bearer đủ</span></div>
+      <div class="item"><code>medicines/{id}</code>, <code>/alternatives</code> &amp; 6 RFQ portal<span class="pill p-ok">500 → 404</span></div>
+    </div>
+  </section>
+
+  <!-- Slide 4 -->
+  <section class="slide">
+    <div class="eyebrow">Còn lại nhỏ</div>
+    <h2>Điểm nên rà soát thêm (2 static flag)</h2>
+    <div class="list">
+      <div class="item"><code>POST /recommendations/search-log</code> &amp; <code>DELETE /recent-searches</code><span class="pill p-warn">OPTIONAL_JWT_ON_WRITE (2)</span></div>
+      <div class="item">6 route nhận <code>branchId</code> (vd: <code>dispatch-orders</code>, <code>rfqs</code>, <code>ai/*</code>)<span class="pill p-warn">Kiểm chứng scope</span></div>
+      <div class="item"><code>webhook/resend</code> &amp; <code>POST /sensor(s)</code> fail-open ở môi trường dev<span class="pill p-warn">Verify prod env</span></div>
+      <div class="item"><code>GET /api/feedbacks/lookup/{orderCode}</code> trả 200<span class="pill p-warn">Verify PII masking</span></div>
+    </div>
+  </section>
+
+  <!-- Slide 5 -->
+  <section class="slide">
+    <div class="eyebrow">Phạm vi &amp; Hành động</div>
+    <h2>Giới hạn test &amp; Bước tiếp theo</h2>
+    <div class="grid-3">
+      <div class="stat"><div class="num accent">1</div><div class="lbl">Vai trò test live</div><div class="delta" style="color:var(--muted)">Chỉ unauthenticated (chưa có seed accounts)</div></div>
+      <div class="stat"><div class="num warn">7</div><div class="lbl">Public mutating bỏ qua</div><div class="delta" style="color:var(--muted)">Tránh ghi DB / gửi email</div></div>
+      <div class="stat"><div class="num ok">0</div><div class="lbl">Mật khẩu / JWT lộ</div><div class="delta">Self-contained offline HTML</div></div>
+    </div>
+    <p class="lead" style="margin-top:28px;font-size:18px">Bước tiếp theo: bổ sung tài khoản seed test theo role để xác minh ma trận 403/200 trực tiếp và kiểm tra biến môi trường fail-closed trên production.</p>
+  </section>
+</div>
+
+<nav class="nav">
+  <button id="prevBtn">← Trước</button>
+  <span class="nav-info"><span id="slideNum">1 / 5</span> · Phím ← / →</span>
+  <div style="display:flex;gap:16px;align-items:center">
+    <a href="rbac-audit-report.html">Mở báo cáo chi tiết</a>
+    <button id="nextBtn">Sau →</button>
+  </div>
+</nav>
+
+<script>
+const slides = Array.from(document.querySelectorAll(".slide"));
+let idx = 0;
+function show(i) {
+  idx = Math.max(0, Math.min(slides.length - 1, i));
+  slides.forEach((s, k) => s.classList.toggle("active", k === idx));
+  document.getElementById("slideNum").textContent = `${idx + 1} / ${slides.length}`;
+  document.getElementById("prevBtn").disabled = idx === 0;
+  document.getElementById("nextBtn").disabled = idx === slides.length - 1;
+}
+document.getElementById("prevBtn").addEventListener("click", () => show(idx - 1));
+document.getElementById("nextBtn").addEventListener("click", () => show(idx + 1));
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight" || e.key === " ") show(idx + 1);
+  if (e.key === "ArrowLeft") show(idx - 1);
+});
+show(0);
+</script>
+</body>
+</html>

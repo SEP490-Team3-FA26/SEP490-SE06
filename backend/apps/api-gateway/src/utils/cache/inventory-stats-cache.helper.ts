@@ -1,6 +1,6 @@
 import { ClientKafka } from "@nestjs/microservices";
 import { Cache } from "cache-manager";
-import { sendKafkaMessage } from "./kafka.helper";
+import { sendKafkaMessage } from "../kafka/kafka.helper";
 
 // Thời gian sống mặc định của cache thống kê tồn kho (60 giây)
 export const INVENTORY_STATS_CACHE_TTL_MS = 60000;

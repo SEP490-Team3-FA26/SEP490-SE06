@@ -28,7 +28,7 @@ import { Cache } from "cache-manager";
 import {
   sendKafkaMessage,
   subscribeToKafkaTopics,
-} from "../../utils/kafka.helper";
+} from "../../utils/kafka/kafka.helper";
 import { JwtAuthGuard } from "../../core/guards/jwt-auth.guard";
 import { OptionalJwtAuthGuard } from "../../core/guards/optional-jwt-auth.guard";
 import { RolesGuard } from "../../core/guards/roles.guard";
@@ -113,6 +113,20 @@ export class PrescriptionController implements OnModuleInit {
       );
     }
 
+    // Ràng buộc phạm vi chi nhánh (fail-closed): với branch/pharmacist luôn ép dùng req.user.branchId,
+    // không tin branch_id do client gửi lên để chống truy cập chéo chi nhánh (IDOR)
+    const role = String(req?.user?.role || "").toLowerCase();
+    let effectiveBranchId = branchId || "CENTRAL_WH";
+    if (role === "branch" || role === "pharmacist") {
+      const userBranchId = String(req?.user?.branchId || req?.user?.branch_id || "").trim();
+      if (!userBranchId) {
+        throw new ForbiddenException(
+          "Tài khoản chi nhánh/dược sĩ chưa được gán branchId hợp lệ để quét đơn thuốc",
+        );
+      }
+      effectiveBranchId = userBranchId;
+    }
+
     try {
       const formData = new FormData();
       for (const file of files) {
@@ -121,7 +135,7 @@ export class PrescriptionController implements OnModuleInit {
         });
         formData.append("files", blob, file.originalname || "prescription.jpg");
       }
-      formData.append("branch_id", branchId || "CENTRAL_WH");
+      formData.append("branch_id", effectiveBranchId);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout for multi-page vision

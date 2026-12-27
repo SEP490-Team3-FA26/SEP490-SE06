@@ -1,7 +1,7 @@
 import { Controller, Get, Query, Inject, OnModuleInit, Param, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';

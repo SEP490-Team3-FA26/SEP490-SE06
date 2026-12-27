@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Delete, Body, Param, Inject, OnModuleInit, UseGuards } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -36,6 +37,7 @@ export class SupplierController implements OnModuleInit {
   @Get(':id')
   @ApiOperation({ summary: 'Lấy thông tin chi tiết nhà cung cấp theo ID' })
   async getSupplierById(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.get_by_id', { id });
   }
 
@@ -64,6 +66,7 @@ export class SupplierController implements OnModuleInit {
     entityType: 'Supplier',
   })
   async updateSupplier(@Param('id') id: string, @Body() data: any) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.update', { id, data });
   }
 
@@ -78,6 +81,7 @@ export class SupplierController implements OnModuleInit {
     entityType: 'Supplier',
   })
   async deleteSupplier(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.delete', { id });
   }
 }

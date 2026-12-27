@@ -22,7 +22,7 @@ import { firstValueFrom } from "rxjs";
 import {
   subscribeToKafkaTopics,
   sendKafkaMessage,
-} from "../../../api-gateway/src/utils/kafka.helper";
+} from "../../../api-gateway/src/utils/kafka/kafka.helper";
 import { InspectionRecord } from "./schemas/inspection-record.schema";
 import { RequestForQuotation } from "./schemas/request-for-quotation.schema";
 import { resolveRfqItemPricing } from "./rfq-pricing.helper";
@@ -3911,11 +3911,11 @@ export class PurchaseService {
     try {
       const rfq = await this.rfqModel.findOne({ 'targetSuppliers.token': token }).exec();
       if (!rfq) {
-        throw new RpcException({ message: 'Đường link báo giá không hợp lệ hoặc đã hết hạn.' });
+        throw new RpcException({ message: 'Đường link báo giá không hợp lệ hoặc đã hết hạn.', statusCode: 404 });
       }
       const targetSupplier = rfq.targetSuppliers.find((s) => s.token === token);
       if (!targetSupplier) {
-        throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp tương ứng với mã truy cập.' });
+        throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp tương ứng với mã truy cập.', statusCode: 404 });
       }
       const isExpired = new Date() > new Date(rfq.deadline);
       return {
@@ -3941,7 +3941,8 @@ export class PurchaseService {
         existingQuotation: rfq.quotations?.find((q) => q.supplierId === targetSupplier.supplierId),
       };
     } catch (error) {
-      throw new RpcException({ message: error.message || 'Lỗi truy cập Cổng báo giá' });
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ message: error.message || 'Lỗi truy cập Cổng báo giá', statusCode: 500 });
     }
   }
 
@@ -3949,14 +3950,14 @@ export class PurchaseService {
     try {
       const rfq = await this.rfqModel.findOne({ 'targetSuppliers.token': token }).exec();
       if (!rfq) {
-        throw new RpcException({ message: 'Liên kết báo giá không hợp lệ hoặc không tồn tại.' });
+        throw new RpcException({ message: 'Liên kết báo giá không hợp lệ hoặc không tồn tại.', statusCode: 404 });
       }
       if (new Date() > new Date(rfq.deadline)) {
-        throw new RpcException({ message: 'Thời hạn nhận báo giá của RFQ này đã kết thúc.' });
+        throw new RpcException({ message: 'Thời hạn nhận báo giá của RFQ này đã kết thúc.', statusCode: 400 });
       }
       const targetSupplier = rfq.targetSuppliers.find((s) => s.token === token);
       if (!targetSupplier) {
-        throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp.' });
+        throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp.', statusCode: 404 });
       }
       if (targetSupplier.status === 'SUBMITTED') {
         throw new RpcException({ message: 'Link báo giá đã được sử dụng trước đó.', statusCode: 409 });
@@ -3969,7 +3970,8 @@ export class PurchaseService {
         submittedViaToken: true,
       });
     } catch (error) {
-      throw new RpcException({ message: error.message || 'Lỗi khi gửi báo giá' });
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ message: error.message || 'Lỗi khi gửi báo giá', statusCode: 500 });
     }
   }
 

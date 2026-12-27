@@ -192,14 +192,13 @@ export async function sendKafkaMessage(client: ClientKafka, topic: string, data:
       if (err.getStatus() < 500) {
         console.warn(`[API-Gateway][sendKafkaMessage] Validation warning on topic "${topic}": ${err.message} (${err.getStatus()})`);
       } else {
-        console.error(`[API-Gateway][sendKafkaMessage] Server error on topic "${topic}": ${err.message}`, err.stack);
+        console.error(`[API-Gateway][sendKafkaMessage] Server error on topic "${topic}" (${err.getStatus()}): ${err.message}`, err.stack);
       }
       throw err;
     }
 
-    console.error(`[API-Gateway][sendKafkaMessage] Exception on topic "${topic}":`, err?.message || err);
-
     if (err?.name === 'TimeoutError') {
+      console.error(`[API-Gateway][sendKafkaMessage] Exception on topic "${topic}" (${HttpStatus.GATEWAY_TIMEOUT}):`, err?.message || err);
       throw new HttpException(`Microservice timeout on topic "${topic}"`, HttpStatus.GATEWAY_TIMEOUT);
     }
 
@@ -222,6 +221,9 @@ export async function sendKafkaMessage(client: ClientKafka, topic: string, data:
       message = err?.message || message;
       statusCode = 500;
     }
+
+    // Ghi log kèm mã lỗi HTTP để dễ đối soát nguyên nhân (4xx vs 5xx)
+    console.error(`[API-Gateway][sendKafkaMessage] Exception on topic "${topic}" (${statusCode}):`, message);
 
     throw new HttpException(message, statusCode);
   }

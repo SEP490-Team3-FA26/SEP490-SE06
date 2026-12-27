@@ -1,8 +1,8 @@
 import { Controller, Post, Get, Put, Delete, Body, Param, Inject, OnModuleInit, UseGuards } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
-import { OptionalJwtAuthGuard } from '../../core/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
@@ -62,7 +62,8 @@ export class VoucherController implements OnModuleInit {
   }
 
   @Get()
-  @UseGuards(OptionalJwtAuthGuard)
+  // Bắt buộc đăng nhập mới được xem danh sách voucher
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Lấy danh sách voucher khuyến mãi' })
   async listVouchers() {
     return await sendKafkaMessage(this.orderClient, 'vouchers.list', {});
@@ -89,6 +90,7 @@ export class VoucherController implements OnModuleInit {
     entityType: 'Voucher',
   })
   async updateVoucher(@Param('id') id: string, @Body() payload: UpdateVoucherDto) {
+    assertValidObjectId(id, 'Mã voucher');
     return await sendKafkaMessage(this.orderClient, 'vouchers.update', { id, payload });
   }
 
@@ -104,11 +106,13 @@ export class VoucherController implements OnModuleInit {
     entityType: 'Voucher',
   })
   async deleteVoucher(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã voucher');
     return await sendKafkaMessage(this.orderClient, 'vouchers.delete', { id });
   }
 
   @Post('validate')
-  @UseGuards(OptionalJwtAuthGuard)
+  // Bắt buộc đăng nhập mới được kiểm tra/áp dụng mã voucher (chống dò mã ẩn danh)
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Kiểm tra và tính toán giảm giá của Voucher (Đơn hàng, Mua X tặng Y)' })
   async validateVoucher(@Body() data: { code: string; subtotal: number; items?: any[]; branchId?: string }) {
     return await sendKafkaMessage(this.orderClient, 'vouchers.validate', data);

@@ -1,11 +1,12 @@
-import { Controller, Post, Get, Param, Body, Query, Req, Inject, Logger, OnModuleInit, Optional, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Param, Body, Query, Req, Inject, Logger, OnModuleInit, Optional, UseGuards, ForbiddenException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
-import { bumpWarehouseMapCacheVersion } from '../../utils/warehouse-map-cache.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
+import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -62,10 +63,24 @@ export class StockTransferController implements OnModuleInit {
     @Query('medicineId') medicineId: string,
     @Query('toBranchId') toBranchId: string,
     @Query('quantity') quantity: number,
+    @Req() req: any,
   ) {
+    // Ràng buộc phạm vi chi nhánh (fail-closed): branch/pharmacist luôn bị ép dùng req.user.branchId làm toBranchId
+    const role = String(req?.user?.role || '').toLowerCase();
+    let effectiveToBranchId = toBranchId;
+    if (role === 'branch' || role === 'pharmacist') {
+      const userBranchId = String(req?.user?.branchId || req?.user?.branch_id || '').trim();
+      if (!userBranchId) {
+        throw new ForbiddenException(
+          'Tài khoản chi nhánh/dược sĩ chưa được gán branchId hợp lệ để đề xuất chuyển kho',
+        );
+      }
+      effectiveToBranchId = userBranchId;
+    }
+
     return await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.recommend', {
       medicineId,
-      toBranchId,
+      toBranchId: effectiveToBranchId,
       quantity: Number(quantity),
     });
   }
@@ -146,6 +161,7 @@ export class StockTransferController implements OnModuleInit {
     @Param('id') id: string,
     @Body() body: { receivedBy: string; inspectionItems?: { medicineId: string; batchNo: string; actualQuantity: number }[]; inspectionNote?: string },
   ) {
+    assertValidObjectId(id, 'Mã phiếu chuyển kho');
     const traceId = randomUUID();
     const context = {
       traceId,
@@ -183,10 +199,24 @@ export class StockTransferController implements OnModuleInit {
     @Query('toBranchId') toBranchId?: string,
     @Query('limit') limit?: number,
     @Query('page') page?: number,
+    @Req() req?: any,
   ) {
+    // Ràng buộc phạm vi chi nhánh (fail-closed): branch/pharmacist chỉ được xem phiếu chuyển kho đến đúng chi nhánh mình
+    const role = String(req?.user?.role || '').toLowerCase();
+    let effectiveToBranchId = toBranchId;
+    if (role === 'branch' || role === 'pharmacist') {
+      const userBranchId = String(req?.user?.branchId || req?.user?.branch_id || '').trim();
+      if (!userBranchId) {
+        throw new ForbiddenException(
+          'Tài khoản chi nhánh/dược sĩ chưa được gán branchId hợp lệ để xem danh sách phiếu chuyển kho',
+        );
+      }
+      effectiveToBranchId = userBranchId;
+    }
+
     return await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.list', {
       status,
-      toBranchId,
+      toBranchId: effectiveToBranchId,
       limit: limit ? Number(limit) : undefined,
       page: page ? Number(page) : undefined,
     });
@@ -194,6 +224,7 @@ export class StockTransferController implements OnModuleInit {
 
   @Get(':id')
   async getStockTransferById(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã phiếu chuyển kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.get_by_id', { id });
   }
 }

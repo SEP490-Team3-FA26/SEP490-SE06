@@ -23,7 +23,7 @@ import { ClientKafka, EventPattern, Payload } from "@nestjs/microservices";
 import {
   sendKafkaMessage,
   subscribeToKafkaTopics,
-} from "../../utils/kafka.helper";
+} from "../../utils/kafka/kafka.helper";
 import { JwtAuthGuard } from "../../core/guards/jwt-auth.guard";
 import { RolesGuard } from "../../core/guards/roles.guard";
 import { Roles } from "../../core/decorators/roles.decorator";
@@ -499,25 +499,14 @@ export class UserController implements OnModuleInit {
   }
 
   @Sse("audit-logs/stream")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "head_branch", "director", "warehouse")
   @ApiOperation({
     summary:
       "Kênh truyền dữ liệu nhật ký hệ thống thời gian thực (HTTP Streaming)",
   })
   auditLogStream(@Request() req): Observable<MessageEvent> {
     const user = req.user;
-
-    // Check scope-based permissions
-    if (
-      user.role !== "admin" &&
-      user.role !== "head_branch" &&
-      user.role !== "director" &&
-      user.role !== "warehouse"
-    ) {
-      throw new HttpException(
-        "Bạn không có quyền truy cập nhật ký hệ thống",
-        HttpStatus.FORBIDDEN,
-      );
-    }
 
     return this.auditSubject.asObservable().pipe(
       filter((log) => {
@@ -579,12 +568,27 @@ export class UserController implements OnModuleInit {
   @UseGuards(RolesGuard)
   @Roles("admin", "director", "head_branch", "branch", "marketing")
   @ApiOperation({ summary: "Báo cáo ma trận phân nhóm RFM toàn chuỗi / chi nhánh" })
-  async getRFMOverview(@Query("branchId") branchId?: string) {
-    const cacheKey = `rfm:overview:${branchId || 'chain'}`;
+  async getRFMOverview(@Request() req, @Query("branchId") branchId?: string) {
+    // Ràng buộc phạm vi chi nhánh (fail-closed): tài khoản branch/pharmacist chỉ được xem báo cáo RFM của đúng chi nhánh mình
+    const role = String(req?.user?.role || "").toLowerCase();
+    let effectiveBranchId = branchId;
+    if (role === "branch" || role === "pharmacist") {
+      const userBranchId = String(req?.user?.branchId || req?.user?.branch_id || "").trim();
+      if (!userBranchId) {
+        throw new ForbiddenException(
+          "Tài khoản chi nhánh/dược sĩ chưa được gán branchId hợp lệ để xem báo cáo RFM",
+        );
+      }
+      effectiveBranchId = userBranchId;
+    }
+
+    const cacheKey = `rfm:overview:${effectiveBranchId || 'chain'}`;
     const cached = await this.cacheManager.get(cacheKey);
     if (cached) return cached;
 
-    const data = await sendKafkaMessage(this.kafkaClient, "user.rfm.overview", { branchId });
+    const data = await sendKafkaMessage(this.kafkaClient, "user.rfm.overview", {
+      branchId: effectiveBranchId,
+    });
     if (data) {
       await this.cacheManager.set(cacheKey, data, 3600 * 1000); // 1h
     }
@@ -616,11 +620,25 @@ export class UserController implements OnModuleInit {
   @Roles("admin", "director", "head_branch", "branch", "pharmacist", "marketing")
   @ApiOperation({ summary: "Danh sách khách hàng có nguy cơ rời bỏ cần chăm sóc" })
   async getAtRiskCustomers(
+    @Request() req,
     @Query("branchId") branchId?: string,
     @Query("limit") limit?: string,
   ) {
+    // Ràng buộc phạm vi chi nhánh (fail-closed): tài khoản branch/pharmacist chỉ được xem khách hàng có nguy cơ rời bỏ của đúng chi nhánh mình
+    const role = String(req?.user?.role || "").toLowerCase();
+    let effectiveBranchId = branchId;
+    if (role === "branch" || role === "pharmacist") {
+      const userBranchId = String(req?.user?.branchId || req?.user?.branch_id || "").trim();
+      if (!userBranchId) {
+        throw new ForbiddenException(
+          "Tài khoản chi nhánh/dược sĩ chưa được gán branchId hợp lệ để xem danh sách khách hàng nguy cơ rời bỏ",
+        );
+      }
+      effectiveBranchId = userBranchId;
+    }
+
     return await sendKafkaMessage(this.kafkaClient, "user.rfm.at_risk_list", {
-      branchId,
+      branchId: effectiveBranchId,
       limit: limit ? Number(limit) : 50,
     });
   }

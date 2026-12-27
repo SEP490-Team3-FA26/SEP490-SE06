@@ -2,9 +2,10 @@ import { BadGatewayException, BadRequestException, Controller, Post, Patch, Get,
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
-import { bumpWarehouseMapCacheVersion } from '../../utils/warehouse-map-cache.helper';
-import { filterAndDeduplicatePredictions } from '../../utils/vision-nms.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
+import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
+import { filterAndDeduplicatePredictions } from '../../utils/media/vision-nms.helper';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -126,6 +127,7 @@ export class GoodsReceiptController implements OnModuleInit {
     entityType: 'GoodsReceiptNote',
   })
   async updateGoodsReceiptNote(@Param('id') id: string, @Body() data: any) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.update', { id, ...data });
   }
 
@@ -144,6 +146,7 @@ export class GoodsReceiptController implements OnModuleInit {
 
   @Get(':id')
   async getGoodsReceiptNoteById(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.get_by_id', { id });
   }
 
@@ -156,6 +159,7 @@ export class GoodsReceiptController implements OnModuleInit {
     entityType: 'GoodsReceiptNote',
   })
   async submitGoodsReceiptInspection(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.submit_inspection', { id });
   }
 
@@ -168,6 +172,7 @@ export class GoodsReceiptController implements OnModuleInit {
     entityType: 'GoodsReceiptNote',
   })
   async approveGoodsReceiptNote(@Param('id') id: string, @Body() data: { discrepancyReason?: string }) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.grn.approve', { id, discrepancyReason: data.discrepancyReason });
 
     // Evict cache on approval
@@ -196,11 +201,13 @@ export class GoodsReceiptController implements OnModuleInit {
     entityType: 'GoodsReceiptNote',
   })
   async rejectGoodsReceiptNote(@Param('id') id: string, @Body() data: { action: string; reason: string }) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.reject', { id, action: data.action, reason: data.reason });
   }
 
   @Get(':id/items/:itemId/inspection')
   async getInspectionRecord(@Param('id') id: string, @Param('itemId') itemId: string) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
@@ -465,6 +472,7 @@ export class GoodsReceiptController implements OnModuleInit {
     @Body('imageBase64') imageBase64?: string,
     @Body('expectedMedicineName') expectedMedicineName?: string,
   ) {
+    assertValidObjectId(id, 'Mã phiếu nhập kho');
     let fileBuffer = file?.buffer;
     let fileMimetype = file?.mimetype || 'image/jpeg';
     let fileName = file?.originalname || 'package.jpg';

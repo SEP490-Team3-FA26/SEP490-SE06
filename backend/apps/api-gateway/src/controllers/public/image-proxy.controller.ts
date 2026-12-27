@@ -30,10 +30,10 @@ import {
   fetchImageSafely,
   FALLBACK_BUFFER,
   RATE_LIMIT_PER_MINUTE,
-} from '../../utils/image-proxy.util';
+} from '../../utils/media/image-proxy.util';
 
 // Re-export để đảm bảo tương thích ngược 100% cho các tệp kiểm thử
-export * from '../../utils/image-proxy.util';
+export * from '../../utils/media/image-proxy.util';
 
 let sharpInstance: any = null;
 try {

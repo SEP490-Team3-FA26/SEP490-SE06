@@ -5,6 +5,7 @@ import { PushNotificationService } from './push-notification.service';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -101,6 +102,7 @@ export class NotificationController {
   @Patch(':id/read')
   @ApiOperation({ summary: 'Đánh dấu notification đã đọc' })
   async markAsRead(@Param('id') id: string, @Req() req: any) {
+    assertValidObjectId(id, 'Mã thông báo');
     const user = req.user;
     const notification = await this.notificationService.markAsRead(id, user.sub || user._id);
     return { success: true, data: notification };
@@ -109,6 +111,7 @@ export class NotificationController {
   @Delete(':id')
   @ApiOperation({ summary: 'Xoá notification' })
   async deleteNotification(@Param('id') id: string, @Req() req: any) {
+    assertValidObjectId(id, 'Mã thông báo');
     const user = req.user || {};
     const deleted = await this.notificationService.deleteForUser(
       id,
@@ -179,12 +182,10 @@ export class NotificationController {
   }
 
   @Post('test-iot-alert')
+  @UseGuards(RolesGuard)
+  @Roles('warehouse', 'admin')
   @ApiOperation({ summary: 'Bắn test cảnh báo IoT (GSP hoặc Hỏa hoạn) đến thủ kho' })
   async testIotAlert(@Body() body: any, @Req() req: any) {
-    const user = req.user;
-    if (user.role !== 'warehouse' && user.role !== 'admin') {
-      throw new ForbiddenException('Chỉ thủ kho hoặc admin mới có quyền thực hiện test cảnh báo');
-    }
 
     const type = body.type === 'FIRE_EMERGENCY' ? 'FIRE_EMERGENCY' : 'GSP_WARNING';
     const deviceId = body.deviceId || 'ESP32S3_404CCA44C814';

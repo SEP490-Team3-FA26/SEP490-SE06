@@ -13,7 +13,8 @@ import {
 } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -73,9 +74,7 @@ export class RfqController implements OnModuleInit {
   @Get(':id')
   @ApiOperation({ summary: 'Lấy chi tiết RFQ và ma trận so sánh bảng báo giá' })
   async getRfqById(@Param('id') id: string) {
-    if (!id || id === 'undefined' || id === 'null' || !id.trim()) {
-      throw new BadRequestException('ID RFQ không hợp lệ');
-    }
+    assertValidObjectId(id, 'ID RFQ');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.get_by_id', id);
   }
 
@@ -89,9 +88,7 @@ export class RfqController implements OnModuleInit {
     entityType: 'RequestForQuotation',
   })
   async sendRfq(@Param('id') id: string) {
-    if (!id || id === 'undefined' || id === 'null' || !id.trim()) {
-      throw new BadRequestException('ID RFQ không hợp lệ');
-    }
+    assertValidObjectId(id, 'ID RFQ');
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.send', id);
     if (this.websocketGateway?.server) {
       this.websocketGateway.server.to('admin').emit('rfq_sent', { rfqId: id });
@@ -109,9 +106,7 @@ export class RfqController implements OnModuleInit {
     entityType: 'SupplierQuotation',
   })
   async submitQuotation(@Param('id') id: string, @Body() quotationDto: any) {
-    if (!id || id === 'undefined' || id === 'null' || !id.trim()) {
-      throw new BadRequestException('ID RFQ không hợp lệ');
-    }
+    assertValidObjectId(id, 'ID RFQ');
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.submit_quote', {
       id,
       quotation: quotationDto,
@@ -140,9 +135,7 @@ export class RfqController implements OnModuleInit {
     @Body() body: { quotationId: string; supplierId: string; reason?: string; adjustToMoq?: boolean },
     @Req() req: any,
   ) {
-    if (!id || id === 'undefined' || id === 'null' || !id.trim()) {
-      throw new BadRequestException('ID RFQ không hợp lệ');
-    }
+    assertValidObjectId(id, 'ID RFQ');
     const awardPayload = {
       ...body,
       createdBy: req.user?.id || req.user?._id || 'ADMIN',

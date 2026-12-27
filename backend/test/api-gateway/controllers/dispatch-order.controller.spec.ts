@@ -69,7 +69,7 @@ describe('DispatchOrderController (API Gateway)', () => {
     it('Nhặt hàng chuyển tiếp X-Idempotency-Key và xóa cache chi tiết phiếu', async () => {
       const { controller, inventoryClient, cacheManager } = buildController();
       const res = await controller.pickItem(
-        'do-1',
+        '6ae894f7363b61dd467c5201',
         { lineId: 'l1', quantity: 5, scannedBinCode: 'BIN-A-A1-S1-B1', toteCode: 'TOTE-01' },
         'idem-123',
         { user: { sub: 'wh-1', fullName: 'Thủ kho', role: 'warehouse' } },
@@ -80,7 +80,7 @@ describe('DispatchOrderController (API Gateway)', () => {
         'dispatch.order.event.pick_item',
         expect.stringContaining('idem-123'),
       );
-      expect(cacheManager.del).toHaveBeenCalledWith('dispatch:orders:detail:do-1');
+      expect(cacheManager.del).toHaveBeenCalledWith('dispatch:orders:detail:6ae894f7363b61dd467c5201');
     });
 
     it('Đọc chi tiết phiếu tận dụng Redis Cache Hit khi có sẵn dữ liệu', async () => {
@@ -99,7 +99,7 @@ describe('DispatchOrderController (API Gateway)', () => {
       const controller = new DispatchOrderController(inventoryClient, undefined, undefined);
 
       const res = await controller.pickItem(
-        'do-2',
+        '6ae894f7363b61dd467c5202',
         { lineId: 'l1', quantity: 1, idempotencyKey: 'body-key' },
         undefined,
         { user: { sub: 'wh-2', role: 'warehouse' } },
@@ -122,7 +122,7 @@ describe('DispatchOrderController (API Gateway)', () => {
       });
 
       const res = await controller.approveDispatchOrder(
-        'do-5',
+        '6ae894f7363b61dd467c5205',
         { note: 'Duyệt' },
         { user: { sub: 'pic-1', role: 'pharmacist', isBranchPIC: true } },
       );

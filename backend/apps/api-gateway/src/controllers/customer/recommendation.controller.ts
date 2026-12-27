@@ -17,7 +17,7 @@ import {
 import { ClientKafka } from "@nestjs/microservices";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
-import { sendKafkaMessage } from "../../utils/kafka.helper";
+import { sendKafkaMessage } from "../../utils/kafka/kafka.helper";
 import { OptionalJwtAuthGuard } from "../../core/guards/optional-jwt-auth.guard";
 import { ApiTags, ApiOperation, ApiQuery } from "@nestjs/swagger";
 

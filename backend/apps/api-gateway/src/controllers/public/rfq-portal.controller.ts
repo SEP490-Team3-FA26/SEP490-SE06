@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Param, Body, Inject, OnModuleInit } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
 import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
 
 @ApiTags('🌐 Public RFQ Supplier Portal (Magic Link)')

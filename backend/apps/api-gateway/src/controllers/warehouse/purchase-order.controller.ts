@@ -1,7 +1,8 @@
 import { Controller, Post, Get, Query, Param, Body, Req, Inject, OnModuleInit, UseGuards, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
 import { NotificationService } from '../../modules/notification/notification.service';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
@@ -210,6 +211,7 @@ export class PurchaseOrderController implements OnModuleInit {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff')
   async receivePurchaseOrder(@Param('id') id: string, @Body() data: ReceivePoDto) {
+    assertValidObjectId(id, 'Mã PO');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.po.receive', {
       id,
       receivedBy: data.receivedBy,

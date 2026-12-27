@@ -12,7 +12,7 @@ import { Reflector } from '@nestjs/core';
 import { ClientKafka } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
 import { AUDIT_LOG_ACTION_KEY, AuditLogOptions } from '../decorators/audit-log.decorator';
-import { RedactionService } from '../../utils/redaction.service';
+import { RedactionService } from '../../utils/security/redaction.service';
 import { AuditFallbackProcessor } from '../processors/audit-fallback.processor';
 
 @Injectable()

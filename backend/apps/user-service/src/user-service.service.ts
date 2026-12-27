@@ -25,7 +25,7 @@ import { ExportJob } from './interfaces/export-job.interface';
 import { ExportJobStatusDto } from './dto/export-job-status.dto';
 import { RpcException } from '@nestjs/microservices';
 import * as bcrypt from 'bcryptjs';
-import { subscribeToKafkaTopics } from '../../api-gateway/src/utils/kafka.helper';
+import { subscribeToKafkaTopics } from '../../api-gateway/src/utils/kafka/kafka.helper';
 
 @Injectable()
 export class UserService implements OnModuleInit, OnApplicationShutdown {

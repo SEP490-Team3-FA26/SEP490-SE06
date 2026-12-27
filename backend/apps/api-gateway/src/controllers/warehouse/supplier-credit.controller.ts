@@ -1,7 +1,8 @@
 import { Controller, Get, Post, Put, Body, Param, Req, Inject, OnModuleInit, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -47,6 +48,7 @@ export class SupplierCreditController implements OnModuleInit {
 
   @Get('api/suppliers/:id/credit')
   async getSupplierDebtDetail(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.credit.debt_detail', { supplierId: id });
   }
 
@@ -63,6 +65,7 @@ export class SupplierCreditController implements OnModuleInit {
     @Param('id') id: string,
     @Body() data: { creditLimit?: number; paymentTermDays?: number },
   ) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.credit.update_limit', {
       supplierId: id,
       ...data,
@@ -83,6 +86,7 @@ export class SupplierCreditController implements OnModuleInit {
     @Body() data: { amount: number; paymentMethod: string; notes?: string; performedBy?: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.credit.record_payment', {
       supplierId: id,
       ...data,
@@ -92,6 +96,7 @@ export class SupplierCreditController implements OnModuleInit {
 
   @Get('api/suppliers/:id/aging')
   async getSupplierAging(@Param('id') id: string) {
+    assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.credit.debt_aging', { supplierId: id });
   }
 }

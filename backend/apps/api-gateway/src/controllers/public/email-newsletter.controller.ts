@@ -14,7 +14,7 @@ import {
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { sendKafkaMessage } from '../../utils/kafka.helper';
+import { sendKafkaMessage } from '../../utils/kafka/kafka.helper';
 
 /**
  * Controller công khai (Không cần xác thực JWT) cho 2 endpoint:

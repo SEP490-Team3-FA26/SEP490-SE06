@@ -19,7 +19,8 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -146,6 +147,7 @@ export class MarketingCampaignController implements OnModuleInit {
     @Param('id') id: string,
     @Body() body: any,
   ) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     const res = await sendKafkaMessage(this.userClient, 'email.campaign.update', {
       id,
       dto: body,
@@ -172,6 +174,7 @@ export class MarketingCampaignController implements OnModuleInit {
   @Get('email/:id')
   @ApiOperation({ summary: 'Chi tiết chiến dịch Email Newsletter (Cache-Aside)' })
   async getEmailCampaignById(@Param('id') id: string) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     const cacheKey = `email:campaign:${id}`;
 
     // 1. Kiểm tra cache Redis trước (Cache Hit)
@@ -208,6 +211,7 @@ export class MarketingCampaignController implements OnModuleInit {
   @Get('email/:id/stats')
   @ApiOperation({ summary: 'Thống kê tiến độ gửi email (Real-time)' })
   async getEmailCampaignStats(@Param('id') id: string) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     return await sendKafkaMessage(this.userClient, 'email.campaign.stats', { campaignId: id });
   }
 
@@ -222,6 +226,7 @@ export class MarketingCampaignController implements OnModuleInit {
     @Param('id') id: string,
     @Body() body: { testEmail: string },
   ) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     return await sendKafkaMessage(this.userClient, 'email.campaign.send_test', {
       campaignId: id,
       testEmail: body.testEmail,
@@ -246,6 +251,7 @@ export class MarketingCampaignController implements OnModuleInit {
     @Param('id') id: string,
     @Req() req: any,
   ) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     // Xóa cache Redis để phản ánh trạng thái mới
     await this.evictCampaignCache(id);
     // Emit event bất đồng bộ — user-service lắng nghe và gửi ngay
@@ -270,6 +276,7 @@ export class MarketingCampaignController implements OnModuleInit {
     entityType: 'EmailCampaign',
   })
   async cancelEmailCampaign(@Param('id') id: string) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     const res = await sendKafkaMessage(this.userClient, 'email.campaign.cancel', { id });
     await this.evictCampaignCache(id);
     return res;
@@ -289,6 +296,7 @@ export class MarketingCampaignController implements OnModuleInit {
     entityType: 'EmailCampaign',
   })
   async deleteEmailCampaign(@Param('id') id: string) {
+    assertValidObjectId(id, 'ID chiến dịch email');
     const res = await sendKafkaMessage(this.userClient, 'email.campaign.delete', { id });
     await this.evictCampaignCache(id);
     return res;
@@ -301,6 +309,7 @@ export class MarketingCampaignController implements OnModuleInit {
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết chiến dịch Marketing' })
   async getCampaignById(@Param('id') id: string) {
+    assertValidObjectId(id, 'ID chiến dịch marketing');
     return await sendKafkaMessage(this.orderClient, 'orders.campaign.get_by_id', id);
   }
 
@@ -314,6 +323,7 @@ export class MarketingCampaignController implements OnModuleInit {
     entityType: 'MarketingCampaign',
   })
   async addCampaignCost(@Param('id') id: string, @Body() costDto: any) {
+    assertValidObjectId(id, 'ID chiến dịch marketing');
     return await sendKafkaMessage(this.orderClient, 'orders.campaign.add_cost', {
       id,
       cost: costDto,

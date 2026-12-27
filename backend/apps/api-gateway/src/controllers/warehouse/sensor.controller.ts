@@ -19,8 +19,8 @@ import * as readline from 'readline';
 import * as crypto from 'crypto';
 import { Socket } from 'net';
 import { ClientKafka } from '@nestjs/microservices';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
 import { AppWebsocketGateway } from '../../modules/websocket/websocket.gateway';
 import { SensorIngestDto } from '../../dto/warehouse/sensor-telemetry.dto';
 import { PushNotificationService } from '../../modules/notification/push-notification.service';
@@ -604,6 +604,7 @@ export class SensorController implements OnModuleInit {
   // API TRUY VẤN DÀNH CHO DASHBOARD FRONTEND (YÊU CẦU ĐĂNG NHẬP RBAC)
   // =========================================================================
   @Get(['latest', 'telemetry'])
+  @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy chỉ số quan trắc mới nhất của trạm cảm biến' })
@@ -614,6 +615,7 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('history')
+  @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Lấy dữ liệu chuỗi thời gian lịch sử (5m, 1h, 24h, 7d hoặc theo khoảng thời gian quá khứ)' })
@@ -632,6 +634,7 @@ export class SensorController implements OnModuleInit {
   }
 
   @Get('stations')
+  @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
   @ApiOperation({ summary: 'Danh sách các trạm quan trắc IoT trong hệ thống' })

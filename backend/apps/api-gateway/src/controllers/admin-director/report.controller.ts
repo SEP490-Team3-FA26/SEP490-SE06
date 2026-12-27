@@ -24,15 +24,15 @@ import { JwtAuthGuard } from "../../core/guards/jwt-auth.guard";
 import { RolesGuard } from "../../core/guards/roles.guard";
 import { Roles } from "../../core/decorators/roles.decorator";
 import { S3StorageService } from "../../modules/storage/s3-storage.service";
-import { ReportService } from "../../utils/report.service";
+import { ReportService } from "../../utils/report/report.service";
 import {
   sendKafkaMessage,
   subscribeToKafkaTopics,
-} from "../../utils/kafka.helper";
+} from "../../utils/kafka/kafka.helper";
 import { randomUUID } from "crypto";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
-import { getInventoryStatsWithCache } from "../../utils/inventory-stats-cache.helper";
+import { getInventoryStatsWithCache } from "../../utils/cache/inventory-stats-cache.helper";
 
 @ApiTags("📊 Reports")
 @ApiBearerAuth()

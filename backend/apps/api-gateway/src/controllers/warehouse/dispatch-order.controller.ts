@@ -20,8 +20,9 @@ import { ClientKafka } from '@nestjs/microservices';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
-import { bumpWarehouseMapCacheVersion } from '../../utils/warehouse-map-cache.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
+import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -236,6 +237,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Body() body: { note?: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(id, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req, true);
     this.inventoryClient.emit(
       'dispatch.order.event.approve',
@@ -264,6 +266,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Body() body: { reason: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(id, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req, true);
     this.inventoryClient.emit(
       'dispatch.order.event.reject',
@@ -286,6 +289,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Headers('x-idempotency-key') idempotencyKey: string | undefined,
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.pick_item',
@@ -313,6 +317,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Headers('x-idempotency-key') idempotencyKey: string | undefined,
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.return_item',
@@ -339,6 +344,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Body() body: { lineId: string; reason?: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.shortage',
@@ -360,6 +366,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Body() body: { toteCode: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.stage',
@@ -389,6 +396,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Headers('x-idempotency-key') idempotencyKey: string | undefined,
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.dispatch',
@@ -415,6 +423,7 @@ export class DispatchOrderController implements OnModuleInit {
     @Body() body: { reason?: string },
     @Req() req: any,
   ) {
+    assertValidObjectId(dispatchOrderId, 'Mã phiếu xuất kho');
     const actor = await this.buildActorContext(req);
     this.inventoryClient.emit(
       'dispatch.order.event.cancel',

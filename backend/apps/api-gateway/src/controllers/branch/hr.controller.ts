@@ -22,7 +22,8 @@ import { ApiTags, ApiBearerAuth, ApiOperation, ApiConsumes } from '@nestjs/swagg
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
 import { CloudinaryStorageService } from '../../modules/storage/cloudinary-storage.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -120,6 +121,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'admin')
   @ApiOperation({ summary: 'Sửa ca làm việc' })
   async updateShift(@Request() req, @Param('id') shiftId: string, @Body() data: any) {
+    assertValidObjectId(shiftId, 'ID ca làm việc');
     return await sendKafkaMessage(this.kafkaClient, 'hr.shift.update', { shiftId, branchId: req.user.branchId, ...data });
   }
 
@@ -127,6 +129,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'admin')
   @ApiOperation({ summary: 'Kích hoạt / vô hiệu hóa ca' })
   async toggleShift(@Request() req, @Param('id') shiftId: string) {
+    assertValidObjectId(shiftId, 'ID ca làm việc');
     return await sendKafkaMessage(this.kafkaClient, 'hr.shift.toggle', { shiftId, branchId: req.user.branchId });
   }
 
@@ -203,6 +206,7 @@ export class HrController implements OnModuleInit {
   @Roles('pharmacist')
   @ApiOperation({ summary: 'Phản hồi yêu cầu đổi ca (Target)' })
   async targetRespond(@Request() req, @Param('id') swapId: string, @Body() data: { response: string, rejectReason?: string }) {
+    assertValidObjectId(swapId, 'ID yêu cầu đổi ca');
     return await sendKafkaMessage(this.kafkaClient, 'hr.swap.target_respond', { 
       swapId, 
       targetId: req.user.sub, 
@@ -215,6 +219,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch')
   @ApiOperation({ summary: 'Duyệt yêu cầu đổi ca (Manager)' })
   async managerRespond(@Request() req, @Param('id') swapId: string, @Body() data: { response: string, rejectReason?: string }) {
+    assertValidObjectId(swapId, 'ID yêu cầu đổi ca');
     return await sendKafkaMessage(this.kafkaClient, 'hr.swap.manager_respond', { 
       swapId, 
       managerId: req.user.sub, 
@@ -273,6 +278,7 @@ export class HrController implements OnModuleInit {
     @Param('id') leaveId: string,
     @Body() data: { action: 'approve' | 'reject'; managerNote?: string },
   ) {
+    assertValidObjectId(leaveId, 'ID đơn xin nghỉ');
     return await sendKafkaMessage(this.kafkaClient, 'hr.leave.respond', {
       leaveId,
       managerId: req.user.sub,
@@ -288,6 +294,7 @@ export class HrController implements OnModuleInit {
   @Roles('pharmacist', 'warehouse', 'branch', 'admin')
   @ApiOperation({ summary: 'Nhân viên hủy đơn xin nghỉ đang chờ duyệt' })
   async cancelLeave(@Request() req, @Param('id') leaveId: string, @Body() data: { cancelReason?: string }) {
+    assertValidObjectId(leaveId, 'ID đơn xin nghỉ');
     return await sendKafkaMessage(this.kafkaClient, 'hr.leave.cancel', {
       leaveId,
       userId: req.user.sub,
@@ -464,6 +471,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'warehouse', 'admin')
   @ApiOperation({ summary: 'Chỉnh sửa lại hồ sơ văn bằng khi bị từ chối' })
   async updateCertificate(@Request() req, @Param('id') id: string, @Body() data: any) {
+    assertValidObjectId(id, 'ID hồ sơ văn bằng');
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.update', {
       userId: req.user.sub,
       certificateId: id,
@@ -475,6 +483,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'warehouse', 'admin')
   @ApiOperation({ summary: 'Xóa hồ sơ văn bằng' })
   async deleteCertificate(@Request() req, @Param('id') id: string) {
+    assertValidObjectId(id, 'ID hồ sơ văn bằng');
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.delete', {
       userId: req.user.sub,
       certificateId: id,
@@ -508,6 +517,7 @@ export class HrController implements OnModuleInit {
     @Param('id') id: string,
     @Body() body: { monthlyAllowance?: number; isBranchPIC?: boolean },
   ) {
+    assertValidObjectId(id, 'ID hồ sơ văn bằng');
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.approve', {
       managerId: req.user.sub,
       certificateId: id,
@@ -524,6 +534,7 @@ export class HrController implements OnModuleInit {
     @Param('id') id: string,
     @Body() body: { rejectionReason: string },
   ) {
+    assertValidObjectId(id, 'ID hồ sơ văn bằng');
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.reject', {
       managerId: req.user.sub,
       certificateId: id,
@@ -646,6 +657,7 @@ export class HrController implements OnModuleInit {
     @Param('id') attendanceId: string,
     @Body() body: { checkOutTime?: string; note?: string },
   ) {
+    assertValidObjectId(attendanceId, 'ID bản ghi điểm danh');
     return await sendKafkaMessage(this.kafkaClient, 'hr.attendance.manager_close', {
       attendanceId,
       branchId: req.user.branchId,
@@ -765,6 +777,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'admin')
   @ApiOperation({ summary: 'Dược sĩ ca sau hoặc Quản lý chi nhánh xác nhận tiếp nhận bàn giao ca' })
   async acceptShiftHandover(@Request() req, @Param('id') id: string) {
+    assertValidObjectId(id, 'ID biên bản bàn giao ca');
     return await sendKafkaMessage(this.kafkaClient, 'hr.shift_handover.accept', {
       id,
       user: {
@@ -800,6 +813,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'admin', 'director')
   @ApiOperation({ summary: 'Chi tiết biên bản bàn giao ca theo ID' })
   async getShiftHandoverDetail(@Param('id') id: string, @Request() req) {
+    assertValidObjectId(id, 'ID biên bản bàn giao ca');
     return await sendKafkaMessage(this.kafkaClient, 'hr.shift_handover.detail', {
       id,
       requesterBranchId: req.user?.branchId,
@@ -967,6 +981,7 @@ export class HrController implements OnModuleInit {
     @Param('id') payrollId: string,
     @Body() body: { employeeId: string; manualAdjustment: number; penalties?: number; adjustmentNote?: string },
   ) {
+    assertValidObjectId(payrollId, 'ID bảng lương');
     return await sendKafkaMessage(this.kafkaClient, 'hr.payroll.adjust', {
       payrollId,
       ...body,
@@ -979,6 +994,7 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'admin')
   @ApiOperation({ summary: 'Quản lý gửi bảng lương lên Ban Giám đốc phê duyệt' })
   async submitPayroll(@Request() req, @Param('id') payrollId: string) {
+    assertValidObjectId(payrollId, 'ID bảng lương');
     return await sendKafkaMessage(this.kafkaClient, 'hr.payroll.submit', {
       payrollId,
       managerId: req.user.sub,
@@ -991,6 +1007,7 @@ export class HrController implements OnModuleInit {
   @Roles('director', 'admin')
   @ApiOperation({ summary: 'Ban Giám đốc / Admin phê duyệt bảng lương cơ sở (tách biệt quyền SoD)' })
   async approvePayroll(@Request() req, @Param('id') payrollId: string) {
+    assertValidObjectId(payrollId, 'ID bảng lương');
     return await sendKafkaMessage(this.kafkaClient, 'hr.payroll.approve', {
       payrollId,
       approverId: req.user.sub,

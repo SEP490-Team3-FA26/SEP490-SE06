@@ -2,8 +2,9 @@ import { BadRequestException, Controller, Get, Post, Put, Param, Body, Query, In
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka.helper';
-import { bumpWarehouseMapCacheVersion } from '../../utils/warehouse-map-cache.helper';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
+import { assertValidObjectId } from '../../utils/security/object-id.validator';
+import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { AuditLogAction } from '../../core/decorators/audit-log.decorator';
@@ -84,6 +85,7 @@ export class InventoryCheckController implements OnModuleInit {
     entityType: 'InventoryCheck',
   })
   async updateCheck(@Param('id') id: string, @Body() data: any, @Req() req: InventoryCheckRequest, @Query('branchId') branchIdQuery?: string) {
+    assertValidObjectId(id, 'Mã biên bản kiểm kê');
     return sendKafkaMessage(this.inventoryClient, 'inventory.check.update', {
       id,
       items: data?.items,
@@ -117,6 +119,7 @@ export class InventoryCheckController implements OnModuleInit {
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết biên bản kiểm kê kho' })
   async getCheckById(@Param('id') id: string, @Req() req?: InventoryCheckRequest, @Query('branchId') branchIdQuery?: string) {
+    assertValidObjectId(id, 'Mã biên bản kiểm kê');
     const res = await sendKafkaMessage(this.inventoryClient, 'inventory.check.get_by_id', { id, branchId: this.branchFor(req, branchIdQuery) });
     if (typeof res === 'string') {
       try {
@@ -138,6 +141,7 @@ export class InventoryCheckController implements OnModuleInit {
     entityType: 'InventoryCheck',
   })
   async completeCheck(@Param('id') id: string, @Req() req: InventoryCheckRequest, @Query('branchId') branchIdQuery?: string) {
+    assertValidObjectId(id, 'Mã biên bản kiểm kê');
     const branchId = this.branchFor(req, branchIdQuery);
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.check.complete', {
       id, branchId, approvedBy: req.user.sub,

@@ -1,7 +1,6 @@
 import {
   Controller,
   Sse,
-  Query,
   Req,
   Logger,
   Post,
@@ -9,7 +8,6 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
-  UnauthorizedException,
   HttpException,
   UseGuards,
 } from '@nestjs/common';
@@ -18,6 +16,10 @@ import { Observable, interval, merge } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { JwtService } from '@nestjs/jwt';
 import { SseService } from './sse.service';
+import {
+  SseAuthenticatedUser,
+  SseJwtAuthGuard,
+} from './sse-jwt-auth.guard';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -41,43 +43,12 @@ export class SseController {
 
   @Sse('sse')
   @ApiBearerAuth()
+  @UseGuards(SseJwtAuthGuard)
   streamEvents(
-    @Query('token') queryToken: string,
-    @Req() req: Request,
+    @Req() req: Request & { user: SseAuthenticatedUser },
   ): Observable<MessageEvent> {
-    const authHeader = req.headers.authorization;
-    const token = queryToken || (authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null);
-
-    // Bắt buộc JWT hợp lệ cho kênh SSE, tuyệt đối không hạ xuống role 'guest' nhận broadcast toàn cục
-    if (!token) {
-      throw new UnauthorizedException('Vui lòng cung cấp JWT token hợp lệ để kết nối SSE');
-    }
-
-    let user: {
-      userId: string;
-      email: string;
-      role: string;
-      branchId?: string;
-      isBranchPIC: boolean;
-    };
-
-    try {
-      const decoded = this.jwtService.verify(token);
-      if (decoded?.is2faPending === true) {
-        throw new UnauthorizedException('Token tạm thời 2FA chưa hoàn tất xác thực');
-      }
-      user = {
-        userId: decoded.sub || decoded._id || decoded.userId,
-        email: decoded.email || 'user',
-        role: typeof decoded.role === 'string' ? decoded.role.toLowerCase() : 'user',
-        branchId: decoded.branchId,
-        isBranchPIC: Boolean(decoded.isBranchPIC || decoded.isPIC),
-      };
-    } catch (err) {
-      this.logger.warn(`⚠️ [SSE] Invalid token: ${err.message}`);
-      throw new UnauthorizedException('Token kết nối SSE không hợp lệ hoặc đã hết hạn');
-    }
-
+    // SseJwtAuthGuard đã xác thực JWT (?token= hoặc Bearer) và gắn req.user trước khi mở SSE stream
+    const user = req.user;
     const clientStream = this.sseService.registerClient(user);
 
     // Dọn dẹp khi client ngắt kết nối (đóng tab/trình duyệt)

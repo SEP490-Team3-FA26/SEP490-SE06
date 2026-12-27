@@ -2,7 +2,7 @@ import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { RpcException, ClientKafka } from '@nestjs/microservices';
-import { sendKafkaMessage } from '../../api-gateway/src/utils/kafka.helper';
+import { sendKafkaMessage } from '../../api-gateway/src/utils/kafka/kafka.helper';
 import { ShiftHandover, ShiftHandoverDocument, ShiftHandoverStatus } from './schemas/shift-handover.schema';
 import { Attendance, AttendanceDocument, AttendanceStatus } from './schemas/attendance.schema';
 import { WorkShift } from './schemas/work-shift.schema';

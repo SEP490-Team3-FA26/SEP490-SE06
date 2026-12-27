@@ -21,7 +21,7 @@ import { Loader2,
   ArrowUp
 } from 'lucide-react';
 import { auditService, AuditLogItem, AuditLogQuery } from '../../services/audit/audit.service';
-import { AuditRealtimeProvider, useAuditRealtime } from '../../context/AuditRealtimeProvider';
+import { AuditRealtimeProvider, useAuditRealtime } from '../../contexts/AuditRealtimeProvider';
 
 // Memoized Table Row Component to maximize performance and prevent redundant rerenders of off-viewport logs
 const AuditLogRow = React.memo(({

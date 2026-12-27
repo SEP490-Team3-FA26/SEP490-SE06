@@ -3,7 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppGatewayModule } from './app.module';
 import { Request, Response } from 'express';
-import { nosqlSanitizeMiddleware } from './utils/nosql-sanitize';
+import { nosqlSanitizeMiddleware } from './utils/security/nosql-sanitize';
 import { AuditFallbackProcessor } from './core/processors/audit-fallback.processor';
 import { Transport } from '@nestjs/microservices';
 import { exec } from 'child_process';

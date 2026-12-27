@@ -23,12 +23,13 @@ import { ClientKafka } from "@nestjs/microservices";
 import {
   sendKafkaMessage,
   subscribeToKafkaTopics,
-} from "../../utils/kafka.helper";
+} from "../../utils/kafka/kafka.helper";
 import {
   bumpWarehouseMapCacheVersion,
   getWarehouseMapCacheVersion,
-} from "../../utils/warehouse-map-cache.helper";
-import { getInventoryStatsWithCache } from "../../utils/inventory-stats-cache.helper";
+} from "../../utils/cache/warehouse-map-cache.helper";
+import { getInventoryStatsWithCache } from "../../utils/cache/inventory-stats-cache.helper";
+import { assertValidObjectId } from "../../utils/security/object-id.validator";
 import {
   ApiTags,
   ApiOperation,
@@ -1013,6 +1014,7 @@ export class MedicineController implements OnModuleInit {
     summary: "Tự động sinh mã EAN-13 chuẩn Việt Nam và cập nhật cho thuốc",
   })
   async generateBarcode(@Param("id") id: string) {
+    assertValidObjectId(id, "Mã thuốc");
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.generate_barcode",
@@ -1056,6 +1058,7 @@ export class MedicineController implements OnModuleInit {
     @Param("id") id: string,
     @Query("branchId") branchId: string,
   ) {
+    assertValidObjectId(id, "Mã thuốc");
     return await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.get_alternatives",
@@ -1080,6 +1083,7 @@ export class MedicineController implements OnModuleInit {
     @Body("status") status: string,
     @Body("stock") stock?: number,
   ) {
+    assertValidObjectId(id, "Mã thuốc");
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.update_status",
@@ -1105,6 +1109,7 @@ export class MedicineController implements OnModuleInit {
     @Param("id") id: string,
     @Body("priceTiers") priceTiers: { minQuantity: number; price: number }[],
   ) {
+    assertValidObjectId(id, "Mã thuốc");
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.update_price_tiers",
@@ -1123,6 +1128,7 @@ export class MedicineController implements OnModuleInit {
     @Param("id") id: string,
     @Body("price") price: number,
   ) {
+    assertValidObjectId(id, "Mã thuốc");
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.update_price",
@@ -1168,6 +1174,7 @@ export class MedicineController implements OnModuleInit {
     entityType: "Medicine",
   })
   async updateMedicine(@Param("id") id: string, @Body() body: any) {
+    assertValidObjectId(id, "Mã thuốc");
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.medicine.update",

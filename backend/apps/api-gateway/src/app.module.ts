@@ -36,7 +36,7 @@ import { EmailNewsletterController } from "./controllers/public/email-newsletter
 import { DispatchOrderController } from "./controllers/warehouse/dispatch-order.controller";
 import { ToteController } from "./controllers/warehouse/tote.controller";
 import { ImageProxyController } from "./controllers/public/image-proxy.controller";
-import { subscribeToKafkaTopics } from "./utils/kafka.helper";
+import { subscribeToKafkaTopics } from "./utils/kafka/kafka.helper";
 
 import { FeedbackController } from "./controllers/customer/feedback.controller";
 import { ProductReviewController } from "./controllers/customer/product-review.controller";
@@ -45,13 +45,13 @@ import { JwtStrategy } from "./core/strategies/jwt.strategy";
 import { GoogleStrategy } from "./core/strategies/google.strategy";
 import { S3StorageService } from "./modules/storage/s3-storage.service";
 import { CloudinaryStorageService } from "./modules/storage/cloudinary-storage.service";
-import { ReportService } from "./utils/report.service";
+import { ReportService } from "./utils/report/report.service";
 import { WebsocketModule } from "./modules/websocket/websocket.module";
 import { NotificationModule } from "./modules/notification/notification.module";
 import { AiClinicalModule } from "./modules/ai-clinical/ai-clinical.module";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { AuditLogInterceptor } from "./core/interceptors/audit-log.interceptor";
-import { RedactionService } from "./utils/redaction.service";
+import { RedactionService } from "./utils/security/redaction.service";
 import { AuditFallbackProcessor } from "./core/processors/audit-fallback.processor";
 import { RedisModule } from "./modules/redis/redis.module";
 import { MetricsModule } from "./modules/metrics/metrics.module";
@@ -502,7 +502,7 @@ export class AppGatewayModule implements OnModuleInit {
       "auth.resend.verification",
     ];
 
-    const { ensureKafkaTopicsExist, connectKafkaClient } = require("./utils/kafka.helper");
+    const { ensureKafkaTopicsExist, connectKafkaClient } = require("./utils/kafka/kafka.helper");
     const allTopics = [
       ...inventoryTopics,
       ...supplierTopics,

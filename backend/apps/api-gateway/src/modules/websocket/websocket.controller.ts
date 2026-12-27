@@ -4,7 +4,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { AppWebsocketGateway } from './websocket.gateway';
 import { NotificationService } from '../notification/notification.service';
-import { bumpWarehouseMapCacheVersion } from '../../utils/warehouse-map-cache.helper';
+import { bumpWarehouseMapCacheVersion } from '../../utils/cache/warehouse-map-cache.helper';
 
 @Controller()
 export class WebsocketController {
