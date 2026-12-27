@@ -57,6 +57,7 @@ async function bootstrap() {
     try {
       const app = await NestFactory.create(AppGatewayModule, {
         logger: ['error', 'warn'], // Chỉ log error, warn
+        bodyParser: false, // Đăng ký express.json tập trung với giới hạn 10mb + NoSQL sanitize
       });
 
       // Connect Kafka microservice listener to consume broadcast events (like audit.persisted)
@@ -89,12 +90,40 @@ async function bootstrap() {
         }),
       );
 
-      // CORS — Cho phép Frontend gọi API (Động để hỗ trợ Flutter Web / React Web) (wildcard trong K8s)
+      // CORS chặt chẽ theo danh sách trắng (CORS_ORIGINS) — chặn hoàn toàn wildcard ở Production
+      const isProd = process.env.NODE_ENV === 'production';
+      const defaultProdOrigins = [
+        'https://abcpharmacy.store',
+        'https://www.abcpharmacy.store',
+      ];
+      const configuredOrigins = (process.env.CORS_ORIGINS || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean);
+      const allowedOrigins = new Set<string>(
+        configuredOrigins.length > 0
+          ? configuredOrigins
+          : isProd
+            ? defaultProdOrigins
+            : [...defaultProdOrigins, 'http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000'],
+      );
+
       app.enableCors({
         origin: (origin, callback) => {
-          // Cho phép mọi origin gửi request đến (hoặc có thể kiểm tra cụ thể origin)
-          // Trong môi trường dev, phản hồi trực tiếp origin của client để tránh lỗi CORS
-          callback(null, true);
+          // Cho phép request không có Origin (Mobile App, health probe, ESP32 HTTPS enroll)
+          if (!origin) {
+            return callback(null, true);
+          }
+          if (allowedOrigins.has(origin)) {
+            return callback(null, true);
+          }
+          if (
+            !isProd &&
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+          ) {
+            return callback(null, true);
+          }
+          return callback(null, false);
         },
         credentials: true,
       });
@@ -105,17 +134,7 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      // Lưu rawBody gốc phục vụ xác thực chữ ký HMAC-SHA256 cho IoT HTTP POST
-      expressApp.use(
-        express.json({
-          limit: '10mb',
-          verify: (req: any, _res: any, buf: Buffer) => {
-            if (buf && buf.length > 0) {
-              req.rawBody = buf;
-            }
-          },
-        }),
-      );
+      expressApp.use(express.json({ limit: '10mb' }));
       expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
       // Chặn toàn cục MongoDB Operator Injection ($ne, $gt, $where, dấu chấm) trên body/query/params
       expressApp.use(nosqlSanitizeMiddleware);

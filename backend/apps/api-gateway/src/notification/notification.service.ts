@@ -57,7 +57,7 @@ export class NotificationService {
     if (role === "admin" || role === "head_branch" || role === "director") {
       rooms.push("admin");
     }
-    if (role === "warehouse") {
+    if (role === "warehouse" || role === "warehouse_manager" || role === "warehouse_staff") {
       rooms.push("warehouse");
     }
     if (role === "pharmacist" && isBranchPIC) {

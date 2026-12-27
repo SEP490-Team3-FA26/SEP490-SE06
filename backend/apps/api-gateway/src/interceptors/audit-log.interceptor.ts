@@ -228,7 +228,7 @@ export class AuditLogInterceptor implements NestInterceptor {
     }
     const diff = {};
     const allKeys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    const skipKeys = new Set(['password', 'passwordHash', 'token', 'apiKey', 'otp', 'updatedAt', 'createdAt', '__v']);
+    const skipKeys = new Set(['password', 'passwordHash', 'token', 'apiKey', 'deviceSecret', 'secretEncrypted', 'otp', 'updatedAt', 'createdAt', '__v']);
 
     for (const key of allKeys) {
       if (skipKeys.has(key)) continue;

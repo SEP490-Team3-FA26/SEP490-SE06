@@ -1,17 +1,14 @@
-import { Type } from 'class-transformer';
 import {
   IsString,
-  IsBoolean,
   IsNumber,
   IsOptional,
-  IsArray,
   IsIn,
   Matches,
   Min,
   Max,
   MinLength,
   MaxLength,
-  ValidateNested,
+  IsUrl,
 } from 'class-validator';
 
 export class ProvisionIotDeviceDto {
@@ -109,134 +106,46 @@ export class UpdateIotDeviceDto {
   @Min(35)
   @Max(100)
   fireThreshold?: number;
-
-  @IsIn(['ACTIVE', 'REVOKED'])
-  @IsOptional()
-  status?: 'ACTIVE' | 'REVOKED';
 }
 
-export class TelemetryMetricsDto {
-  @IsNumber()
-  @IsOptional()
-  temperature?: number;
+export class EnrollRequestDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{4,32}$/, {
+    message: 'deviceId không hợp lệ',
+  })
+  deviceId: string;
 
-  @IsNumber()
-  @IsOptional()
-  humidity?: number;
+  @IsString()
+  @MinLength(64)
+  @MaxLength(16384)
+  csrPem: string;
 
-  @IsNumber()
-  @IsOptional()
-  dew_point?: number;
-
-  @IsNumber()
-  @IsOptional()
-  vpd?: number;
-}
-
-export class TelemetryDiagnosticsDto {
-  @IsNumber()
-  @IsOptional()
-  chip_temp?: number;
-
-  @IsNumber()
-  @IsOptional()
-  cpu_load?: number;
-
-  @IsNumber()
-  @IsOptional()
-  cpu0?: number;
-
-  @IsNumber()
-  @IsOptional()
-  cpu1?: number;
-
-  @IsNumber()
-  @IsOptional()
-  free_heap?: number;
-
-  @IsNumber()
-  @IsOptional()
-  uptime_sec?: number;
-
-  @IsNumber()
-  @IsOptional()
-  wifi_rssi?: number;
-}
-
-export class TelemetryStatusDto {
-  @IsBoolean()
-  @IsOptional()
-  alert?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  sensor_valid?: boolean;
-}
-
-export class TelemetryRecordItemDto {
-  @IsNumber()
-  @IsOptional()
-  timestamp?: number;
-
-  @IsNumber()
-  @IsOptional()
-  seq?: number;
-
-  @ValidateNested()
-  @Type(() => TelemetryMetricsDto)
-  @IsOptional()
-  metrics?: TelemetryMetricsDto;
-
-  @ValidateNested()
-  @Type(() => TelemetryDiagnosticsDto)
-  @IsOptional()
-  diagnostics?: TelemetryDiagnosticsDto;
-
-  @ValidateNested()
-  @Type(() => TelemetryStatusDto)
-  @IsOptional()
-  status?: TelemetryStatusDto;
-}
-
-export class SensorIngestDto {
   @IsString()
   @IsOptional()
-  device_id?: string;
+  @MaxLength(32)
+  fwVersion?: string;
+}
 
-  @IsBoolean()
-  @IsOptional()
-  batch?: boolean;
+export class TriggerOtaDto {
+  @IsString()
+  @Matches(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, {
+    message: 'version phải tuân thủ định dạng SemVer (ví dụ: 5.0.1)',
+  })
+  version: string;
 
-  @IsNumber()
-  @IsOptional()
-  count?: number;
+  @IsString()
+  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: false })
+  @MaxLength(512)
+  url: string;
 
-  @IsNumber()
-  @IsOptional()
-  timestamp?: number;
+  @IsString()
+  @Matches(/^[a-fA-F0-9]{64}$/, {
+    message: 'sha256 phải là chuỗi 64 ký tự hex hợp lệ',
+  })
+  sha256: string;
 
-  @IsNumber()
-  @IsOptional()
-  seq?: number;
-
-  @ValidateNested()
-  @Type(() => TelemetryMetricsDto)
-  @IsOptional()
-  metrics?: TelemetryMetricsDto;
-
-  @ValidateNested()
-  @Type(() => TelemetryDiagnosticsDto)
-  @IsOptional()
-  diagnostics?: TelemetryDiagnosticsDto;
-
-  @ValidateNested()
-  @Type(() => TelemetryStatusDto)
-  @IsOptional()
-  status?: TelemetryStatusDto;
-
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => TelemetryRecordItemDto)
-  @IsOptional()
-  records?: TelemetryRecordItemDto[];
+  @IsString()
+  @MinLength(16)
+  @MaxLength(1024)
+  signature: string;
 }

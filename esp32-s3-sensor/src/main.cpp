@@ -2,27 +2,26 @@
 #include "drivers/Alarm.h"
 #include "drivers/RgbController.h"
 #include "drivers/SHT31Sensor.h"
-#include "drivers/StressTester.h"
 #include "drivers/DataLogger.h"
 #include "drivers/PowerManager.h"
-#include "network/CaptivePortal.h"
 #include "network/StorageManager.h"
-#include "network/TelemetryService.h"
+#include "network/BleProvisioningService.h"
 #include "network/WiFiService.h"
+#include "network/TelemetryService.h"
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <math.h>
 
-// Khoi tao cac module
+// Khoi tao cac module Zero-Trust IoT v5.0.0
 SHT31Sensor sensor;
 AlarmController alarmSystem(PIN_BUZZER, PIN_LED);
 RgbController rgbLed(PIN_RGB_LED);
 StorageManager storage;
 PowerManager powerManager;
 SensorSettings sensorSettings;
+BleProvisioningService bleProv(storage);
 WiFiService wifiService(storage);
-CaptivePortal portal(wifiService, storage, rgbLed, sensorSettings, powerManager);
-TelemetryService telemetry(wifiService, storage);
+TelemetryService telemetry(wifiService, storage, bleProv, sensorSettings);
 
 // Bien quan ly thoi gian (Non-blocking)
 uint32_t lastReadTime = 0;
@@ -35,12 +34,10 @@ bool hasValidData = false;
 
 // Khoi tao LittleFS tap trung voi co che bao ve Watchdog khi format
 static void initLittleFS() {
-  Serial.print("[LittleFS] Dang mount he thong tep Flash... ");
-  if (!LittleFS.begin(false)) {
-    Serial.println("\n[LittleFS] Phat hien phan vung LittleFS chua duoc dinh dang hoac bi loi (-84)!");
-    Serial.println("[LittleFS] Dang format lai Flash LittleFS (co the mat 5-10 giay, vui long cho)...");
+  Serial.print("[LittleFS] Dang mount phan vung 'littlefs'... ");
+  if (!LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL)) {
+    Serial.println("\n[LittleFS] Phan vung chua duoc dinh dang -> Dang format LittleFS...");
 
-    // Vo hieu hoa watchdog tam thoi de tranh Task Watchdog reset chip trong khi format
     disableLoopWDT();
 #ifndef CONFIG_FREERTOS_UNICORE
     disableCore1WDT();
@@ -55,7 +52,7 @@ static void initLittleFS() {
 #endif
     enableLoopWDT();
 
-    if (formatOk && LittleFS.begin(false)) {
+    if (formatOk && LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL)) {
       Serial.println("[LittleFS] Format va mount thanh cong!");
       Serial.printf("[LittleFS] Dung luong tong: %u KB | Da dung: %u KB\n",
                     (unsigned int)(LittleFS.totalBytes() / 1024),
@@ -74,51 +71,68 @@ static void initLittleFS() {
 void setup() {
   Serial.begin(SERIAL_BAUD_RATE);
   delay(500);
-  Serial.println("\n========================================");
-  Serial.println("   ESP32-S3 ENVIRONMENT MONITOR SYSTEM  ");
-  Serial.println("========================================");
+  Serial.println("\n==================================================================");
+  Serial.printf("   ABC PHARMACY ESP32-S3 ZERO-TRUST GSP MONITOR (FW v%s)\n", FIRMWARE_VERSION);
+  Serial.println("   BLE Security 1 | On-Chip ECDSA P-256 | MQTTS mTLS | Signed OTA");
+  Serial.println("==================================================================");
 
   // 1. Khoi tao phan cung co ban
   pinMode(PIN_BOOT, INPUT_PULLUP);
   alarmSystem.init();
   rgbLed.init();
-  rgbLed.setPurpleBreathing(); // Mac dinh Mau Tim Cyber Breathing
+  rgbLed.setOff();
 
   // 2. Khoi tao va tai cau hinh tu Flash NVS
   storage.init();
-  storage.loadSensorSettings(sensorSettings.tempAlert, sensorSettings.humAlert,
-                             sensorSettings.readIntervalSec, sensorSettings.sendIntervalSec);
+  storage.loadSensorSettings(sensorSettings);
 
-  uint8_t savedMode = 2, savedR = 168, savedG = 85, savedB = 247, savedBright = 220, savedSpeed = 50;
+  uint8_t savedMode = RGB_MODE_OFF, savedR = 255, savedG = 0, savedB = 0, savedBright = 220, savedSpeed = 50;
   storage.loadLedConfig(savedMode, savedR, savedG, savedB, savedBright, savedSpeed);
   rgbLed.applyConfig(savedMode, savedR, savedG, savedB, savedBright, savedSpeed);
 
   // 3. Khoi tao LittleFS Flash tap trung
   initLittleFS();
 
-  // 4. Khoi tao DataLogger (Circular Ring Buffer 1440 diem & Flash LittleFS)
+  // 4. Khoi tao DataLogger (Circular Ring Buffer 1440 diem tren PSRAM & LittleFS)
   DataLogger::getInstance().init();
 
   // 5. Khoi tao cam bien SHT31
   if (!sensor.init(PIN_SDA, PIN_SCL, SHT31_I2C_ADDR)) {
-    Serial.println("[LOI] Khong tim thay cam bien SHT31! Vui long kiem tra day I2C (SDA=8, SCL=9).");
+    Serial.println("[LOI] Khong tim thay cam bien SHT31! Kiem tra day I2C (SDA=8, SCL=9).");
   } else {
     Serial.println("[OK] Cam bien SHT31 da san sang.");
   }
 
-  // 6. Khoi tao dich vu mang WiFi va Web Portal
+  // 6. Khoi tao Power Manager & Kiem tra trang thai Zero-Trust Enrollment
   powerManager.init();
-  wifiService.init();
-  portal.init();
-  telemetry.init();
-  StressTester::getInstance().init();
+  String deviceId = wifiService.getDeviceId();
+  Serial.printf("[SYSTEM] Hardware Device ID: %s\n", deviceId.c_str());
 
-  // 6. Khoi tao FreeRTOS Task tren Core 0 cho LED RGB (100 FPS muot tuyet doi)
+  bool alreadyEnrolled = storage.isEnrolled() &&
+                         storage.hasMtlsCredentials() &&
+                         storage.hasWifiCredentials();
+
+  if (alreadyEnrolled) {
+    // Da co chung chi X.509 & Wi-Fi da xac thuc -> Tat han BLE giai phong RAM & ket noi STA
+    bleProv.shutdownBle();
+    wifiService.connectSavedStation();
+  } else {
+    // Chua Enroll -> Chi mo BLE Provisioning Security 1 (KHONG SoftAP, KHONG port 80!)
+    wifiService.setBleProvisioningMode();
+    bleProv.beginProvisioning(true);
+  }
+
+  // 7. Khoi tao TelemetryService (Native MQTTS mTLS + 2-Way CMD + Signed OTA + Enrollment)
+  telemetry.init(alreadyEnrolled);
+
+  // 8. FreeRTOS Task tren Core 0 cho LED RGB (nhay do khi bao dong hoa hoan hoac bi REVOKED)
   xTaskCreatePinnedToCore(
     [](void *pvParameters) {
+      (void)pvParameters;
       while (true) {
-        rgbLed.update(currentTemperature, currentHumidity, alarmSystem.isAlarming());
-        vTaskDelay(pdMS_TO_TICKS(10)); // Tan so lam tuoi 100 Hz co dinh (chu ky 10ms)
+        bool ledAlert = alarmSystem.isAlarming() || telemetry.isRevoked();
+        rgbLed.update(currentTemperature, currentHumidity, ledAlert);
+        vTaskDelay(pdMS_TO_TICKS(10));
       }
     },
     "LedTaskCore0",
@@ -126,21 +140,19 @@ void setup() {
     NULL,
     1,
     NULL,
-    0 // Ghim vao Core 0
+    0
   );
 }
 
 void loop() {
-  // 1. Xu ly cac tac vu mang, Stress Test va DataLogger
   wifiService.loop();
-  portal.loop();
-  StressTester::getInstance().loop();
   DataLogger::getInstance().loop();
 
   uint32_t currentMillis = millis();
+  SensorSettings activeCfg = telemetry.getSettingsSnapshot();
 
-  // 2. Doc cam bien dinh ky (theo chu ky nguoi dung cai dat, non-blocking)
-  if (currentMillis - lastReadTime >= sensorSettings.readIntervalSec * 1000) {
+  // 1. Doc cam bien SHT31 dinh ky (non-blocking)
+  if (currentMillis - lastReadTime >= activeCfg.readIntervalSec * 1000UL) {
     lastReadTime = currentMillis;
 
     float t = 0.0f;
@@ -151,42 +163,39 @@ void loop() {
       currentHumidity = h;
       hasValidData = true;
 
-      // Luu diem do vao Ring Buffer dinh ky moi 60 giay (1 diem/phut)
       if (currentMillis - lastLogTime >= 60000 || lastLogTime == 0) {
         lastLogTime = currentMillis;
         DataLogger::getInstance().addPoint(currentTemperature, currentHumidity);
       }
 
-      bool isAlert = (t > sensorSettings.tempAlert || h > sensorSettings.humAlert);
-      if (isAlert) {
+      // Nguong bao dong tai cho (coi + LED do): dung fireThreshold (hoac tempMax neu fireThreshold <= 0) & humMax
+      float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
+      bool isLocalAlarm = (t >= alarmTempThreshold || h >= activeCfg.humMax);
+      if (isLocalAlarm) {
         alarmSystem.trigger();
       } else {
         alarmSystem.silence();
       }
 
-      // Chi in log Sensor dinh ky moi 10 giay (hoac khi co canh bao) de tranh tran Serial
       static uint32_t lastSensorPrintMs = 0;
-      if (isAlert || (currentMillis - lastSensorPrintMs >= 10000) || StressTester::getInstance().isRunning()) {
+      if (isLocalAlarm || (currentMillis - lastSensorPrintMs >= 10000)) {
         lastSensorPrintMs = currentMillis;
-        Serial.printf("[Sensor] Nhiet do: %.2f *C | Do am: %.2f %% | Chip: %.1f *C | CPU: %.1f%% -> %s\n",
-                      t, h, StressTester::getInstance().getChipTemperature(),
-                      StressTester::getInstance().getCpuLoad(),
-                      isAlert ? "[CANH BAO]" : "[BINH THUONG]");
+        Serial.printf("[Sensor] T: %.2f *C | H: %.2f %% | Chip: %.1f *C | Threshold(T>=%.1f, H>=%.1f) -> %s\n",
+                      t, h, temperatureRead(), alarmTempThreshold, activeCfg.humMax,
+                      isLocalAlarm ? "[CANH BAO]" : "[BINH THUONG]");
       }
-      portal.updateSensorData(currentTemperature, currentHumidity, true);
     } else {
       hasValidData = false;
       Serial.println("[Sensor] Loi doc du lieu tu cam bien SHT31!");
       alarmSystem.silence();
-      portal.updateSensorData(0.0f, 0.0f, false);
     }
   }
 
-  // 3. Gui du lieu len Backend API dinh ky (theo chu ky nguoi dung cai dat)
-  if (currentMillis - lastTelemetryTime >= sensorSettings.sendIntervalSec * 1000) {
+  // 2. Day ban tin Telemetry vao FreeRTOS Queue cho IoTSecNetTask (MQTTS mTLS)
+  if (currentMillis - lastTelemetryTime >= activeCfg.sendIntervalSec * 1000UL) {
     lastTelemetryTime = currentMillis;
 
-    if (hasValidData) {
+    if (hasValidData && telemetry.isEnrolledAndActive()) {
       TelemetryPayload payload;
       payload.temperature = currentTemperature;
       payload.humidity = currentHumidity;
@@ -201,22 +210,25 @@ void loop() {
       float vpd = vpSat * (1.0f - (currentHumidity / 100.0f));
       payload.vpd = (vpd < 0.0f) ? 0.0f : vpd;
 
-      payload.chipTemp = StressTester::getInstance().getChipTemperature();
-      payload.cpuLoad = StressTester::getInstance().getCpuLoad();
-      payload.cpu0 = StressTester::getInstance().getCpuLoadCore0();
-      payload.cpu1 = StressTester::getInstance().getCpuLoadCore1();
+      payload.chipTemp = temperatureRead();
+      payload.cpuLoad = 0.0f;
+      payload.cpu0 = 0.0f;
+      payload.cpu1 = 0.0f;
       payload.freeHeap = ESP.getFreeHeap();
       payload.uptimeSec = currentMillis / 1000;
       payload.wifiRssi = WiFi.RSSI();
-      payload.isAlert = (currentTemperature > sensorSettings.tempAlert || currentHumidity > sensorSettings.humAlert);
+      float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
+      payload.isAlert = (currentTemperature >= alarmTempThreshold ||
+                         currentTemperature >= activeCfg.tempMax ||
+                         currentTemperature <= activeCfg.tempMin ||
+                         currentHumidity >= activeCfg.humMax);
       payload.sensorValid = hasValidData;
 
-      // Day vao FreeRTOS Queue khong chan (Core 1 hoan toan khong bi block boi HTTP)
       telemetry.pushPayload(payload);
     }
   }
 
-  // 4. Kiem tra nhan giu nut BOOT (GPIO 0) de xoa cau hinh WiFi
+  // 3. Kiem tra nhan giu nut BOOT (GPIO 0) 5 giay de Factory Reset toan bo NVS & vao lai BLE Provisioning
   static uint32_t bootPressStartTime = 0;
   static bool bootWasPressed = false;
 
@@ -224,34 +236,29 @@ void loop() {
     if (!bootWasPressed) {
       bootWasPressed = true;
       bootPressStartTime = currentMillis;
-      Serial.println("[SYSTEM] Dang nhan nut BOOT... Giu 5 giay de xoa cau hinh.");
+      Serial.println("[SYSTEM] Dang nhan nut BOOT... Giu 5 giay de Factory Reset (NVS + Certs + PoP).");
     } else if (currentMillis - bootPressStartTime >= BOOT_HOLD_RESET_MS) {
       Serial.println("[SYSTEM] XAC NHAN: Da giu nut BOOT du 5 giay!");
-      Serial.println("[SYSTEM] Dang xoa cau hinh WiFi & Device Secret trong Flash (NVS)...");
+      Serial.println("[SYSTEM] Dang xoa sach NVS (Wi-Fi, ECDSA Private Key, X.509 Cert, Root CA, PoP)...");
 
-      // Coi bip va LED bat sang bao hieu
       digitalWrite(PIN_BUZZER, HIGH);
       digitalWrite(PIN_LED, HIGH);
       delay(500);
       digitalWrite(PIN_BUZZER, LOW);
       digitalWrite(PIN_LED, LOW);
 
-      storage.clear();
-      storage.saveLedConfig(RGB_MODE_BREATHING, 168, 85, 247, 220, 50);
-      storage.saveSensorSettings(TEMP_ALERT_THRESHOLD, HUM_ALERT_THRESHOLD, 1, 5);
-      rgbLed.setPurpleBreathing();
+      storage.factoryReset();
+      rgbLed.setOff();
       WiFi.disconnect(true, true);
       delay(300);
 
-      Serial.println("[SYSTEM] Khoi dong lai chip de phat Access Point...");
+      Serial.println("[SYSTEM] Khoi dong lai vao che do BLE Provisioning (ESP BLE Provisioning)...");
       ESP.restart();
     }
-  } else {
-    if (bootWasPressed) {
-      bootWasPressed = false;
-      if (currentMillis - bootPressStartTime < BOOT_HOLD_RESET_MS) {
-        Serial.println("[SYSTEM] Da tha nut BOOT truoc 5 giay -> Huy bo xoa cau hinh.");
-      }
+  } else if (bootWasPressed) {
+    bootWasPressed = false;
+    if (currentMillis - bootPressStartTime < BOOT_HOLD_RESET_MS) {
+      Serial.println("[SYSTEM] Da tha nut BOOT truoc 5 giay -> Huy Factory Reset.");
     }
   }
 }

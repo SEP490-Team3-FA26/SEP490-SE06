@@ -1,21 +1,20 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ForbiddenException, HttpException } from '@nestjs/common';
 import { SensorController } from '../../../apps/api-gateway/src/controllers/sensor.controller';
+import { IotMqttService } from '../../../apps/api-gateway/src/notification/iot-mqtt.service';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/websocket/websocket.gateway';
 import { PushNotificationService } from '../../../apps/api-gateway/src/notification/push-notification.service';
 import { NotificationService } from '../../../apps/api-gateway/src/notification/notification.service';
-import { IotDeviceService, VerifiedStationContext } from '../../../apps/api-gateway/src/notification/iot-device.service';
-import { HttpAdapterHost } from '@nestjs/core';
-import { HttpStatus, ForbiddenException } from '@nestjs/common';
-import * as crypto from 'crypto';
 import {
-  computeIotHmacSignature,
-  verifyIotHmacSignature,
-  encryptDeviceSecret,
-  decryptDeviceSecret,
-} from '../../../apps/api-gateway/src/common/iot-crypto.helper';
+  IotDeviceService,
+  VerifiedStationContext,
+} from '../../../apps/api-gateway/src/notification/iot-device.service';
+import { IotPkiService } from '../../../apps/api-gateway/src/common/iot-pki.service';
+import { RedisService } from '../../../apps/api-gateway/src/redis/redis.service';
 
-describe('SensorController (IoT Security Hardened)', () => {
+describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Debounce & RBAC)', () => {
   let controller: SensorController;
+  let mqttService: IotMqttService;
 
   const mockInventoryClient = {
     emit: jest.fn(),
@@ -50,264 +49,293 @@ describe('SensorController (IoT Security Hardened)', () => {
     tempMax: 30,
     humMax: 70,
     fireThreshold: 50,
+    configVersion: 2,
     status: 'ACTIVE',
   };
 
   const mockIotDeviceService = {
-    authenticateDevice: jest.fn(),
-    getStationContext: jest.fn(),
+    registerCommandPublisher: jest.fn(),
+    isDeviceRevokedInRedis: jest.fn().mockResolvedValue(false),
+    getStationContext: jest.fn().mockResolvedValue(defaultBranchStation),
+    touchLastSeen: jest.fn(),
+    updatePresence: jest.fn().mockResolvedValue(undefined),
+    submitEnrollCsr: jest.fn(),
+    getEnrollStatus: jest.fn(),
     listDevices: jest.fn(),
     provisionDevice: jest.fn(),
     updateDevice: jest.fn(),
-    rotateSecret: jest.fn(),
-    setDeviceStatus: jest.fn(),
+    approveEnroll: jest.fn(),
+    reopenEnroll: jest.fn(),
+    revokeDevice: jest.fn(),
+    triggerOta: jest.fn(),
     deleteDevice: jest.fn(),
+    getAuthorizedStations: jest.fn(),
+    resolveAuthorizedStation: jest.fn(),
   };
 
-  const mockHttpServer = {
-    listeners: jest.fn().mockReturnValue([]),
-    removeAllListeners: jest.fn(),
-    on: jest.fn(),
+  const mockPkiService = {
+    ensurePkiBootstrapped: jest.fn().mockResolvedValue(undefined),
+    getGatewayCredentials: jest.fn(),
   };
 
-  const mockHttpAdapterHost = {
-    httpAdapter: {
-      getHttpServer: jest.fn().mockReturnValue(mockHttpServer),
-    },
-  };
+  // Giả lập Redis client trong bộ nhớ để kiểm thử chính xác SET NX EX, INCR, EXPIRE, DEL, GET
+  let redisStore: Map<string, string>;
+  let mockRedisClient: any;
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    redisStore = new Map<string, string>();
+    mockRedisClient = {
+      status: 'ready',
+      get: jest.fn(async (k: string) => (redisStore.has(k) ? redisStore.get(k)! : null)),
+      set: jest.fn(async (k: string, v: string, ...args: any[]) => {
+        const hasNx = args.includes('NX');
+        if (hasNx && redisStore.has(k)) return null;
+        redisStore.set(k, v);
+        return 'OK';
+      }),
+      incr: jest.fn(async (k: string) => {
+        const next = Number(redisStore.get(k) || '0') + 1;
+        redisStore.set(k, String(next));
+        return next;
+      }),
+      expire: jest.fn(async () => 1),
+      del: jest.fn(async (k: string) => (redisStore.delete(k) ? 1 : 0)),
+    };
 
-    mockIotDeviceService.authenticateDevice.mockResolvedValue({
-      ok: true,
-      station: defaultBranchStation,
-    });
+    mockIotDeviceService.isDeviceRevokedInRedis.mockResolvedValue(false);
     mockIotDeviceService.getStationContext.mockResolvedValue(defaultBranchStation);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [SensorController],
       providers: [
+        IotMqttService,
         { provide: 'INVENTORY_SERVICE', useValue: mockInventoryClient },
         { provide: AppWebsocketGateway, useValue: mockWsGateway },
         { provide: PushNotificationService, useValue: mockPushService },
         { provide: NotificationService, useValue: mockNotificationService },
         { provide: IotDeviceService, useValue: mockIotDeviceService },
-        { provide: HttpAdapterHost, useValue: mockHttpAdapterHost },
+        { provide: IotPkiService, useValue: mockPkiService },
+        { provide: RedisService, useValue: { getClient: () => mockRedisClient } },
       ],
     }).compile();
 
     controller = module.get<SensorController>(SensorController);
+    mqttService = module.get<IotMqttService>(IotMqttService);
   });
 
-  describe('1. [Normal Values] Xác thực HMAC-SHA256, mã hóa secret và định tuyến cảnh báo theo cơ sở', () => {
-    it('TC-SENSOR-NORM-01: Tiếp nhận 1 bản ghi hợp lệ qua HTTP POST, chỉ phát vào room cơ sở (không broadcast toàn cục)', async () => {
-      const mockReq: any = {
-        headers: {
-          'x-timestamp': String(Math.floor(Date.now() / 1000)),
-          'x-nonce': 'abcdef1234567890',
-          'x-signature': 'a'.repeat(64),
-        },
-      };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      const dto = {
-        device_id: 'ESP32S3_A1B2C3',
-        batch: false,
-        metrics: { temperature: 24.5, humidity: 60.0 },
-      };
-
-      await controller.ingestTelemetry(mockReq, mockRes, 'ESP32S3_A1B2C3', 'false', 'false', dto as any);
-
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.OK);
-      expect(jsonMock).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 'ok', batch: false, received_count: 1 }),
+  describe('1. [Normal Values] Xử lý MQTT mTLS Telemetry, định tuyến cô lập phòng & Kafka stationMeta', () => {
+    it('TC-SENSOR-NORM-01: Tiếp nhận telemetry qua MQTT, chỉ phát vào room cơ sở (không broadcast toàn cục) và đính kèm stationMeta vào Kafka', async () => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          seq: 10,
+          metrics: { temperature: 24.5, humidity: 60.0 },
+        }),
       );
-      // Tuyệt đối không broadcast toàn cục qua server.emit
+
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload);
+
       expect(mockWsGateway.server.emit).not.toHaveBeenCalled();
       expect(mockWsGateway.server.to).toHaveBeenCalledWith('branch-BR-001');
       expect(mockWsGateway.server.to).toHaveBeenCalledWith('admin');
-      expect(mockInventoryClient.emit).toHaveBeenCalledWith('sensor.telemetry.ingest', expect.any(String));
+      expect(mockInventoryClient.emit).toHaveBeenCalledWith(
+        'sensor.telemetry.ingest',
+        expect.stringContaining('"stationMeta"'),
+      );
+
+      const emittedRaw = mockInventoryClient.emit.mock.calls[0][1];
+      const emitted = JSON.parse(emittedRaw);
+      expect(emitted.stationMeta).toEqual({
+        targetType: 'BRANCH',
+        targetId: 'BR-001',
+        tempMin: 15,
+        tempMax: 30,
+        humMax: 70,
+        fireThreshold: 50,
+      });
     });
 
-    it('TC-SENSOR-NORM-02: Nhiệt độ >= 50°C kích hoạt cuộc gọi báo cháy CHỈ gửi tới Quản lý đúng chi nhánh (BR-001)', async () => {
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      const dto = {
-        device_id: 'ESP32S3_A1B2C3',
-        batch: false,
-        metrics: { temperature: 51.2, humidity: 45.0 },
-      };
-
-      await controller.ingestTelemetry(mockReq, mockRes, 'ESP32S3_A1B2C3', 'false', 'false', dto as any);
-
-      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledWith(
-        'BRANCH',
-        'BR-001',
-        expect.objectContaining({
-          severity: 'EMERGENCY',
-          data: expect.objectContaining({
-            type: 'FIRE_EMERGENCY',
-            targetId: 'BR-001',
-            threshold: '50',
-          }),
-        }),
+    it('TC-SENSOR-NORM-02: Nhiệt độ >= 50°C kích hoạt báo cháy bằng Redis Cooldown NX và CHỈ phát fire:emergency tới branch-manager-BR-001', async () => {
+      const payload1 = Buffer.from(
+        JSON.stringify({ seq: 20, metrics: { temperature: 51.2, humidity: 45.0 } }),
       );
-      // Cuộc gọi báo cháy Socket.IO CHỈ phát vào phòng riêng branch-manager-BR-001 (không gọi nhầm Dược sĩ)
+      const payload2 = Buffer.from(
+        JSON.stringify({ seq: 21, metrics: { temperature: 52.0, humidity: 44.0 } }),
+      );
+
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload1);
+      // Lần 2 trong 30s bị chặn bởi Redis SET NX cooldown
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload2);
+
+      expect(mockRedisClient.set).toHaveBeenCalledWith(
+        'iot:alert:cd:ESP32S3_A1B2C3',
+        '1',
+        'EX',
+        30,
+        'NX',
+      );
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
       expect(mockWsGateway.server.to).toHaveBeenCalledWith('branch-manager-BR-001');
       expect(mockPushService.sendToRole).not.toHaveBeenCalled();
     });
 
-    it('TC-SENSOR-NORM-03: AES-256-GCM (HKDF) mã hóa/giải mã Device Secret và HMAC-SHA256 có Domain Separator', () => {
-      const secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      const encrypted = encryptDeviceSecret(secret);
-      expect(encrypted).not.toContain(secret);
-      expect(decryptDeviceSecret(encrypted)).toBe(secret);
+    it('TC-SENSOR-NORM-03: Quá nhiệt GSP (>30°C) dùng Redis INCR debounce đủ 3 mẫu liên tiếp mới bắn cảnh báo', async () => {
+      for (const seq of [31, 32, 33]) {
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ seq, metrics: { temperature: 32.5, humidity: 55.0 } })),
+        );
+      }
 
-      const sig = computeIotHmacSignature(secret, 'ESP32S3_A1B2C3', '1766764800', 'nonce12345678', '', 'WS');
-      expect(verifyIotHmacSignature(secret, 'ESP32S3_A1B2C3', '1766764800', 'nonce12345678', sig, '', 'WS')).toBe(true);
-      expect(verifyIotHmacSignature(secret, 'ESP32S3_A1B2C3', '1766764800', 'nonce12345678', sig, '', 'POST')).toBe(false);
-      expect(verifyIotHmacSignature(secret, 'ESP32S3_A1B2C3', '1766764801', 'nonce12345678', sig, '', 'WS')).toBe(false);
+      expect(mockRedisClient.incr).toHaveBeenCalledWith('iot:alert:viol:ESP32S3_A1B2C3');
+      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
     });
 
-    it('TC-SENSOR-NORM-04: Batch offline có bản ghi đỉnh cháy >= 50°C ở giữa vẫn kích hoạt báo cháy', async () => {
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
+    it('TC-SENSOR-NORM-05: Tin status online:true KHÔNG retain (thiết bị vừa reboot/mTLS mới) reset iot:seq để nhận lại seq=1, còn tin retain cũ thì KHÔNG reset', async () => {
+      // 1. Thiết bị gửi seq=500 trước khi reboot
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 500, metrics: { temperature: 25.0, humidity: 55.0 } })),
+      );
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('500');
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
 
-      await controller.ingestTelemetry(
-        mockReq,
-        mockRes,
-        'ESP32S3_A1B2C3',
-        'true',
-        'false',
+      // 2. Tin status online:true có cờ retain=true (do Gateway reconnect nhận lại từ broker) -> KHÔNG được reset seq
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/status',
+        Buffer.from(JSON.stringify({ online: true, fw_version: '5.0.0' })),
+        true,
+      );
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('500');
+
+      // Gói tin seq=1 lúc này vẫn bị chặn do chưa reset
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 1, metrics: { temperature: 25.1, humidity: 55.0 } })),
+      );
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+
+      // 3. ESP32 reboot/OTA hoàn tất -> publish online:true KHÔNG retain (retain=false) -> xóa iot:seq
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/status',
+        Buffer.from(JSON.stringify({ online: true, fw_version: '5.0.1' })),
+        false,
+      );
+      expect(redisStore.has('iot:seq:ESP32S3_A1B2C3')).toBe(false);
+
+      // Gói tin đầu tiên sau reboot (seq=1) được chấp nhận trơn tru
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 1, metrics: { temperature: 25.2, humidity: 55.0 } })),
+      );
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1');
+    });
+
+    it('TC-SENSOR-NORM-04: Endpoint Admin IT provisionDevice KHÔNG trả deviceSecret và getStations lấy trực tiếp từ Gateway', async () => {
+      mockIotDeviceService.provisionDevice.mockResolvedValueOnce({
+        deviceId: 'ESP32S3_NEW_01',
+        status: 'AWAITING_ENROLL',
+        isActive: false,
+      });
+
+      const res: any = await controller.adminProvisionDevice(
         {
-          device_id: 'ESP32S3_A1B2C3',
-          batch: true,
-          records: [
-            { seq: 1, metrics: { temperature: 25.0, humidity: 55.0 } },
-            { seq: 2, metrics: { temperature: 53.5, humidity: 40.0 } },
-            { seq: 3, metrics: { temperature: 28.0, humidity: 52.0 } },
-          ],
+          deviceId: 'ESP32S3_NEW_01',
+          name: 'Trạm Mới',
+          targetType: 'WAREHOUSE',
+          targetId: 'CENTRAL_WH',
         } as any,
+        { user: { email: 'admin@vinapharmacy.com' } },
       );
+      expect(res.success).toBe(true);
+      expect(res.deviceSecret).toBeUndefined();
+      expect(res.data.status).toBe('AWAITING_ENROLL');
 
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.OK);
-      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('2. [Boundary Values] Kiểm tra ngưỡng biên 50°C và giới hạn batch tối đa 100 bản ghi', () => {
-    it('TC-SENSOR-BOUND-01: Nhiệt độ đúng 50.0°C kích hoạt báo cháy khẩn cấp', async () => {
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      await controller.ingestTelemetry(
-        mockReq,
-        mockRes,
-        'ESP32S3_A1B2C3',
-        'false',
-        'false',
-        { device_id: 'ESP32S3_A1B2C3', metrics: { temperature: 50.0, humidity: 50.0 } } as any,
-      );
-
-      expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
-    });
-
-    it('TC-SENSOR-BOUND-02: Batch vượt quá 100 bản ghi bị từ chối 400 Bad Request', async () => {
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      const oversizedRecords = Array.from({ length: 101 }, (_, i) => ({
-        seq: i + 1,
-        metrics: { temperature: 25.0, humidity: 55.0 },
-      }));
-
-      await controller.ingestTelemetry(
-        mockReq,
-        mockRes,
-        'ESP32S3_A1B2C3',
-        'true',
-        'false',
-        { device_id: 'ESP32S3_A1B2C3', batch: true, records: oversizedRecords } as any,
-      );
-
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
-    });
-  });
-
-  describe('3. [Abnormal Values] Chặn giả mạo thiết bị, dữ liệu phi vật lý và IDOR', () => {
-    it('TC-SENSOR-ABNORM-01: Từ chối 401 khi thiết bị chưa được cấp phát hoặc sai chữ ký HMAC / Replay', async () => {
-      mockIotDeviceService.authenticateDevice.mockResolvedValueOnce({
-        ok: false,
-        reason: 'Chữ ký HMAC-SHA256 không hợp lệ',
+      mockIotDeviceService.getAuthorizedStations.mockResolvedValueOnce([defaultBranchStation]);
+      const stationsRes = await controller.getStations({
+        user: { role: 'branch', branchId: 'BR-001' },
       });
-
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      await controller.ingestTelemetry(
-        mockReq,
-        mockRes,
-        'FAKE_HACKER_01',
-        'false',
-        'false',
-        { device_id: 'FAKE_HACKER_01', metrics: { temperature: 80, humidity: 50 } } as any,
-      );
-
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.UNAUTHORIZED);
-      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
-      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+      expect(stationsRes).toEqual({ success: true, data: [defaultBranchStation] });
+      expect(mockInventoryClient.send).not.toHaveBeenCalled();
     });
+  });
 
-    it('TC-SENSOR-ABNORM-02: Từ chối 400 khi nhiệt độ/độ ẩm vượt ngưỡng vật lý (ví dụ 999°C)', async () => {
-      const mockReq: any = { headers: {} };
-      const jsonMock = jest.fn();
-      const statusMock = jest.fn().mockReturnValue({ json: jsonMock });
-      const mockRes: any = { status: statusMock };
-
-      await controller.ingestTelemetry(
-        mockReq,
-        mockRes,
-        'ESP32S3_A1B2C3',
-        'false',
-        'false',
-        { device_id: 'ESP32S3_A1B2C3', metrics: { temperature: 999, humidity: 50 } } as any,
-      );
-
-      expect(statusMock).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
-      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
-    });
-
-    it('TC-SENSOR-ABNORM-03: Ném ForbiddenException khi chi nhánh truy vấn trạm của cơ sở khác (IDOR)', async () => {
-      mockInventoryClient.send.mockReturnValue({
-        pipe: jest.fn().mockReturnValue({
-          subscribe: jest.fn(),
+  describe('2. [Abnormal Values] Chặn giả mạo device_id, chống Replay seq, Redis 0ms revoke, biên vật lý & IDOR', () => {
+    it('TC-SENSOR-ABNORM-01: Loại bỏ gói tin khi payload device_id không khớp với topic deviceId (CN spoofing)', async () => {
+      const spoofed = Buffer.from(
+        JSON.stringify({
+          device_id: 'ESP32S3_VICTIM',
+          seq: 1,
+          metrics: { temperature: 65, humidity: 40 },
         }),
-      });
-      // Giả lập sendKafkaMessage trả về forbidden từ inventory-service
-      const kafkaHelper = require('../../../apps/api-gateway/src/common/kafka.helper');
-      const spy = jest
-        .spyOn(kafkaHelper, 'sendKafkaMessage')
-        .mockResolvedValueOnce({ success: false, forbidden: true, message: 'Forbidden cross-branch' });
+      );
+
+      await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', spoofed);
+
+      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-ABNORM-02: Loại bỏ tức thời 0ms khi thiết bị nằm trong Redis iot:revoked:<deviceId>', async () => {
+      mockIotDeviceService.isDeviceRevokedInRedis.mockResolvedValueOnce(true);
+
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 5, metrics: { temperature: 70, humidity: 40 } })),
+      );
+
+      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-ABNORM-03: Chặn Replay Attack khi phát lại seq <= lastSeq trong Redis iot:seq:<deviceId>', async () => {
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 100, metrics: { temperature: 25, humidity: 50 } })),
+      );
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+
+      // Phát lại đúng seq=100 hoặc seq cũ 99 -> bị loại bỏ
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 100, metrics: { temperature: 80, humidity: 50 } })),
+      );
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 99, metrics: { temperature: 80, humidity: 50 } })),
+      );
+
+      expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-ABNORM-04: Chặn giá trị nhiệt độ phi vật lý (999°C)', async () => {
+      await expect(
+        mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ seq: 1, metrics: { temperature: 999, humidity: 50 } })),
+        ),
+      ).rejects.toThrow();
+      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-ABNORM-05: Ném ForbiddenException khi chi nhánh truy vấn trạm cơ sở khác (Gateway Single Source of Truth)', async () => {
+      mockIotDeviceService.resolveAuthorizedStation.mockResolvedValueOnce({ forbidden: true });
 
       await expect(
-        controller.getLatest('ESP32_OTHER_BRANCH', { user: { role: 'branch', branchId: 'BR-001' } }),
+        controller.getLatest('ESP32_OTHER_BRANCH', {
+          user: { role: 'branch', branchId: 'BR-001' },
+        }),
       ).rejects.toBeInstanceOf(ForbiddenException);
+    });
 
-      spy.mockRestore();
+    it('TC-SENSOR-ABNORM-06: Rate limit 429 trên public endpoint /enroll/status khi vượt ngưỡng', async () => {
+      redisStore.set('iot:rl:enroll_status:10.0.0.1', '30');
+
+      await expect(
+        controller.getEnrollStatus('ESP32S3_A1B2C3', 'AAAA-BBBB-CCCC-DDDD', { ip: '10.0.0.1' }),
+      ).rejects.toBeInstanceOf(HttpException);
     });
   });
 });

@@ -3,6 +3,20 @@
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include "Config.h"
+
+// Bo chung chi PKI + mTLS + cau hinh nhan duoc khi Enroll thanh cong (luu RAM truoc khi verify mTLS)
+struct EnrollmentBundle {
+    String deviceId;
+    String wifiSsid;
+    String wifiPass;
+    String clientKeyPem;
+    String clientCertPem;
+    String caCertPem;
+    String mqttUri;
+    SensorSettings config;
+    bool hasConfig = false;
+};
 
 class StorageManager {
 public:
@@ -10,36 +24,37 @@ public:
 
     bool init();
 
-    // Doc / Ghi cau hinh Wi-Fi va Backend URL (Thread-safe qua FreeRTOS Mutex)
-    void loadCredentials(String &ssid, String &password, String &username, bool &isEnterprise, String &backendUrl);
-    void saveCredentials(const String &ssid, const String &password, const String &username, bool isEnterprise, const String &backendUrl);
+    // Quan ly ma PoP (Proof of Possession) ngau nhien duy nhat cho tung chip (BLE Security 1)
+    String getOrCreateBlePop();
 
-    // Doc / Ghi Device Secret (HMAC-SHA256 Key do Admin IT cap phat)
-    String loadDeviceSecret();
-    void saveDeviceSecret(const String &secret);
-    bool hasDeviceSecret();
+    // Kiem tra trang thai da hoan tat Zero-Trust Enrollment & mTLS verification chua
+    bool isEnrolled();
 
-    // Doc / Ghi mat khau quan tri Web Portal (Salted + Iterated SHA-256)
-    String loadPortalPassHash();
-    void savePortalPassword(const String &plainPassword);
-    bool verifyPortalPassword(const String &plainPassword);
+    // Doc / Ghi thong tin Wi-Fi STA (chi ghi vao NVS sau khi mTLS xac minh thanh cong - A6 rule)
+    bool hasWifiCredentials();
+    void loadWifiCredentials(String &ssid, String &password);
+
+    // Doc chung chi X.509 mTLS (Client Key, Client Cert, Internal Root CA, MQTT URI) tu NVS
+    bool hasMtlsCredentials();
+    bool loadMtlsCredentials(String &clientKeyPem, String &clientCertPem, String &caCertPem, String &mqttUri);
+
+    // Luu nguyen bo Wi-Fi + PKI mTLS + Config vao NVS CHI SAU KHI mTLS handshake thanh cong (A6 rule)
+    bool commitEnrollment(const EnrollmentBundle &bundle);
 
     // Doc/Ghi cau hinh LED RGB
     void loadLedConfig(uint8_t &mode, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &brightness, uint8_t &speed);
     void saveLedConfig(uint8_t mode, uint8_t r, uint8_t g, uint8_t b, uint8_t brightness, uint8_t speed);
 
-    // Doc/Ghi cau hinh nguong canh bao va chu ky cam bien
-    void loadSensorSettings(float &tempAlert, float &humAlert, uint32_t &readIntervalSec, uint32_t &sendIntervalSec);
-    void saveSensorSettings(float tempAlert, float humAlert, uint32_t readIntervalSec, uint32_t sendIntervalSec);
+    // Doc/Ghi cau hinh nguong canh bao GSP/Hoa hoan va phien ban config (2-way MQTT sync)
+    void loadSensorSettings(SensorSettings &settings);
+    void saveSensorSettings(const SensorSettings &settings);
 
-    // Kiem tra da tung luu WiFi chua
-    bool hasCredentials();
+    // Xoa sach toan bo NVS (Wi-Fi, Certs, Private Key, PoP, Config) khi giu nut BOOT 5 giay
+    void factoryReset();
 
-    // Xoa toan bo cau hinh (Reset ve mac dinh)
-    void clear();
-
-    static String hashPortalPassword(const String &plainPassword);
-    static bool isAllowedBackendUrl(const String &url);
+    // Kiem tra giao thuc URL nghiem ngat (chong ha cap cleartext)
+    static bool isAllowedHttpsUrl(const String &url);
+    static bool isAllowedMqttsUrl(const String &url);
 
     // Mutex dong bo truy cap LittleFS giua Core 0 (TelemetryService) va Core 1 (DataLogger)
     static void lockFs();
@@ -48,7 +63,8 @@ public:
 private:
     SemaphoreHandle_t nvsMutex;
     static SemaphoreHandle_t fsMutex;
-    const char* NAMESPACE = "wifi_cfg";
+    static constexpr const char *NS_CFG = "iot_cfg";
+    static constexpr const char *NS_PKI = "iot_pki";
 
     void lockNvs();
     void unlockNvs();

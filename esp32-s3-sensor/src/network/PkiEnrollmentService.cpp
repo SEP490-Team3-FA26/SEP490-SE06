@@ -1,0 +1,458 @@
+#include "PkiEnrollmentService.h"
+#include "RootCA.h"
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <time.h>
+#include <sys/time.h>
+#include <esp_system.h>
+#include <cJSON.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/ecp.h>
+#include <mbedtls/x509_csr.h>
+#include <mbedtls/sha256.h>
+#include <mbedtls/error.h>
+
+PkiEnrollmentService::PkiEnrollmentService()
+    : ramClientKeyPem(""),
+      ramCsrPem(""),
+      spkiFingerprint(""),
+      requestSubmitted(false) {}
+
+PkiEnrollmentService::~PkiEnrollmentService() {
+    this->clearRamSecrets();
+}
+
+void PkiEnrollmentService::clearRamSecrets() {
+    // Ghi de vung nho truoc khi giai phong de giam thieu du lieu nhay cam con sot trong Heap
+    if (this->ramClientKeyPem.length() > 0) {
+        for (size_t i = 0; i < this->ramClientKeyPem.length(); i++) {
+            this->ramClientKeyPem.setCharAt(i, '\0');
+        }
+    }
+    this->ramClientKeyPem = "";
+    this->ramCsrPem = "";
+    this->spkiFingerprint = "";
+    this->requestSubmitted = false;
+}
+
+int PkiEnrollmentService::espHwRng(void *ctx, unsigned char *buf, size_t len) {
+    (void)ctx;
+    if (buf == nullptr || len == 0) return 0;
+    esp_fill_random(buf, len);
+    return 0;
+}
+
+int64_t PkiEnrollmentService::daysFromCivil(int y, unsigned m, unsigned d) {
+    y -= (m <= 2);
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+time_t PkiEnrollmentService::parseHttpDateHeader(const String &dateStr) {
+    char wkday[12] = {0};
+    char monStr[8] = {0};
+    int day = 0, year = 0, hour = 0, minute = 0, sec = 0;
+    if (sscanf(dateStr.c_str(), "%11[^,], %d %3s %d %d:%d:%d",
+               wkday, &day, monStr, &year, &hour, &minute, &sec) != 7) {
+        return 0;
+    }
+    static const char *MONTHS[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    unsigned month = 0;
+    for (unsigned i = 0; i < 12; i++) {
+        if (strncasecmp(monStr, MONTHS[i], 3) == 0) {
+            month = i + 1;
+            break;
+        }
+    }
+    if (month == 0 || day < 1 || day > 31 || year < 2024 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59 || sec < 0 || sec > 60) {
+        return 0;
+    }
+    int64_t epoch = daysFromCivil(year, month, static_cast<unsigned>(day)) * 86400LL
+                    + static_cast<int64_t>(hour) * 3600LL
+                    + static_cast<int64_t>(minute) * 60LL
+                    + static_cast<int64_t>(sec);
+    return static_cast<time_t>(epoch);
+}
+
+bool PkiEnrollmentService::parseHttpsUrl(const String &url, String &host, uint16_t &port, String &path) {
+    if (!url.startsWith("https://")) {
+        return false;
+    }
+    String rest = url.substring(8);
+    int slashIdx = rest.indexOf('/');
+    String hostPort = (slashIdx >= 0) ? rest.substring(0, slashIdx) : rest;
+    path = (slashIdx >= 0) ? rest.substring(slashIdx) : "/";
+
+    port = 443;
+    int colonIdx = hostPort.indexOf(':');
+    if (colonIdx >= 0) {
+        host = hostPort.substring(0, colonIdx);
+        port = static_cast<uint16_t>(hostPort.substring(colonIdx + 1).toInt());
+    } else {
+        host = hostPort;
+    }
+    return host.length() > 0 && port > 0;
+}
+
+bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
+    if (WiFi.status() != WL_CONNECTED || healthUrl == nullptr) {
+        return false;
+    }
+
+    String host, path;
+    uint16_t port = 443;
+    if (!parseHttpsUrl(String(healthUrl), host, port, path)) {
+        Serial.println("[RTC-HTTPS] LOI: URL dong bo gio bat buoc phai la https://!");
+        return false;
+    }
+
+    WiFiClientSecure client;
+    client.setCACert(ROOT_CA_BUNDLE);
+    client.setTimeout(5);
+
+    if (!client.connect(host.c_str(), port, 5000)) {
+        Serial.printf("[RTC-HTTPS] Khong the ket noi TLS toi %s:%u!\n", host.c_str(), port);
+        return false;
+    }
+
+    String hostHeader = (port == 443) ? host : (host + ":" + String(port));
+    client.printf(
+        "HEAD %s HTTP/1.1\r\n"
+        "Host: %s\r\n"
+        "User-Agent: ESP32-S3-ZeroTrust/%s\r\n"
+        "Connection: close\r\n\r\n",
+        path.c_str(), hostHeader.c_str(), FIRMWARE_VERSION
+    );
+
+    uint32_t waitStart = millis();
+    while (!client.available() && client.connected() && (millis() - waitStart < 4000)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    time_t parsedEpoch = 0;
+    uint32_t readDeadline = millis() + 4000;
+    while ((client.connected() || client.available()) && millis() < readDeadline) {
+        if (!client.available()) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        String line = client.readStringUntil('\n');
+        line.trim();
+        if (line.length() == 0) break;
+        String lower = line;
+        lower.toLowerCase();
+        if (lower.startsWith("date:")) {
+            String dateVal = line.substring(5);
+            dateVal.trim();
+            parsedEpoch = parseHttpDateHeader(dateVal);
+            break;
+        }
+    }
+    client.stop();
+
+    if (parsedEpoch >= 1700000000) {
+        struct timeval tv;
+        tv.tv_sec = parsedEpoch;
+        tv.tv_usec = 0;
+        settimeofday(&tv, nullptr);
+        Serial.printf("[RTC-HTTPS] Dong bo RTC thanh cong qua TLS HEAD /health (Epoch: %lld)\n",
+                      (long long)parsedEpoch);
+        return true;
+    }
+
+    Serial.println("[RTC-HTTPS] Khong doc duoc header Date hop le tu /health!");
+    return false;
+}
+
+bool PkiEnrollmentService::generateKeypairAndCsr(const String &deviceId) {
+    this->clearRamSecrets();
+
+    Serial.println("[PKI] Dang sinh cap khoa ECDSA P-256 truc tiep tren chip (Hardware TRNG)...");
+
+    mbedtls_pk_context pk;
+    mbedtls_x509write_csr csr;
+    mbedtls_pk_init(&pk);
+    mbedtls_x509write_csr_init(&csr);
+
+    bool ok = false;
+    unsigned char keyPemBuf[1024];
+    unsigned char pubDerBuf[256];
+    unsigned char csrPemBuf[2048];
+    memset(keyPemBuf, 0, sizeof(keyPemBuf));
+    memset(pubDerBuf, 0, sizeof(pubDerBuf));
+    memset(csrPemBuf, 0, sizeof(csrPemBuf));
+
+    do {
+        int ret = mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
+        if (ret != 0) {
+            Serial.printf("[PKI] LOI mbedtls_pk_setup: -0x%04X\n", (unsigned int)(-ret));
+            break;
+        }
+
+        ret = mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(pk),
+                                  PkiEnrollmentService::espHwRng, nullptr);
+        if (ret != 0) {
+            Serial.printf("[PKI] LOI mbedtls_ecp_gen_key(SECP256R1): -0x%04X\n", (unsigned int)(-ret));
+            break;
+        }
+
+        // 1. Xuat Private Key PEM vao RAM (tuyet doi khong bao gio gui ra ngoai!)
+        ret = mbedtls_pk_write_key_pem(&pk, keyPemBuf, sizeof(keyPemBuf));
+        if (ret != 0) {
+            Serial.printf("[PKI] LOI mbedtls_pk_write_key_pem: -0x%04X\n", (unsigned int)(-ret));
+            break;
+        }
+
+        // 2. Xuat SubjectPublicKeyInfo (SPKI) DER -> tinh SHA-256 -> Fingerprint XXXX-XXXX-XXXX-XXXX
+        // Luu y: mbedtls_pk_write_pubkey_der ghi du lieu o CUOI buffer!
+        int derLen = mbedtls_pk_write_pubkey_der(&pk, pubDerBuf, sizeof(pubDerBuf));
+        if (derLen <= 0) {
+            Serial.printf("[PKI] LOI mbedtls_pk_write_pubkey_der: -0x%04X\n", (unsigned int)(-derLen));
+            break;
+        }
+        const unsigned char *spkiDer = pubDerBuf + sizeof(pubDerBuf) - static_cast<size_t>(derLen);
+
+        unsigned char hash[32];
+        mbedtls_sha256_context shaCtx;
+        mbedtls_sha256_init(&shaCtx);
+        mbedtls_sha256_starts_ret(&shaCtx, 0);
+        mbedtls_sha256_update_ret(&shaCtx, spkiDer, static_cast<size_t>(derLen));
+        mbedtls_sha256_finish_ret(&shaCtx, hash);
+        mbedtls_sha256_free(&shaCtx);
+
+        char fpBuf[24];
+        snprintf(fpBuf, sizeof(fpBuf), "%02X%02X-%02X%02X-%02X%02X-%02X%02X",
+                 hash[0], hash[1], hash[2], hash[3],
+                 hash[4], hash[5], hash[6], hash[7]);
+
+        // 3. Tao PKCS#10 X.509 CSR PEM (CN=<deviceId>) ky bang SHA-256 + ECDSA
+        mbedtls_x509write_csr_set_md_alg(&csr, MBEDTLS_MD_SHA256);
+        mbedtls_x509write_csr_set_key(&csr, &pk);
+
+        String subject = "CN=" + deviceId;
+        ret = mbedtls_x509write_csr_set_subject_name(&csr, subject.c_str());
+        if (ret != 0) {
+            Serial.printf("[PKI] LOI mbedtls_x509write_csr_set_subject_name: -0x%04X\n", (unsigned int)(-ret));
+            break;
+        }
+
+        ret = mbedtls_x509write_csr_pem(&csr, csrPemBuf, sizeof(csrPemBuf),
+                                        PkiEnrollmentService::espHwRng, nullptr);
+        if (ret != 0) {
+            Serial.printf("[PKI] LOI mbedtls_x509write_csr_pem: -0x%04X\n", (unsigned int)(-ret));
+            break;
+        }
+
+        this->ramClientKeyPem = String(reinterpret_cast<const char *>(keyPemBuf));
+        this->ramCsrPem = String(reinterpret_cast<const char *>(csrPemBuf));
+        this->spkiFingerprint = String(fpBuf);
+        ok = true;
+    } while (false);
+
+    // Xoa sach buffer tam tren stack
+    memset(keyPemBuf, 0, sizeof(keyPemBuf));
+    memset(pubDerBuf, 0, sizeof(pubDerBuf));
+    memset(csrPemBuf, 0, sizeof(csrPemBuf));
+    mbedtls_x509write_csr_free(&csr);
+    mbedtls_pk_free(&pk);
+
+    if (ok) {
+        this->printFingerprintBanner(deviceId);
+    }
+    return ok;
+}
+
+void PkiEnrollmentService::printFingerprintBanner(const String &deviceId) const {
+    Serial.println("==================================================================");
+    Serial.println("[PKI-ENROLL] DA SINH KHOA ECDSA P-256 & X.509 CSR TREN CHIP");
+    Serial.printf("[PKI-ENROLL] Device ID   : %s\n", deviceId.c_str());
+    Serial.printf("[PKI-ENROLL] Fingerprint : %s\n", this->spkiFingerprint.c_str());
+    Serial.println("[PKI-ENROLL] Admin IT doi chieu ma Fingerprint tren trang quan tri");
+    Serial.println("[PKI-ENROLL] va bam 'Duyet & Cap Cert X.509' de kich hoat thiet bi.");
+    Serial.println("==================================================================");
+}
+
+bool PkiEnrollmentService::submitEnrollmentRequest(const String &deviceId) {
+    if (!this->hasKeypair() || WiFi.status() != WL_CONNECTED) {
+        return false;
+    }
+
+    String url = String(ENROLL_BASE_URL) + "/enroll/request";
+    if (!StorageManager::isAllowedHttpsUrl(url)) {
+        return false;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return false;
+    cJSON_AddStringToObject(root, "deviceId", deviceId.c_str());
+    cJSON_AddStringToObject(root, "csrPem", this->ramCsrPem.c_str());
+    cJSON_AddStringToObject(root, "fwVersion", FIRMWARE_VERSION);
+    char *bodyStr = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!bodyStr) return false;
+
+    WiFiClientSecure client;
+    client.setCACert(ROOT_CA_BUNDLE);
+    HTTPClient http;
+    http.setTimeout(10000);
+
+    bool submitted = false;
+    if (http.begin(client, url)) {
+        http.addHeader("Content-Type", "application/json");
+        http.addHeader("User-Agent", String("ESP32-S3-ZeroTrust/") + FIRMWARE_VERSION);
+
+        int code = http.POST(reinterpret_cast<uint8_t *>(bodyStr), strlen(bodyStr));
+        String resp = http.getString();
+        http.end();
+
+        if (code == 200 || code == 201) {
+            cJSON *json = cJSON_Parse(resp.c_str());
+            if (json) {
+                const cJSON *st = cJSON_GetObjectItemCaseSensitive(json, "status");
+                const cJSON *srvFp = cJSON_GetObjectItemCaseSensitive(json, "fingerprint");
+                if (cJSON_IsString(st) && strcmp(st->valuestring, "PENDING_APPROVAL") == 0) {
+                    if (cJSON_IsString(srvFp) &&
+                        strcasecmp(srvFp->valuestring, this->spkiFingerprint.c_str()) != 0) {
+                        Serial.printf("[PKI-ENROLL] CANH BAO: Server fingerprint (%s) khac local (%s)!\n",
+                                      srvFp->valuestring, this->spkiFingerprint.c_str());
+                    } else {
+                        Serial.printf("[PKI-ENROLL] Da gui CSR thanh cong! Trang thai: PENDING_APPROVAL (FP: %s)\n",
+                                      this->spkiFingerprint.c_str());
+                        this->requestSubmitted = true;
+                        submitted = true;
+                    }
+                }
+                cJSON_Delete(json);
+            }
+        } else {
+            Serial.printf("[PKI-ENROLL] POST /enroll/request that bai (HTTP %d): %s\n",
+                          code, resp.c_str());
+        }
+    } else {
+        Serial.println("[PKI-ENROLL] LOI: Khong the mo ket noi HTTPS toi /enroll/request!");
+    }
+
+    cJSON_free(bodyStr);
+    return submitted;
+}
+
+EnrollPollStatus PkiEnrollmentService::pollEnrollmentStatus(const String &deviceId, EnrollmentBundle &outBundle) {
+    if (!this->hasKeypair() || WiFi.status() != WL_CONNECTED) {
+        return ENROLL_POLL_ERROR;
+    }
+
+    String url = String(ENROLL_BASE_URL) + "/enroll/status?deviceId=" + deviceId +
+                 "&fingerprint=" + this->spkiFingerprint;
+    if (!StorageManager::isAllowedHttpsUrl(url)) {
+        return ENROLL_POLL_ERROR;
+    }
+
+    WiFiClientSecure client;
+    client.setCACert(ROOT_CA_BUNDLE);
+    HTTPClient http;
+    http.setTimeout(10000);
+
+    if (!http.begin(client, url)) {
+        return ENROLL_POLL_ERROR;
+    }
+    http.addHeader("User-Agent", String("ESP32-S3-ZeroTrust/") + FIRMWARE_VERSION);
+
+    int code = http.GET();
+    String resp = http.getString();
+    http.end();
+
+    if (code != 200) {
+        Serial.printf("[PKI-ENROLL] Poll /enroll/status tra ve HTTP %d\n", code);
+        return ENROLL_POLL_ERROR;
+    }
+
+    cJSON *json = cJSON_Parse(resp.c_str());
+    if (!json) {
+        Serial.println("[PKI-ENROLL] LOI: Phan hoi JSON /enroll/status khong hop le!");
+        return ENROLL_POLL_ERROR;
+    }
+
+    EnrollPollStatus result = ENROLL_POLL_ERROR;
+    const cJSON *st = cJSON_GetObjectItemCaseSensitive(json, "status");
+    if (cJSON_IsString(st)) {
+        if (strcmp(st->valuestring, "PENDING_APPROVAL") == 0) {
+            result = ENROLL_POLL_PENDING;
+        } else if (strcmp(st->valuestring, "REJECTED") == 0) {
+            Serial.println("[PKI-ENROLL] Yeu cau dang ky bi tu choi hoac cua so het han (REJECTED).");
+            result = ENROLL_POLL_REJECTED;
+        } else if (strcmp(st->valuestring, "ACTIVE") == 0) {
+            const cJSON *certPem = cJSON_GetObjectItemCaseSensitive(json, "certPem");
+            const cJSON *caCertPem = cJSON_GetObjectItemCaseSensitive(json, "caCertPem");
+            const cJSON *mqttUri = cJSON_GetObjectItemCaseSensitive(json, "mqttUri");
+            const cJSON *cfg = cJSON_GetObjectItemCaseSensitive(json, "config");
+
+            if (cJSON_IsString(certPem) && cJSON_IsString(caCertPem)) {
+                String certStr = String(certPem->valuestring);
+                String caStr = String(caCertPem->valuestring);
+                String uriStr = (cJSON_IsString(mqttUri) && strlen(mqttUri->valuestring) > 0)
+                                    ? String(mqttUri->valuestring)
+                                    : String(DEFAULT_MQTT_URI);
+
+                if (certStr.indexOf("BEGIN CERTIFICATE") >= 0 &&
+                    caStr.indexOf("BEGIN CERTIFICATE") >= 0 &&
+                    StorageManager::isAllowedMqttsUrl(uriStr)) {
+                    outBundle.deviceId = deviceId;
+                    outBundle.clientKeyPem = this->ramClientKeyPem;
+                    outBundle.clientCertPem = certStr;
+                    outBundle.caCertPem = caStr;
+                    outBundle.mqttUri = uriStr;
+                    outBundle.hasConfig = false;
+
+                    if (cJSON_IsObject(cfg)) {
+                        const cJSON *v = cJSON_GetObjectItemCaseSensitive(cfg, "v");
+                        const cJSON *tMin = cJSON_GetObjectItemCaseSensitive(cfg, "tempMin");
+                        const cJSON *tMax = cJSON_GetObjectItemCaseSensitive(cfg, "tempMax");
+                        const cJSON *hMax = cJSON_GetObjectItemCaseSensitive(cfg, "humMax");
+                        const cJSON *fire = cJSON_GetObjectItemCaseSensitive(cfg, "fireThreshold");
+                        if (cJSON_IsNumber(v)) outBundle.config.configVersion = static_cast<uint32_t>(v->valuedouble);
+                        if (cJSON_IsNumber(tMin)) outBundle.config.tempMin = static_cast<float>(tMin->valuedouble);
+                        if (cJSON_IsNumber(tMax)) outBundle.config.tempMax = static_cast<float>(tMax->valuedouble);
+                        if (cJSON_IsNumber(hMax)) outBundle.config.humMax = static_cast<float>(hMax->valuedouble);
+                        if (cJSON_IsNumber(fire)) outBundle.config.fireThreshold = static_cast<float>(fire->valuedouble);
+                        outBundle.hasConfig = true;
+                    }
+
+                    Serial.printf("[PKI-ENROLL] DA DUOC ADMIN DUYET! Nhan Cert X.509 + Root CA (MQTT: %s)\n",
+                                  outBundle.mqttUri.c_str());
+                    result = ENROLL_POLL_APPROVED;
+                } else {
+                    Serial.println("[PKI-ENROLL] LOI: Chung chi X.509 hoac mqttUri khong hop le!");
+                    result = ENROLL_POLL_ERROR;
+                }
+            } else {
+                Serial.println("[PKI-ENROLL] LOI: Thieu certPem hoac caCertPem trong phan hoi ACTIVE!");
+                result = ENROLL_POLL_ERROR;
+            }
+        }
+    }
+
+    cJSON_Delete(json);
+    return result;
+}
+
+bool PkiEnrollmentService::hasKeypair() const {
+    return this->ramClientKeyPem.length() > 100 &&
+           this->ramCsrPem.length() > 100 &&
+           this->spkiFingerprint.length() == 19;
+}
+
+bool PkiEnrollmentService::isRequestSubmitted() const {
+    return this->requestSubmitted;
+}
+
+String PkiEnrollmentService::getFingerprint() const {
+    return this->spkiFingerprint;
+}

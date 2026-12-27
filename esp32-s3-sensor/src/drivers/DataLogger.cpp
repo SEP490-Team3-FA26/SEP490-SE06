@@ -1,4 +1,5 @@
 #include "DataLogger.h"
+#include "Config.h"
 #include "../network/StorageManager.h"
 
 struct DataLoggerFsGuard {
@@ -38,7 +39,7 @@ void DataLogger::init() {
     memset(this->buffer, 0, sizeof(HistoryPoint) * MAX_POINTS);
 
     // Kiem tra LittleFS Flash de tai snapshot (da duoc mount tap trung tai setup)
-    if (LittleFS.begin(false)) {
+    if (LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL)) {
         Serial.println("[DataLogger] LittleFS da san sang.");
         this->loadSnapshot();
     } else {

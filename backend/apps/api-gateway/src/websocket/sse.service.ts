@@ -41,7 +41,11 @@ export class SseService {
     ) {
       userRooms.add("admin");
     }
-    if (user.role === "warehouse") {
+    if (
+      user.role === "warehouse" ||
+      user.role === "warehouse_manager" ||
+      user.role === "warehouse_staff"
+    ) {
       userRooms.add("warehouse");
     }
     if (user.role === "pharmacist" && user.isBranchPIC) {

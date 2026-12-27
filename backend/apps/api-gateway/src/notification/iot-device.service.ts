@@ -3,21 +3,24 @@ import {
   Logger,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   Optional,
+  OnModuleInit,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { SensorStation, SensorStationDocument } from './schemas/sensor-station.schema';
-import { RedisService } from '../redis/redis.service';
+import * as crypto from 'crypto';
+import Redis from 'ioredis';
 import {
-  buildSecretPrefix,
-  decryptDeviceSecret,
-  encryptDeviceSecret,
-  generateDeviceSecret,
-  IotAuthDomain,
-  verifyIotHmacSignature,
-} from '../common/iot-crypto.helper';
+  IotDeviceStatus,
+  IotOtaTarget,
+  SensorStation,
+  SensorStationDocument,
+} from './schemas/sensor-station.schema';
+import { RedisService } from '../redis/redis.service';
+import { IotPkiService } from '../common/iot-pki.service';
 
 export interface VerifiedStationContext {
   deviceId: string;
@@ -29,51 +32,273 @@ export interface VerifiedStationContext {
   tempMax: number;
   humMax: number;
   fireThreshold: number;
-  status: 'ACTIVE' | 'REVOKED';
+  configVersion: number;
+  status: IotDeviceStatus;
 }
 
-export interface DeviceAuthResult {
-  ok: boolean;
-  reason?: string;
-  station?: VerifiedStationContext;
+export interface IotCommandPublisher {
+  publishDeviceConfig(station: VerifiedStationContext): void;
+  publishOtaCommand(deviceId: string, ota: IotOtaTarget): void;
+  publishRevokedNotice(deviceId: string, reason: string): void;
 }
 
 const DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
-const NONCE_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
-const MAX_CLOCK_SKEW_SEC = 90; // Cho phép độ lệch đồng hồ tối đa 90s để chống Replay Attack mà vẫn ổn định mạng di động
-const NONCE_TTL_SEC = 180;
+const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const SHA256_HEX_REGEX = /^[a-fA-F0-9]{64}$/;
+const ENROLL_WINDOW_MS = 15 * 60 * 1000; // Cửa sổ đăng ký 15 phút
+const CERT_DELIVERY_WINDOW_MS = 5 * 60 * 1000; // Cửa sổ tải chứng chỉ 5 phút sau lần giao đầu tiên
+const CRL_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000; // Gia hạn crl.pem định kỳ mỗi 24 giờ tránh hết hạn CRL
+const REDIS_CONTROL_CHANNEL = 'iot:device:control';
+const MAX_STATION_CACHE_ENTRIES = 500;
+const MAX_NEGATIVE_CACHE_ENTRIES = 200;
 
 @Injectable()
-export class IotDeviceService {
+export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(IotDeviceService.name);
 
-  // Cache ngắn hạn thông tin trạm (bao gồm secretEncrypted) để xác thực nhanh không đập DB liên tục
-  private readonly stationCache = new Map<
-    string,
-    { doc: any | null; expireAt: number }
-  >();
+  // Cache ngắn hạn thông tin trạm hợp lệ (giới hạn cứng chống Memory DoS, đồng bộ <10ms qua Redis Pub/Sub)
+  private readonly stationCache = new Map<string, { doc: any; expireAt: number }>();
 
-  // Bộ nhớ dự phòng chống Replay Nonce khi Redis tạm thời không khả dụng
-  private readonly localNonceCache = new Map<string, number>();
+  // Cache riêng cho deviceId không tồn tại (chống ID flooding đẩy trạm thật khỏi cache)
+  private readonly negativeStationCache = new Map<string, number>();
+
+  // Giãn cách cập nhật lastSeenAt trên Gateway DB (15s/lần)
+  private readonly lastSeenUpdateMap = new Map<string, number>();
+
+  // Subscriber Redis Pub/Sub lắng nghe lệnh vô hiệu hóa cache đa replica
+  private pubSubSubscriber: Redis | null = null;
+
+  // Timer gia hạn crl.pem định kỳ 24 giờ/lần chống hết hạn nextUpdate trên Mosquitto
+  private crlRenewalTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Publisher MQTT được IotMqttService đăng ký để đẩy lệnh xuống ESP32-S3 (không tạo circular DI)
+  private commandPublisher: IotCommandPublisher | null = null;
 
   constructor(
     @InjectModel(SensorStation.name)
     private readonly stationModel: Model<SensorStationDocument>,
+    private readonly pkiService: IotPkiService,
     @Optional() private readonly redisService?: RedisService,
   ) {}
 
-  public invalidateCache(deviceId?: string) {
+  public registerCommandPublisher(publisher: IotCommandPublisher): void {
+    this.commandPublisher = publisher;
+  }
+
+  async onModuleInit(): Promise<void> {
+    this.initControlSubscriber();
+    if (process.env.NODE_ENV !== 'test') {
+      try {
+        await this.syncCrlFromDatabase();
+      } catch (err: any) {
+        this.logger.warn(`[IoT-PKI] Bo qua dong bo CRL khoi dong: ${err?.message}`);
+      }
+      this.crlRenewalTimer = setInterval(() => {
+        void this.syncCrlFromDatabase().catch((err: any) => {
+          this.logger.warn(`[IoT-PKI] Loi gia han dinh ky crl.pem: ${err?.message}`);
+        });
+      }, CRL_RENEWAL_INTERVAL_MS);
+      this.crlRenewalTimer.unref();
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.crlRenewalTimer) {
+      clearInterval(this.crlRenewalTimer);
+      this.crlRenewalTimer = null;
+    }
+    if (this.pubSubSubscriber) {
+      try {
+        await this.pubSubSubscriber.unsubscribe(REDIS_CONTROL_CHANNEL);
+        this.pubSubSubscriber.disconnect();
+      } catch {
+        // Bỏ qua lỗi khi shutdown
+      }
+      this.pubSubSubscriber = null;
+    }
+  }
+
+  private initControlSubscriber(): void {
+    const baseClient = this.redisService?.getClient?.();
+    if (!baseClient || typeof baseClient.duplicate !== 'function') return;
+    if (process.env.NODE_ENV === 'test' && process.env.IOT_TEST_ENABLE_PUBSUB !== 'true') return;
+
+    try {
+      const sub = baseClient.duplicate();
+      this.pubSubSubscriber = sub;
+      sub.on('error', (err) => {
+        this.logger.warn(`[IoT-PubSub] Loi Redis subscriber: ${err?.message}`);
+      });
+      sub.subscribe(REDIS_CONTROL_CHANNEL).catch((err) => {
+        this.logger.warn(`[IoT-PubSub] Khong the subscribe ${REDIS_CONTROL_CHANNEL}: ${err?.message}`);
+      });
+      sub.on('message', (channel: string, rawMsg: string) => {
+        if (channel !== REDIS_CONTROL_CHANNEL) return;
+        try {
+          const parsed = JSON.parse(rawMsg);
+          if (parsed?.deviceId) {
+            this.invalidateCache(String(parsed.deviceId));
+          } else {
+            this.invalidateCache();
+          }
+        } catch {
+          this.invalidateCache();
+        }
+      });
+    } catch (err: any) {
+      this.logger.warn(`[IoT-PubSub] Khong khoi tao duoc Redis subscriber: ${err?.message}`);
+    }
+  }
+
+  private async publishControlEvent(action: string, deviceId: string): Promise<void> {
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') return;
+    try {
+      await client.publish(
+        REDIS_CONTROL_CHANNEL,
+        JSON.stringify({ action, deviceId, ts: Date.now() }),
+      );
+    } catch (err: any) {
+      this.logger.warn(`[IoT-PubSub] Loi publish ${action} cho ${deviceId}: ${err?.message}`);
+    }
+  }
+
+  private async markRevokedInRedis(deviceId: string): Promise<void> {
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') return;
+    try {
+      await client.set(`iot:revoked:${deviceId}`, '1');
+      await client.del(`iot:seq:${deviceId}`);
+    } catch (err: any) {
+      this.logger.warn(`[IoT-Revoke] Loi dat co Redis iot:revoked:${deviceId}: ${err?.message}`);
+    }
+  }
+
+  private async clearRevokedInRedis(deviceId: string): Promise<void> {
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') return;
+    try {
+      await client.del(`iot:revoked:${deviceId}`);
+      await client.del(`iot:seq:${deviceId}`);
+    } catch (err: any) {
+      this.logger.warn(`[IoT-Revoke] Loi xoa co Redis iot:revoked:${deviceId}: ${err?.message}`);
+    }
+  }
+
+  /**
+   * Kiểm tra thu hồi tức thời 0ms trong Redis (bảo vệ khoảng trễ trước khi Mosquitto reload CRL)
+   */
+  public async isDeviceRevokedInRedis(deviceId: string): Promise<boolean> {
+    const client = this.redisService?.getClient?.();
+    if (!client || client.status !== 'ready') return false;
+    try {
+      const val = await client.get(`iot:revoked:${deviceId}`);
+      return val === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Đồng bộ toàn bộ danh sách serial đã thu hồi từ MongoDB vào file crl.pem (có giữ lại serial cũ trong crl.pem)
+   */
+  public async syncCrlFromDatabase(extraSerials: string[] = []): Promise<void> {
+    const allSerials: string[] = [...extraSerials];
+    if (typeof this.stationModel.find === 'function') {
+      const query = this.stationModel.find({
+        revokedCertSerials: { $exists: true, $ne: [] },
+      });
+      const docs =
+        typeof query?.select === 'function'
+          ? await query.select('revokedCertSerials').lean().exec()
+          : await query;
+      if (Array.isArray(docs)) {
+        for (const d of docs) {
+          if (Array.isArray(d?.revokedCertSerials)) {
+            allSerials.push(...d.revokedCertSerials);
+          }
+        }
+      }
+    }
+    await this.pkiService.rebuildCrl(allSerials, { mergeExisting: true });
+  }
+
+  public invalidateCache(deviceId?: string): void {
     if (deviceId) {
       this.stationCache.delete(deviceId);
+      this.negativeStationCache.delete(deviceId);
     } else {
       this.stationCache.clear();
+      this.negativeStationCache.clear();
+    }
+  }
+
+  // Ghi nhận lastSeenAt & lastMetrics vào Gateway DB (giãn cách 15s)
+  public touchLastSeen(deviceId: string, metrics?: any): void {
+    if (!deviceId) return;
+    const now = Date.now();
+    if (this.lastSeenUpdateMap.size > MAX_STATION_CACHE_ENTRIES) {
+      for (const [k, ts] of this.lastSeenUpdateMap.entries()) {
+        if (now - ts > 60_000) this.lastSeenUpdateMap.delete(k);
+      }
+      while (this.lastSeenUpdateMap.size >= MAX_STATION_CACHE_ENTRIES) {
+        const oldestKey = this.lastSeenUpdateMap.keys().next().value;
+        if (!oldestKey) break;
+        this.lastSeenUpdateMap.delete(oldestKey);
+      }
+    }
+    const lastTs = this.lastSeenUpdateMap.get(deviceId) || 0;
+    if (now - lastTs < 15_000) return;
+    this.lastSeenUpdateMap.set(deviceId, now);
+
+    this.stationModel
+      .updateOne(
+        { deviceId },
+        {
+          $set: {
+            online: true,
+            lastSeenAt: new Date(now),
+            ...(metrics ? { lastMetrics: metrics } : {}),
+          },
+        },
+      )
+      .exec()
+      .catch((err: any) =>
+        this.logger.warn(`[IoT-Presence] Loi cap nhat lastSeenAt cho ${deviceId}: ${err?.message}`),
+      );
+  }
+
+  // Cập nhật trạng thái Online/Offline (MQTT LWT) và phiên bản firmware
+  public async updatePresence(
+    deviceId: string,
+    params: { online: boolean; fwVersion?: string },
+  ): Promise<void> {
+    if (!deviceId) return;
+    const update: Record<string, any> = {
+      online: Boolean(params.online),
+      lastSeenAt: new Date(),
+    };
+    if (params.fwVersion && typeof params.fwVersion === 'string') {
+      update.fwVersion = params.fwVersion.trim().slice(0, 32);
+    }
+    try {
+      await this.stationModel.updateOne({ deviceId }, { $set: update }).exec();
+      this.invalidateCache(deviceId);
+    } catch (err: any) {
+      this.logger.warn(`[IoT-Presence] Loi cap nhat trang thai LWT cho ${deviceId}: ${err?.message}`);
     }
   }
 
   private toPublicStation(doc: any) {
     if (!doc) return null;
     const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+    // Tuyệt đối không lộ PEM CSR chờ duyệt hay PEM cert nội bộ trên API danh sách
+    delete obj.pendingCsrPem;
+    delete obj.certPem;
     delete obj.secretEncrypted;
+    delete obj.secretKeyPrefix;
+
+    const status: IotDeviceStatus = obj.status || (obj.isActive ? 'ACTIVE' : 'AWAITING_ENROLL');
     return {
       ...obj,
       targetType: obj.targetType || 'WAREHOUSE',
@@ -81,13 +306,15 @@ export class IotDeviceService {
       facilityName:
         obj.facilityName ||
         (obj.targetType === 'BRANCH' ? `Chi nhánh ${obj.targetId}` : 'Kho Tổng Trung Tâm'),
-      tempMin: obj.tempMin ?? 15.0,
-      tempMax: obj.tempMax ?? 30.0,
-      humMax: obj.humMax ?? 70.0,
-      fireThreshold: obj.fireThreshold ?? 50.0,
-      status: obj.status || (obj.isActive === false ? 'REVOKED' : 'ACTIVE'),
-      isActive: obj.status ? obj.status === 'ACTIVE' : obj.isActive !== false,
-      hasSecret: Boolean(obj.secretKeyPrefix),
+      tempMin: Number(obj.tempMin ?? 15.0),
+      tempMax: Number(obj.tempMax ?? 30.0),
+      humMax: Number(obj.humMax ?? 70.0),
+      fireThreshold: Number(obj.fireThreshold ?? 50.0),
+      configVersion: Number(obj.configVersion ?? 1),
+      status,
+      isActive: status === 'ACTIVE',
+      online: Boolean(obj.online),
+      revokedCertSerials: Array.isArray(obj.revokedCertSerials) ? obj.revokedCertSerials : [],
     };
   }
 
@@ -95,6 +322,7 @@ export class IotDeviceService {
     const targetType: 'WAREHOUSE' | 'BRANCH' =
       doc.targetType === 'BRANCH' ? 'BRANCH' : 'WAREHOUSE';
     const targetId = doc.targetId || 'CENTRAL_WH';
+    const status: IotDeviceStatus = doc.status || (doc.isActive ? 'ACTIVE' : 'REVOKED');
     return {
       deviceId: doc.deviceId,
       name: doc.name || `Trạm Quan Trắc GSP (${doc.deviceId})`,
@@ -107,177 +335,225 @@ export class IotDeviceService {
       tempMax: Number(doc.tempMax ?? 30.0),
       humMax: Number(doc.humMax ?? 70.0),
       fireThreshold: Number(doc.fireThreshold ?? 50.0),
-      status: doc.status === 'REVOKED' || doc.isActive === false ? 'REVOKED' : 'ACTIVE',
+      configVersion: Number(doc.configVersion ?? 1),
+      status,
     };
   }
 
-  // Đọc đầy đủ cấu hình trạm (gồm secretEncrypted) với cache TTL 15 giây
-  private async getStationWithSecret(deviceId: string): Promise<any | null> {
+  private async getStationDocCached(deviceId: string): Promise<any | null> {
     const now = Date.now();
     const cached = this.stationCache.get(deviceId);
     if (cached && now < cached.expireAt) {
       return cached.doc;
     }
 
-    const doc = await this.stationModel
-      .findOne({ deviceId })
-      .select('+secretEncrypted')
-      .lean()
-      .exec();
+    const negExp = this.negativeStationCache.get(deviceId);
+    if (negExp && now < negExp) {
+      return null;
+    }
 
-    // Dọn cache nếu quá nhiều phần tử (chống phình RAM)
-    if (this.stationCache.size > 200) {
+    const doc = await this.stationModel.findOne({ deviceId }).lean().exec();
+
+    if (!doc) {
+      this.stationCache.delete(deviceId);
+      if (this.negativeStationCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+        for (const [k, exp] of this.negativeStationCache.entries()) {
+          if (now >= exp) this.negativeStationCache.delete(k);
+        }
+        while (this.negativeStationCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+          const oldestKey = this.negativeStationCache.keys().next().value;
+          if (!oldestKey) break;
+          this.negativeStationCache.delete(oldestKey);
+        }
+      }
+      this.negativeStationCache.set(deviceId, now + 15_000);
+      return null;
+    }
+
+    this.negativeStationCache.delete(deviceId);
+    if (this.stationCache.size >= MAX_STATION_CACHE_ENTRIES) {
       for (const [k, v] of this.stationCache.entries()) {
         if (now >= v.expireAt) this.stationCache.delete(k);
       }
+      while (this.stationCache.size >= MAX_STATION_CACHE_ENTRIES) {
+        const oldestKey = this.stationCache.keys().next().value;
+        if (!oldestKey) break;
+        this.stationCache.delete(oldestKey);
+      }
     }
 
-    this.stationCache.set(deviceId, {
-      doc: doc || null,
-      expireAt: now + 15000,
-    });
-    return doc || null;
+    this.stationCache.set(deviceId, { doc, expireAt: now + 15_000 });
+    return doc;
   }
 
-  // Lấy ngữ cảnh trạm công khai (không trả secret) cho các luồng test alert / routing
-  async getStationContext(deviceId: string): Promise<VerifiedStationContext | null> {
-    const doc = await this.getStationWithSecret(deviceId);
+  public async getStationContext(deviceId: string): Promise<VerifiedStationContext | null> {
+    const doc = await this.getStationDocCached(deviceId);
     if (!doc) return null;
     return this.toVerifiedContext(doc);
   }
 
-  // Kiểm tra và đánh dấu Nonce chống Replay Attack (ưu tiên Redis SET NX EX, fallback RAM)
-  private async consumeNonce(deviceId: string, nonce: string): Promise<boolean> {
-    const cacheKey = `iot:nonce:${deviceId}:${nonce}`;
-    const redisClient = this.redisService?.getClient?.();
-
-    if (redisClient && redisClient.status === 'ready') {
-      try {
-        const res = await redisClient.set(cacheKey, '1', 'EX', NONCE_TTL_SEC, 'NX');
-        return res === 'OK';
-      } catch (err: any) {
-        this.logger.warn(`[IoT-Auth] Redis nonce check fallback sang RAM: ${err?.message}`);
-      }
-    }
-
-    const now = Date.now();
-    if (this.localNonceCache.size > 2000) {
-      for (const [k, exp] of this.localNonceCache.entries()) {
-        if (now >= exp) this.localNonceCache.delete(k);
-      }
-    }
-    const existingExp = this.localNonceCache.get(cacheKey);
-    if (existingExp && now < existingExp) {
-      return false;
-    }
-    this.localNonceCache.set(cacheKey, now + NONCE_TTL_SEC * 1000);
-    return true;
+  private timingSafeEqualStr(a: string, b: string): boolean {
+    if (!a || !b || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
   }
 
   // =========================================================================
-  // XÁC THỰC THIẾT BỊ ESP32-S3 (FAIL-CLOSED 100%: HMAC-SHA256 + ANTI-REPLAY)
-  // Áp dụng đồng nhất cho WebSocket Upgrade, HTTP POST và HTTP Stream
+  // LUỒNG ĐĂNG KÝ CHỨNG CHỈ ZERO-TRUST PKI (WINDOWED CSR + FINGERPRINT APPROVAL)
   // =========================================================================
-  async authenticateDevice(params: {
-    deviceId: string;
-    timestamp?: string;
-    nonce?: string;
-    signature?: string;
-    bodyHash?: string;
-    domain?: IotAuthDomain;
-  }): Promise<DeviceAuthResult> {
-    const deviceId = String(params.deviceId || '').trim();
-    if (!deviceId || !DEVICE_ID_REGEX.test(deviceId)) {
-      return { ok: false, reason: 'Mã thiết bị (X-Device-ID) không hợp lệ' };
+  async submitEnrollCsr(deviceId: string, csrPem: string, fwVersion?: string) {
+    const cleanId = String(deviceId || '').trim();
+    if (!DEVICE_ID_REGEX.test(cleanId)) {
+      throw new BadRequestException('deviceId không hợp lệ');
     }
 
-    const timestampStr = String(params.timestamp || '').trim();
-    const nonce = String(params.nonce || '').trim();
-    const signature = String(params.signature || '').trim();
-
-    if (!timestampStr || !nonce || !signature) {
-      return {
-        ok: false,
-        reason: 'Thiếu thông tin xác thực thiết bị (X-Timestamp, X-Nonce, X-Signature)',
-      };
+    const existing = await this.stationModel.findOne({ deviceId: cleanId }).exec();
+    if (!existing) {
+      throw new ForbiddenException('Cửa sổ đăng ký thiết bị không mở hoặc thiết bị chưa được khai báo');
     }
 
-    if (!/^\d{10,13}$/.test(timestampStr)) {
-      return { ok: false, reason: 'X-Timestamp không đúng định dạng Unix Epoch' };
+    const nowMs = Date.now();
+    const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
+    if (existing.status !== 'AWAITING_ENROLL' || !expiresAtMs || expiresAtMs <= nowMs) {
+      throw new ForbiddenException('Cửa sổ đăng ký thiết bị không mở hoặc đã hết hạn (15 phút)');
     }
 
-    if (!NONCE_REGEX.test(nonce)) {
-      return { ok: false, reason: 'X-Nonce không đúng định dạng an toàn (8-64 ký tự)' };
+    const verified = await this.pkiService.verifyAndParseCsr(csrPem, cleanId);
+
+    existing.pendingCsrPem = csrPem.trim();
+    existing.pendingFingerprint = verified.fingerprint;
+    existing.status = 'PENDING_APPROVAL';
+    existing.isActive = false;
+    if (fwVersion && typeof fwVersion === 'string') {
+      existing.fwVersion = fwVersion.trim().slice(0, 32);
     }
 
-    // Kiểm tra cửa sổ thời gian chống Replay Attack
-    const rawTs = Number(timestampStr);
-    const tsSec = timestampStr.length > 10 ? Math.floor(rawTs / 1000) : rawTs;
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (Math.abs(nowSec - tsSec) > MAX_CLOCK_SKEW_SEC) {
-      return {
-        ok: false,
-        reason: `X-Timestamp lệch quá giới hạn cho phép (±${MAX_CLOCK_SKEW_SEC}s)`,
-      };
-    }
+    await existing.save();
+    this.invalidateCache(cleanId);
+    await this.publishControlEvent('ENROLL_REQUEST', cleanId);
 
-    // Tra cứu thiết bị đã được Admin IT cấp phát trong MongoDB
-    const stationDoc = await this.getStationWithSecret(deviceId);
-    if (!stationDoc) {
-      return {
-        ok: false,
-        reason: `Thiết bị ${deviceId} chưa được Admin IT cấp phát trên hệ thống`,
-      };
-    }
-
-    if (stationDoc.status === 'REVOKED' || stationDoc.isActive === false) {
-      return {
-        ok: false,
-        reason: `Thiết bị ${deviceId} đã bị thu hồi quyền hoạt động (REVOKED)`,
-      };
-    }
-
-    const plainSecret = decryptDeviceSecret(stationDoc.secretEncrypted);
-    if (!plainSecret) {
-      return {
-        ok: false,
-        reason: `Thiết bị ${deviceId} chưa có khóa bí mật hợp lệ (vui lòng cấp lại khóa trên trang Admin IT)`,
-      };
-    }
-
-    const isSigValid = verifyIotHmacSignature(
-      plainSecret,
-      deviceId,
-      timestampStr,
-      nonce,
-      signature,
-      params.bodyHash || '',
-      params.domain || 'WS',
+    this.logger.log(
+      `[IoT-Enroll] Nhan CSR hop le tu ${cleanId} (${verified.keyAlgorithm}), Fingerprint=${verified.fingerprint} -> Cho Admin IT duyet`,
     );
-    if (!isSigValid) {
-      return { ok: false, reason: 'Chữ ký HMAC-SHA256 (X-Signature) không hợp lệ' };
-    }
-
-    const isFreshNonce = await this.consumeNonce(deviceId, nonce);
-    if (!isFreshNonce) {
-      return { ok: false, reason: 'Phát hiện tấn công phát lại (Replay Attack: trùng X-Nonce)' };
-    }
 
     return {
-      ok: true,
-      station: this.toVerifiedContext(stationDoc),
+      status: 'PENDING_APPROVAL',
+      deviceId: cleanId,
+      fingerprint: verified.fingerprint,
     };
   }
 
+  async approveEnroll(deviceId: string, adminIdentifier: string) {
+    const existing = await this.stationModel
+      .findOne({ deviceId })
+      .select('+pendingCsrPem')
+      .exec();
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+    }
+    if (existing.status !== 'PENDING_APPROVAL' || !existing.pendingCsrPem) {
+      throw new BadRequestException(
+        `Thiết bị ${deviceId} không có yêu cầu CSR đang chờ duyệt (trạng thái hiện tại: ${existing.status})`,
+      );
+    }
+
+    const signed = await this.pkiService.signDeviceCertificate(
+      deviceId,
+      existing.pendingCsrPem,
+      180,
+    );
+
+    existing.status = 'ACTIVE';
+    existing.isActive = true;
+    existing.publicKeyPem = signed.publicKeyPem;
+    existing.certPem = signed.certPem;
+    existing.certSerial = signed.serialNumber;
+    existing.certFingerprint = signed.fingerprint;
+    existing.certExpiresAt = signed.expiresAt;
+    existing.certDeliveredAt = undefined;
+    existing.pendingCsrPem = undefined;
+    existing.pendingFingerprint = undefined;
+    existing.enrollExpiresAt = undefined;
+
+    await existing.save();
+
+    await this.clearRevokedInRedis(deviceId);
+    this.invalidateCache(deviceId);
+    await this.publishControlEvent('APPROVE', deviceId);
+
+    const ctx = this.toVerifiedContext(existing);
+    this.commandPublisher?.publishDeviceConfig(ctx);
+
+    this.logger.log(
+      `[IoT-PKI] Admin ${adminIdentifier} da duyet & ky X.509 Client Cert cho ${deviceId} (serial=${signed.serialNumber}, fp=${signed.fingerprint})`,
+    );
+
+    return this.toPublicStation(existing);
+  }
+
+  async getEnrollStatus(deviceId: string, fingerprint: string) {
+    const cleanId = String(deviceId || '').trim();
+    const normFp = this.pkiService.normalizeFingerprint(fingerprint);
+    if (!DEVICE_ID_REGEX.test(cleanId) || normFp.length !== 16) {
+      return { status: 'REJECTED' as const };
+    }
+
+    const existing = await this.stationModel
+      .findOne({ deviceId: cleanId })
+      .select('+certPem')
+      .exec();
+    if (!existing) {
+      return { status: 'REJECTED' as const };
+    }
+
+    if (existing.status === 'PENDING_APPROVAL') {
+      const pendingNorm = this.pkiService.normalizeFingerprint(existing.pendingFingerprint || '');
+      if (!this.timingSafeEqualStr(normFp, pendingNorm)) {
+        return { status: 'REJECTED' as const };
+      }
+      return { status: 'PENDING_APPROVAL' as const };
+    }
+
+    if (existing.status === 'ACTIVE' && existing.certPem && existing.certFingerprint) {
+      const certNorm = this.pkiService.normalizeFingerprint(existing.certFingerprint);
+      if (!this.timingSafeEqualStr(normFp, certNorm)) {
+        return { status: 'REJECTED' as const };
+      }
+
+      const nowMs = Date.now();
+      if (existing.certDeliveredAt) {
+        const elapsed = nowMs - new Date(existing.certDeliveredAt).getTime();
+        if (elapsed > CERT_DELIVERY_WINDOW_MS) {
+          return { status: 'REJECTED' as const };
+        }
+      } else {
+        existing.certDeliveredAt = new Date(nowMs);
+        await existing.save();
+      }
+
+      await this.pkiService.ensurePkiBootstrapped();
+      return {
+        status: 'ACTIVE' as const,
+        certPem: existing.certPem,
+        caCertPem: this.pkiService.getCaCertPem(),
+        mqttUri: process.env.IOT_MQTT_PUBLIC_URI || 'mqtts://mqtt.abcpharmacy.store:8883',
+        config: {
+          v: Number(existing.configVersion ?? 1),
+          tempMin: Number(existing.tempMin ?? 15.0),
+          tempMax: Number(existing.tempMax ?? 30.0),
+          humMax: Number(existing.humMax ?? 70.0),
+          fireThreshold: Number(existing.fireThreshold ?? 50.0),
+        },
+      };
+    }
+
+    return { status: 'REJECTED' as const };
+  }
+
   // =========================================================================
-  // QUẢN TRỊ CẤP PHÁT THIẾT BỊ IOT DÀNH RIÊNG CHO ADMIN IT
+  // QUẢN TRỊ VÒNG ĐỜI THIẾT BỊ IOT DÀNH RIÊNG CHO ADMIN IT
   // =========================================================================
   async listDevices() {
-    const docs = await this.stationModel
-      .find()
-      .sort({ createdAt: -1 })
-      .lean()
-      .exec();
+    const docs = await this.stationModel.find().sort({ createdAt: -1 }).lean().exec();
     return docs.map((d) => this.toPublicStation(d));
   }
 
@@ -303,9 +579,7 @@ export class IotDeviceService {
     const targetType: 'WAREHOUSE' | 'BRANCH' =
       dto.targetType === 'BRANCH' ? 'BRANCH' : 'WAREHOUSE';
     const targetId =
-      targetType === 'WAREHOUSE'
-        ? 'CENTRAL_WH'
-        : String(dto.targetId || '').trim();
+      targetType === 'WAREHOUSE' ? 'CENTRAL_WH' : String(dto.targetId || '').trim();
 
     if (targetType === 'BRANCH' && !targetId) {
       throw new BadRequestException('Vui lòng chọn mã chi nhánh (targetId) cho thiết bị cơ sở');
@@ -328,9 +602,7 @@ export class IotDeviceService {
       throw new BadRequestException('Ngưỡng báo cháy (fireThreshold) phải lớn hơn tempMax và <= 100°C');
     }
 
-    const plainSecret = generateDeviceSecret();
-    const secretEncrypted = encryptDeviceSecret(plainSecret);
-    const secretKeyPrefix = buildSecretPrefix(plainSecret);
+    const enrollExpiresAt = new Date(Date.now() + ENROLL_WINDOW_MS);
 
     const created = await this.stationModel.create({
       deviceId,
@@ -344,22 +616,118 @@ export class IotDeviceService {
       tempMax,
       humMax,
       fireThreshold,
-      status: 'ACTIVE',
-      isActive: true,
-      secretEncrypted,
-      secretKeyPrefix,
+      status: 'AWAITING_ENROLL',
+      isActive: false,
+      online: false,
+      configVersion: 1,
+      enrollExpiresAt,
+      revokedCertSerials: [],
       provisionedBy: adminIdentifier,
     });
 
     this.invalidateCache(deviceId);
     this.logger.log(
-      `[IoT-Provision] Admin ${adminIdentifier} da cap phat ${deviceId} -> ${targetType}:${targetId} (fire>=${fireThreshold}C)`,
+      `[IoT-Provision] Admin ${adminIdentifier} mo cua so dang ky 15p cho ${deviceId} -> ${targetType}:${targetId}`,
     );
 
-    return {
-      device: this.toPublicStation(created),
-      deviceSecret: plainSecret, // Chỉ trả về 1 lần duy nhất khi cấp phát
-    };
+    return this.toPublicStation(created);
+  }
+
+  async reopenEnroll(deviceId: string, adminIdentifier: string) {
+    const existing = await this.stationModel.findOne({ deviceId }).exec();
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+    }
+
+    const extraRevoked: string[] = [];
+    if (existing.certSerial) {
+      const prevSerial = existing.certSerial.toUpperCase();
+      const currentList = Array.isArray(existing.revokedCertSerials)
+        ? existing.revokedCertSerials
+        : [];
+      if (!currentList.includes(prevSerial)) {
+        currentList.push(prevSerial);
+      }
+      existing.revokedCertSerials = currentList;
+      extraRevoked.push(prevSerial);
+
+      await this.markRevokedInRedis(deviceId);
+      this.commandPublisher?.publishRevokedNotice(
+        deviceId,
+        'Chứng chỉ cũ đã bị thu hồi để cấp phát lại (re-enroll)',
+      );
+    }
+
+    existing.status = 'AWAITING_ENROLL';
+    existing.isActive = false;
+    existing.online = false;
+    existing.enrollExpiresAt = new Date(Date.now() + ENROLL_WINDOW_MS);
+    existing.pendingCsrPem = undefined;
+    existing.pendingFingerprint = undefined;
+    existing.publicKeyPem = undefined;
+    existing.certPem = undefined;
+    existing.certSerial = undefined;
+    existing.certFingerprint = undefined;
+    existing.certExpiresAt = undefined;
+    existing.certDeliveredAt = undefined;
+
+    await existing.save();
+
+    if (extraRevoked.length > 0) {
+      await this.syncCrlFromDatabase(extraRevoked);
+    }
+
+    this.invalidateCache(deviceId);
+    await this.publishControlEvent('REOPEN', deviceId);
+
+    this.logger.warn(
+      `[IoT-PKI] Admin ${adminIdentifier} mo lai cua so dang ky 15p cho ${deviceId} (revoked=${extraRevoked.join(',') || 'none'})`,
+    );
+    return this.toPublicStation(existing);
+  }
+
+  async revokeDevice(deviceId: string, adminIdentifier: string) {
+    const existing = await this.stationModel.findOne({ deviceId }).exec();
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+    }
+
+    const extraRevoked: string[] = [];
+    if (existing.certSerial) {
+      const serial = existing.certSerial.toUpperCase();
+      const currentList = Array.isArray(existing.revokedCertSerials)
+        ? existing.revokedCertSerials
+        : [];
+      if (!currentList.includes(serial)) {
+        currentList.push(serial);
+      }
+      existing.revokedCertSerials = currentList;
+      extraRevoked.push(serial);
+    }
+
+    existing.status = 'REVOKED';
+    existing.isActive = false;
+    existing.online = false;
+    existing.pendingCsrPem = undefined;
+    existing.pendingFingerprint = undefined;
+    existing.enrollExpiresAt = undefined;
+
+    await existing.save();
+
+    await this.markRevokedInRedis(deviceId);
+    await this.syncCrlFromDatabase(extraRevoked);
+    this.invalidateCache(deviceId);
+    await this.publishControlEvent('REVOKE', deviceId);
+
+    this.commandPublisher?.publishRevokedNotice(
+      deviceId,
+      'Thiết bị đã bị Admin IT thu hồi chứng chỉ vĩnh viễn (CRL)',
+    );
+
+    this.logger.warn(
+      `[IoT-PKI] Admin ${adminIdentifier} da thu hoi vinh vien ${deviceId} (CRL serial=${extraRevoked.join(',') || 'none'})`,
+    );
+    return this.toPublicStation(existing);
   }
 
   async updateDevice(
@@ -373,7 +741,6 @@ export class IotDeviceService {
       tempMax?: number;
       humMax?: number;
       fireThreshold?: number;
-      status?: 'ACTIVE' | 'REVOKED';
     },
   ) {
     const existing = await this.stationModel.findOne({ deviceId }).exec();
@@ -385,7 +752,9 @@ export class IotDeviceService {
     const nextTargetId =
       nextTargetType === 'WAREHOUSE'
         ? 'CENTRAL_WH'
-        : (dto.targetId !== undefined ? dto.targetId.trim() : existing.targetId);
+        : dto.targetId !== undefined
+          ? dto.targetId.trim()
+          : existing.targetId;
 
     if (nextTargetType === 'BRANCH' && !nextTargetId) {
       throw new BadRequestException('Thiếu mã chi nhánh (targetId) khi gán cho cơ sở chi nhánh');
@@ -416,58 +785,225 @@ export class IotDeviceService {
     existing.tempMax = nextTempMax;
     existing.humMax = nextHumMax;
     existing.fireThreshold = nextFireThreshold;
-
-    if (dto.status !== undefined) {
-      existing.status = dto.status;
-      existing.isActive = dto.status === 'ACTIVE';
-    }
+    existing.configVersion = Number(existing.configVersion ?? 1) + 1;
 
     await existing.save();
     this.invalidateCache(deviceId);
+    await this.publishControlEvent('UPDATE', deviceId);
+
+    if (existing.status === 'ACTIVE') {
+      this.commandPublisher?.publishDeviceConfig(this.toVerifiedContext(existing));
+    }
+
     return this.toPublicStation(existing);
   }
 
-  async rotateSecret(deviceId: string, adminIdentifier: string) {
+  async triggerOta(
+    deviceId: string,
+    dto: { version: string; url: string; sha256: string; signature: string },
+    adminIdentifier: string,
+  ) {
     const existing = await this.stationModel.findOne({ deviceId }).exec();
     if (!existing) {
       throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
     }
+    if (existing.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        `Chỉ có thể gửi lệnh Signed OTA cho thiết bị đang hoạt động (ACTIVE). Trạng thái hiện tại: ${existing.status}`,
+      );
+    }
 
-    const plainSecret = generateDeviceSecret();
-    existing.secretEncrypted = encryptDeviceSecret(plainSecret);
-    existing.secretKeyPrefix = buildSecretPrefix(plainSecret);
+    const version = String(dto.version || '').trim();
+    if (!SEMVER_REGEX.test(version)) {
+      throw new BadRequestException('Phiên bản firmware (version) phải đúng định dạng SemVer (ví dụ: 5.0.1)');
+    }
+
+    const urlStr = String(dto.url || '').trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(urlStr);
+    } catch {
+      throw new BadRequestException('URL firmware không hợp lệ');
+    }
+    if (parsedUrl.protocol !== 'https:') {
+      throw new BadRequestException('Signed OTA bắt buộc sử dụng giao thức HTTPS');
+    }
+
+    const sha256 = String(dto.sha256 || '').trim().toLowerCase();
+    if (!SHA256_HEX_REGEX.test(sha256)) {
+      throw new BadRequestException('Mã băm sha256 phải gồm đúng 64 ký tự hex');
+    }
+
+    const signature = String(dto.signature || '').trim();
+    if (!signature || signature.length < 16 || !/^[A-Za-z0-9+/=]+$/.test(signature)) {
+      throw new BadRequestException('Chữ ký ECDSA OTA (signature Base64) không hợp lệ');
+    }
+
+    const otaTarget: IotOtaTarget = {
+      version,
+      url: urlStr,
+      sha256,
+      signature,
+      issuedAt: new Date(),
+    };
+
+    existing.otaTarget = otaTarget;
     await existing.save();
-
     this.invalidateCache(deviceId);
-    this.logger.warn(`[IoT-Provision] Admin ${adminIdentifier} da cap lai Device Secret cho ${deviceId}`);
+
+    this.commandPublisher?.publishOtaCommand(deviceId, otaTarget);
+    this.logger.log(
+      `[IoT-OTA] Admin ${adminIdentifier} da phat lenh Signed OTA v${version} toi ${deviceId}`,
+    );
 
     return {
       device: this.toPublicStation(existing),
-      deviceSecret: plainSecret, // Chỉ trả về 1 lần duy nhất
+      ota: otaTarget,
     };
   }
 
-  async setDeviceStatus(deviceId: string, status: 'ACTIVE' | 'REVOKED', adminIdentifier: string) {
-    const existing = await this.stationModel.findOne({ deviceId }).exec();
+  async deleteDevice(deviceId: string, adminIdentifier: string) {
+    const existing = await this.stationModel.findOne({ deviceId }).lean().exec();
     if (!existing) {
       throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
     }
-    existing.status = status;
-    existing.isActive = status === 'ACTIVE';
-    await existing.save();
+
+    const serialsToRevoke: string[] = [];
+    if (existing.certSerial) serialsToRevoke.push(existing.certSerial.toUpperCase());
+    if (Array.isArray(existing.revokedCertSerials)) {
+      serialsToRevoke.push(...existing.revokedCertSerials);
+    }
+
+    await this.markRevokedInRedis(deviceId);
+    this.commandPublisher?.publishRevokedNotice(deviceId, 'Thiết bị đã bị gỡ khỏi hệ thống');
+
+    await this.stationModel.deleteOne({ deviceId }).exec();
+
+    if (serialsToRevoke.length > 0) {
+      await this.syncCrlFromDatabase(serialsToRevoke);
+    }
 
     this.invalidateCache(deviceId);
-    this.logger.warn(`[IoT-Provision] Admin ${adminIdentifier} doi trang thai ${deviceId} -> ${status}`);
-    return this.toPublicStation(existing);
+    await this.publishControlEvent('DELETE', deviceId);
+
+    this.logger.warn(
+      `[IoT-Provision] Admin ${adminIdentifier} da thu hoi CRL & xoa thiet bi IoT ${deviceId}`,
+    );
+    return { deleted: true, deviceId };
   }
 
-  async deleteDevice(deviceId: string, adminIdentifier: string) {
-    const deleted = await this.stationModel.findOneAndDelete({ deviceId }).lean().exec();
-    if (!deleted) {
-      throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
+  // =========================================================================
+  // PHÂN QUYỀN & CÔ LẬP CƠ SỞ (SINGLE SOURCE OF TRUTH TẠI GATEWAY - FAIL-CLOSED)
+  // =========================================================================
+  private buildScopeFilter(userRole?: string, userBranchId?: string): Record<string, any> | null {
+    const role = String(userRole || '').toLowerCase().trim();
+    if (!role) return null;
+    if (role === 'admin' || role === 'director' || role === 'head_branch') {
+      return {};
     }
-    this.invalidateCache(deviceId);
-    this.logger.warn(`[IoT-Provision] Admin ${adminIdentifier} da xoa thiet bi IoT ${deviceId}`);
-    return { deleted: true, deviceId };
+    if (role === 'warehouse' || role === 'warehouse_manager' || role === 'warehouse_staff') {
+      return { targetType: 'WAREHOUSE' };
+    }
+    if (role === 'branch' || role === 'pharmacist') {
+      const cleanBranch = String(userBranchId || '').trim();
+      if (!cleanBranch) return null;
+      return { targetType: 'BRANCH', targetId: cleanBranch };
+    }
+    return null;
+  }
+
+  private isStationAllowedForUser(
+    station: any,
+    userRole?: string,
+    userBranchId?: string,
+  ): boolean {
+    const role = String(userRole || '').toLowerCase().trim();
+    if (!role) return false;
+    if (role === 'admin' || role === 'director' || role === 'head_branch') {
+      return true;
+    }
+    if (role === 'warehouse' || role === 'warehouse_manager' || role === 'warehouse_staff') {
+      return (station?.targetType || 'WAREHOUSE') === 'WAREHOUSE';
+    }
+    if (role === 'branch' || role === 'pharmacist') {
+      const cleanBranch = String(userBranchId || '').trim();
+      if (!cleanBranch) return false;
+      return (
+        station?.targetType === 'BRANCH' &&
+        String(station?.targetId || '').trim() === cleanBranch
+      );
+    }
+    return false;
+  }
+
+  async getAuthorizedStations(userRole?: string, userBranchId?: string) {
+    const scopeFilter = this.buildScopeFilter(userRole, userBranchId);
+    if (scopeFilter === null) {
+      return [];
+    }
+    const docs = await this.stationModel
+      .find(scopeFilter)
+      .sort({ createdAt: -1 })
+      .lean()
+      .exec();
+    return docs.map((d) => this.toPublicStation(d));
+  }
+
+  async resolveAuthorizedStation(
+    deviceId?: string,
+    userRole?: string,
+    userBranchId?: string,
+  ): Promise<{ forbidden?: boolean; station?: any; targetDeviceId?: string }> {
+    const scopeFilter = this.buildScopeFilter(userRole, userBranchId);
+    if (scopeFilter === null) {
+      return { forbidden: true };
+    }
+
+    const role = String(userRole || '').toLowerCase().trim();
+    const isGlobalRole = role === 'admin' || role === 'director' || role === 'head_branch';
+
+    if (deviceId && deviceId.trim().length > 0) {
+      const requestedId = deviceId.trim();
+      const doc = await this.stationModel.findOne({ deviceId: requestedId }).lean().exec();
+
+      if (doc && !this.isStationAllowedForUser(doc, userRole, userBranchId)) {
+        return { forbidden: true };
+      }
+      if (!doc && !isGlobalRole) {
+        return { forbidden: true };
+      }
+      return {
+        station: doc ? this.toPublicStation(doc) : null,
+        targetDeviceId: requestedId,
+      };
+    }
+
+    const latestActive = await this.stationModel
+      .findOne({ ...scopeFilter, status: 'ACTIVE' })
+      .sort({ lastSeenAt: -1, updatedAt: -1 })
+      .lean()
+      .exec();
+
+    if (latestActive?.deviceId) {
+      return {
+        station: this.toPublicStation(latestActive),
+        targetDeviceId: latestActive.deviceId,
+      };
+    }
+
+    const fallbackStation = await this.stationModel
+      .findOne(scopeFilter)
+      .sort({ lastSeenAt: -1, updatedAt: -1 })
+      .lean()
+      .exec();
+
+    if (fallbackStation?.deviceId) {
+      return {
+        station: this.toPublicStation(fallbackStation),
+        targetDeviceId: fallbackStation.deviceId,
+      };
+    }
+
+    return { station: null, targetDeviceId: undefined };
   }
 }

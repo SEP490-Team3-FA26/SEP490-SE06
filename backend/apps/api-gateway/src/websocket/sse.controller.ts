@@ -9,6 +9,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  UnauthorizedException,
   HttpException,
 } from '@nestjs/common';
 import { Request } from 'express';
@@ -40,29 +41,32 @@ export class SseController {
     @Req() req: Request,
   ): Observable<MessageEvent> {
     const authHeader = req.headers.authorization;
-    const token = queryToken || (authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null);
+    const token = (authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null) || queryToken;
 
-    let user = {
-      userId: 'anonymous',
-      email: 'anonymous@system',
-      role: 'guest',
-      branchId: undefined as string | undefined,
-      isBranchPIC: false,
+    if (!token) {
+      throw new UnauthorizedException('Yêu cầu JWT token hợp lệ để kết nối kênh SSE');
+    }
+
+    let user: {
+      userId: string;
+      email: string;
+      role: string;
+      branchId?: string;
+      isBranchPIC: boolean;
     };
 
-    if (token) {
-      try {
-        const decoded = this.jwtService.verify(token);
-        user = {
-          userId: decoded.sub || decoded._id || decoded.userId,
-          email: decoded.email || 'user',
-          role: decoded.role || 'guest',
-          branchId: decoded.branchId,
-          isBranchPIC: Boolean(decoded.isBranchPIC || decoded.isPIC),
-        };
-      } catch (err) {
-        this.logger.warn(`⚠️ [SSE] Invalid token: ${err.message}`);
-      }
+    try {
+      const decoded = this.jwtService.verify(token);
+      user = {
+        userId: decoded.sub || decoded._id || decoded.userId,
+        email: decoded.email || 'user',
+        role: decoded.role || 'guest',
+        branchId: decoded.branchId,
+        isBranchPIC: Boolean(decoded.isBranchPIC || decoded.isPIC),
+      };
+    } catch (err: any) {
+      this.logger.warn(`⚠️ [SSE] Invalid token: ${err?.message}`);
+      throw new UnauthorizedException('JWT token không hợp lệ hoặc đã hết hạn');
     }
 
     const clientStream = this.sseService.registerClient(user);

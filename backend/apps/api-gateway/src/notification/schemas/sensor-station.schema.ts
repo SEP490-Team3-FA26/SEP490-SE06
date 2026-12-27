@@ -3,6 +3,24 @@ import { Document } from 'mongoose';
 
 export type SensorStationDocument = SensorStation & Document;
 
+export type IotDeviceStatus =
+  | 'AWAITING_ENROLL'
+  | 'PENDING_APPROVAL'
+  | 'ACTIVE'
+  | 'REVOKED';
+
+export interface IotOtaTarget {
+  version: string;
+  url: string;
+  sha256: string;
+  signature: string;
+  issuedAt: Date;
+}
+
+/**
+ * Single Source of Truth cho toàn bộ trạm cảm biến IoT ESP32-S3 (Zero-Trust PKI X.509v3 mTLS).
+ * Lưu duy nhất tại API Gateway DB — không nhân bản sang inventory-service để triệt tiêu split-brain.
+ */
 @Schema({ timestamps: true, collection: 'sensor_stations' })
 export class SensorStation {
   @Prop({ type: String, required: true, unique: true, index: true })
@@ -32,17 +50,67 @@ export class SensorStation {
   @Prop({ type: Number, default: 50.0 })
   fireThreshold?: number;
 
-  @Prop({ type: String, default: 'ACTIVE', enum: ['ACTIVE', 'REVOKED'], index: true })
-  status?: 'ACTIVE' | 'REVOKED';
+  @Prop({
+    type: String,
+    default: 'AWAITING_ENROLL',
+    enum: ['AWAITING_ENROLL', 'PENDING_APPROVAL', 'ACTIVE', 'REVOKED'],
+    index: true,
+  })
+  status?: IotDeviceStatus;
 
-  @Prop({ type: Boolean, default: true })
+  @Prop({ type: Boolean, default: false })
   isActive?: boolean;
 
+  @Prop({ type: Date })
+  enrollExpiresAt?: Date;
+
   @Prop({ type: String, select: false })
-  secretEncrypted?: string;
+  pendingCsrPem?: string;
 
   @Prop({ type: String })
-  secretKeyPrefix?: string;
+  pendingFingerprint?: string;
+
+  @Prop({ type: String })
+  publicKeyPem?: string;
+
+  @Prop({ type: String, select: false })
+  certPem?: string;
+
+  @Prop({ type: String, index: true })
+  certSerial?: string;
+
+  @Prop({ type: String })
+  certFingerprint?: string;
+
+  @Prop({ type: Date })
+  certExpiresAt?: Date;
+
+  @Prop({ type: Date })
+  certDeliveredAt?: Date;
+
+  @Prop({ type: [String], default: [] })
+  revokedCertSerials?: string[];
+
+  @Prop({ type: Number, default: 1 })
+  configVersion?: number;
+
+  @Prop({ type: String })
+  fwVersion?: string;
+
+  @Prop({ type: Boolean, default: false })
+  online?: boolean;
+
+  @Prop({
+    type: {
+      version: { type: String },
+      url: { type: String },
+      sha256: { type: String },
+      signature: { type: String },
+      issuedAt: { type: Date },
+    },
+    _id: false,
+  })
+  otaTarget?: IotOtaTarget;
 
   @Prop({ type: String })
   provisionedBy?: string;

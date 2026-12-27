@@ -84,7 +84,7 @@ export class AppWebsocketGateway
           );
         }
 
-        if (role === "warehouse") {
+        if (role === "warehouse" || role === "warehouse_manager" || role === "warehouse_staff") {
           client.join("warehouse");
           this.logger.log(
             `📦 Warehouse connected: ${email} (${client.id}) → joined room 'warehouse'`,
@@ -126,7 +126,8 @@ export class AppWebsocketGateway
           `✅ Client ${email} joined ${rooms.length} rooms: ${rooms.join(", ")}`,
         );
       } else {
-        this.logger.warn(`⚠️  Client connected without token: ${client.id}`);
+        this.logger.warn(`⚠️  Client connected without token -> disconnecting: ${client.id}`);
+        client.disconnect(true);
       }
     } catch (error) {
       this.logger.error(`❌ Connection error: ${error.message}`);

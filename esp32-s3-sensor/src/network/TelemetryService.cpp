@@ -1,108 +1,60 @@
 #include "TelemetryService.h"
-#include "RootCA.h"
 #include <WiFi.h>
 #include <time.h>
-#include <sys/time.h>
 #include <sys/stat.h>
-#include <esp_system.h>
-#include <mbedtls/md.h>
-#include <mbedtls/sha1.h>
-#include <mbedtls/base64.h>
+#include <esp_ota_ops.h>
+#include <cJSON.h>
 
-// Tinh Sec-WebSocket-Accept chuan RFC 6455: Base64(SHA1(wsKey + GUID))
-static String computeExpectedWsAccept(const String &wsKey) {
-    String combined = wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    uint8_t sha1Out[20];
-    mbedtls_sha1(reinterpret_cast<const unsigned char *>(combined.c_str()), combined.length(), sha1Out);
-    unsigned char b64Out[36];
-    size_t olen = 0;
-    mbedtls_base64_encode(b64Out, sizeof(b64Out), &olen, sha1Out, sizeof(sha1Out));
-    b64Out[olen] = '\0';
-    return String(reinterpret_cast<const char *>(b64Out));
-}
+static constexpr EventBits_t MQTT_BIT_CONNECTED = BIT0;
+static constexpr EventBits_t MQTT_BIT_PUBLISHED = BIT1;
+static constexpr EventBits_t MQTT_BIT_ERROR     = BIT2;
 
-// Sinh chuoi hex ngau nhien tu bo sinh so ngau nhien phan cung (TRNG) cua ESP32-S3
-static String generateRandomHex(size_t numBytes) {
-    uint8_t buf[32];
-    if (numBytes > sizeof(buf)) numBytes = sizeof(buf);
-    esp_fill_random(buf, numBytes);
-    char hex[65];
-    for (size_t i = 0; i < numBytes; i++) {
-        snprintf(hex + i * 2, 3, "%02x", buf[i]);
-    }
-    hex[numBytes * 2] = '\0';
-    return String(hex);
-}
+struct TelemetryFsGuard {
+    TelemetryFsGuard() { StorageManager::lockFs(); }
+    ~TelemetryFsGuard() { StorageManager::unlockFs(); }
+};
 
-// Sinh Sec-WebSocket-Key 16 byte ngau nhien Base64 chuan RFC 6455
-static String generateRandomWsKey() {
-    uint8_t rnd[16];
-    esp_fill_random(rnd, sizeof(rnd));
-    unsigned char out[32];
-    size_t olen = 0;
-    mbedtls_base64_encode(out, sizeof(out), &olen, rnd, sizeof(rnd));
-    out[olen] = '\0';
-    return String(reinterpret_cast<const char *>(out));
-}
-
-// Tinh chu ky HMAC-SHA256 hex lowercase bang mbedTLS (khong can thu vien ngoai)
-static String computeHmacSha256Hex(const String &secret, const String &message) {
-    uint8_t hmac[32];
-    const mbedtls_md_info_t *mdInfo = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    mbedtls_md_hmac(
-        mdInfo,
-        reinterpret_cast<const unsigned char *>(secret.c_str()),
-        secret.length(),
-        reinterpret_cast<const unsigned char *>(message.c_str()),
-        message.length(),
-        hmac
-    );
-    char hex[65];
-    for (int i = 0; i < 32; i++) {
-        snprintf(hex + i * 2, 3, "%02x", hmac[i]);
-    }
-    hex[64] = '\0';
-    return String(hex);
-}
-
-// Ham phu tro tach URL dang http:// hoac https:// thanh host, port, path, isHttps
-static bool parseBackendUrl(const String &url, String &host, uint16_t &port, String &path, bool &isHttps) {
-    String rest;
-    if (url.startsWith("https://")) {
-        isHttps = true;
-        rest = url.substring(8);
-        port = 443;
-    } else if (url.startsWith("http://")) {
-        isHttps = false;
-        rest = url.substring(7);
-        port = 80;
-    } else {
-        return false;
-    }
-
-    int slashIdx = rest.indexOf('/');
-    String hostPort = (slashIdx >= 0) ? rest.substring(0, slashIdx) : rest;
-    path = (slashIdx >= 0) ? rest.substring(slashIdx) : "/";
-
-    int colonIdx = hostPort.indexOf(':');
-    if (colonIdx >= 0) {
-        host = hostPort.substring(0, colonIdx);
-        port = (uint16_t)hostPort.substring(colonIdx + 1).toInt();
-    } else {
-        host = hostPort;
-    }
-    return (host.length() > 0 && port > 0);
-}
-
-TelemetryService::TelemetryService(WiFiService &wifiService, StorageManager &storage)
-    : wifiService(wifiService), storage(storage), packetSeq(0), cachedDeviceId(""),
-      littleFsMounted(false), activeClient(nullptr), cachedBackendUrl(""), cachedDeviceSecret(""),
-      lastConfigCheckMs(0), lastAuthErrorLogMs(0),
-      telemetryQueue(nullptr), telemetryTaskHandle(nullptr),
-      psramBuffer(nullptr), psramCount(0), psramAvailable(false) {}
+TelemetryService::TelemetryService(WiFiService &wifiService,
+                                   StorageManager &storage,
+                                   BleProvisioningService &bleProv,
+                                   SensorSettings &sharedSettings)
+    : wifiService(wifiService),
+      storage(storage),
+      bleProv(bleProv),
+      sharedSettings(sharedSettings),
+      packetSeq(0),
+      cachedDeviceId(""),
+      littleFsMounted(false),
+      enrolledMode(false),
+      mqttConnected(false),
+      revokedState(false),
+      stopMqttRequested(false),
+      otaRollbackConfirmed(false),
+      rtcSynced(false),
+      mqttClient(nullptr),
+      activeMqttUri(""),
+      activeCaCertPem(""),
+      activeClientCertPem(""),
+      activeClientKeyPem(""),
+      activeDeviceId(""),
+      topicTelemetry(""),
+      topicStatus(""),
+      topicCmd(""),
+      lwtMessage("{\"online\":false,\"reason\":\"lwt_disconnect\"}"),
+      cmdRxBuffer(""),
+      pendingOtaFlag(false),
+      mqttEventGroup(nullptr),
+      lastPubAckMsgId(-1),
+      settingsMutex(nullptr),
+      otaMutex(nullptr),
+      telemetryQueue(nullptr),
+      telemetryTaskHandle(nullptr),
+      psramBuffer(nullptr),
+      psramCount(0),
+      psramAvailable(false) {}
 
 TelemetryService::~TelemetryService() {
-    this->closeStream();
+    this->stopAndDestroyMqttClient();
     if (this->telemetryTaskHandle != nullptr) {
         vTaskDelete(this->telemetryTaskHandle);
         this->telemetryTaskHandle = nullptr;
@@ -115,89 +67,598 @@ TelemetryService::~TelemetryService() {
         free(this->psramBuffer);
         this->psramBuffer = nullptr;
     }
+    if (this->mqttEventGroup != nullptr) {
+        vEventGroupDelete(this->mqttEventGroup);
+        this->mqttEventGroup = nullptr;
+    }
+    if (this->settingsMutex != nullptr) {
+        vSemaphoreDelete(this->settingsMutex);
+        this->settingsMutex = nullptr;
+    }
+    if (this->otaMutex != nullptr) {
+        vSemaphoreDelete(this->otaMutex);
+        this->otaMutex = nullptr;
+    }
 }
 
-void TelemetryService::init() {
-    // 1. Khoi tao LittleFS Flash
-    this->littleFsMounted = LittleFS.begin(false);
+void TelemetryService::init(bool alreadyEnrolled) {
+    this->enrolledMode = alreadyEnrolled;
+    this->cachedDeviceId = this->wifiService.getDeviceId();
+    this->activeDeviceId = this->cachedDeviceId;
+    this->topicTelemetry = "abcpharmacy/devices/" + this->activeDeviceId + "/telemetry";
+    this->topicStatus    = "abcpharmacy/devices/" + this->activeDeviceId + "/status";
+    this->topicCmd       = "abcpharmacy/devices/" + this->activeDeviceId + "/cmd";
+
+    if (!this->settingsMutex) this->settingsMutex = xSemaphoreCreateMutex();
+    if (!this->otaMutex) this->otaMutex = xSemaphoreCreateMutex();
+    if (!this->mqttEventGroup) this->mqttEventGroup = xEventGroupCreate();
+
+    // 1. Mount LittleFS tren phan vung 'littlefs' va khoi phuc packetSeq tu ban ghi cuoi trong backlog (chong lech seq sau reboot)
+    this->littleFsMounted = LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL);
     if (this->littleFsMounted) {
         size_t count = this->getFlashBacklogCount();
         if (count > 0) {
-            Serial.printf("[Telemetry-Flash] Tim thay %u ban ghi offline ton dong tren Flash tu truoc!\n", (unsigned int)count);
-        } else {
-            Serial.println("[Telemetry-Flash] LittleFS san sang (Chua co ban ghi offline nao).");
+            TelemetryFsGuard fsGuard;
+            File f = LittleFS.open(OFFLINE_FILE, "rb");
+            if (f) {
+                size_t totalRecords = f.size() / sizeof(TelemetryRecord);
+                if (totalRecords > 0 && f.seek((totalRecords - 1) * sizeof(TelemetryRecord), SeekSet)) {
+                    TelemetryRecord lastRec;
+                    if (f.read(reinterpret_cast<uint8_t *>(&lastRec), sizeof(TelemetryRecord)) == sizeof(TelemetryRecord)) {
+                        this->packetSeq = lastRec.seq;
+                    }
+                }
+                f.close();
+            }
         }
+        Serial.printf("[Telemetry-Flash] LittleFS san sang (Backlog offline: %u ban ghi, packetSeq=%u).\n",
+                      (unsigned int)count, (unsigned int)this->packetSeq);
     } else {
-        Serial.println("[Telemetry-Flash] LOI: LittleFS chua duoc mount!");
+        Serial.println("[Telemetry-Flash] CANH BAO: LittleFS chua duoc mount!");
     }
 
-    // 2. Doc truoc Backend URL va Device Secret (HMAC Key) luu vao RAM Cache
-    String dummySSID, dummyPass, dummyUser;
-    bool dummyIsEnt = false;
-    this->storage.loadCredentials(dummySSID, dummyPass, dummyUser, dummyIsEnt, this->cachedBackendUrl);
-    this->cachedDeviceSecret = this->storage.loadDeviceSecret();
-    this->lastConfigCheckMs = millis();
-
-    // Cau hinh Root CA that cho TLS (tuyet doi khong dung setInsecure())
-    this->secureClient.setCACert(ROOT_CA_BUNDLE);
-    Serial.printf("[Telemetry-SEC] Device ID: %s | Device Secret: %s | TLS CA Verify: ENABLED\n",
-                  this->getDeviceId().c_str(),
-                  this->cachedDeviceSecret.length() >= 16 ? "CONFIGURED" : "CHUA CAU HINH");
-
-    // 3. Cap phat bo dem PSRAM/RAM de chong mon Flash LittleFS
+    // 2. Cap phat PSRAM Circular Buffer chong mon Flash
 #if defined(BOARD_HAS_PSRAM)
     if (psramFound()) {
-        this->psramBuffer = (TelemetryRecord *)ps_malloc(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY);
+        this->psramBuffer = static_cast<TelemetryRecord *>(
+            ps_malloc(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY));
         if (this->psramBuffer) {
             this->psramAvailable = true;
-            Serial.printf("[Telemetry-PSRAM] Da cap phat Circular Buffer %u mau (%u bytes) tren PSRAM chong mon Flash!\n",
+            Serial.printf("[Telemetry-PSRAM] Da cap phat Circular Buffer %u mau (%u bytes) tren PSRAM.\n",
                           (unsigned int)PSRAM_BUFFER_CAPACITY,
                           (unsigned int)(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY));
         }
     }
 #endif
     if (!this->psramBuffer) {
-        this->psramBuffer = (TelemetryRecord *)malloc(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY);
+        this->psramBuffer = static_cast<TelemetryRecord *>(
+            malloc(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY));
         if (this->psramBuffer) {
-            Serial.printf("[Telemetry-RAM] Da cap phat bo dem SRAM %u mau (%u bytes) cho Telemetry.\n",
+            Serial.printf("[Telemetry-RAM] Da cap phat bo dem SRAM %u mau (%u bytes).\n",
                           (unsigned int)PSRAM_BUFFER_CAPACITY,
                           (unsigned int)(sizeof(TelemetryRecord) * PSRAM_BUFFER_CAPACITY));
-        } else {
-            Serial.println("[Telemetry] CANH BAO: Khong the cap phat bo dem RAM/PSRAM!");
         }
     }
     this->psramCount = 0;
 
-    // 4. Khoi tao FreeRTOS Queue va Task doc lap tren Core 0 (Stack 12288B an toan cho mbedTLS + Batch JSON)
+    Serial.printf("[Telemetry-SEC] Device ID: %s | Firmware: %s | Mode: %s\n",
+                  this->activeDeviceId.c_str(),
+                  FIRMWARE_VERSION,
+                  alreadyEnrolled ? "ENROLLED (MQTTS mTLS)" : "UNPROVISIONED (BLE -> CSR Enrollment)");
+
+    // 3. Khoi tao FreeRTOS Queue & Task tren Core 0 (Stack 16384B an toan cho mbedTLS ECDSA + CSR + HTTPS + OTA)
     this->telemetryQueue = xQueueCreate(16, sizeof(TelemetryPayload));
     if (this->telemetryQueue) {
-        BaseType_t taskCreated = xTaskCreatePinnedToCore(
+        BaseType_t ok = xTaskCreatePinnedToCore(
             TelemetryService::telemetryTaskStatic,
-            "TelemetryTask",
-            12288,
+            "IoTSecNetTask",
+            16384,
             this,
-            1,
+            2,
             &this->telemetryTaskHandle,
-            0 // Ghim doc lap tren Core 0 cung voi Wi-Fi stack
+            0
         );
-        if (taskCreated == pdPASS) {
-            Serial.println("[Telemetry-RTOS] Task Telemetry da khoi tao va ghim vao Core 0 (Stack: 12288B, Priority: 1).");
+        if (ok == pdPASS) {
+            Serial.println("[Telemetry-RTOS] IoTSecNetTask khoi tao tren Core 0 (Stack: 16384B).");
         } else {
-            Serial.println("[Telemetry-RTOS] LOI: Khong the tao TelemetryTask!");
+            Serial.println("[Telemetry-RTOS] LOI: Khong the tao IoTSecNetTask!");
         }
-    } else {
-        Serial.println("[Telemetry-RTOS] LOI: Khong the tao Telemetry Queue!");
     }
 }
 
 void TelemetryService::telemetryTaskStatic(void *pvParameters) {
-    TelemetryService *service = static_cast<TelemetryService *>(pvParameters);
-    service->telemetryTaskLoop();
+    TelemetryService *svc = static_cast<TelemetryService *>(pvParameters);
+    svc->telemetryTaskLoop();
+}
+
+void TelemetryService::mqttEventHandlerStatic(void *handler_args,
+                                              esp_event_base_t base,
+                                              int32_t event_id,
+                                              void *event_data) {
+    (void)base;
+    (void)event_id;
+    TelemetryService *svc = static_cast<TelemetryService *>(handler_args);
+    if (svc != nullptr && event_data != nullptr) {
+        svc->handleMqttEvent(static_cast<esp_mqtt_event_handle_t>(event_data));
+    }
+}
+
+void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
+    switch (event->event_id) {
+        case MQTT_EVENT_CONNECTED: {
+            this->mqttConnected = true;
+            if (this->mqttEventGroup) {
+                xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
+            }
+            Serial.printf("[MQTTS-mTLS] KET NOI THANH CONG toi %s (Device: %s)!\n",
+                          this->activeMqttUri.c_str(), this->activeDeviceId.c_str());
+
+            // Xac nhan firmware boot on dinh voi bootloader (huy bo co che OTA rollback)
+            if (!this->otaRollbackConfirmed) {
+                esp_err_t otaErr = esp_ota_mark_app_valid_cancel_rollback();
+                if (otaErr == ESP_OK) {
+                    Serial.println("[OTA-ROLLBACK] Da xac nhan app hop le (esp_ota_mark_app_valid_cancel_rollback OK).");
+                }
+                this->otaRollbackConfirmed = true;
+            }
+
+            // Dang ky kenh lenh dieu khien 2 chieu (config / ota / revoked)
+            int subId = esp_mqtt_client_subscribe(this->mqttClient, this->topicCmd.c_str(), 1);
+            Serial.printf("[MQTTS-mTLS] Subscribed '%s' (QoS 1, msg_id=%d)\n",
+                          this->topicCmd.c_str(), subId);
+
+            // Publish trang thai online (retain = 1)
+            char statusJson[160];
+            snprintf(statusJson, sizeof(statusJson),
+                     "{\"online\":true,\"fw_version\":\"%s\",\"ip\":\"%s\"}",
+                     FIRMWARE_VERSION, WiFi.localIP().toString().c_str());
+            esp_mqtt_client_publish(this->mqttClient, this->topicStatus.c_str(),
+                                    statusJson, strlen(statusJson), 1, 1);
+            break;
+        }
+
+        case MQTT_EVENT_DISCONNECTED:
+            this->mqttConnected = false;
+            if (this->mqttEventGroup) {
+                xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED);
+            }
+            Serial.println("[MQTTS-mTLS] Da ngat ket noi khoi broker.");
+            break;
+
+        case MQTT_EVENT_PUBLISHED:
+            this->lastPubAckMsgId = event->msg_id;
+            if (this->mqttEventGroup) {
+                xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED);
+            }
+            break;
+
+        case MQTT_EVENT_DATA: {
+            static constexpr size_t MAX_CMD_BYTES = 4096;
+            if (event->current_data_offset == 0) {
+                this->cmdRxBuffer = "";
+                if (event->total_data_len > 0 && static_cast<size_t>(event->total_data_len) <= MAX_CMD_BYTES) {
+                    this->cmdRxBuffer.reserve(static_cast<size_t>(event->total_data_len) + 1);
+                }
+            }
+
+            if (event->data != nullptr && event->data_len > 0) {
+                if (this->cmdRxBuffer.length() + static_cast<size_t>(event->data_len) <= MAX_CMD_BYTES) {
+                    for (int i = 0; i < event->data_len; i++) {
+                        this->cmdRxBuffer += event->data[i];
+                    }
+                } else {
+                    Serial.println("[MQTT-CMD] CANH BAO: Payload cmd vuot qua 4KB -> Bo qua!");
+                    this->cmdRxBuffer = "";
+                    break;
+                }
+            }
+
+            if (event->current_data_offset + event->data_len >= event->total_data_len &&
+                this->cmdRxBuffer.length() > 0) {
+                String completedPayload = this->cmdRxBuffer;
+                this->cmdRxBuffer = "";
+                this->handleCommandPayload(completedPayload);
+            }
+            break;
+        }
+
+        case MQTT_EVENT_ERROR:
+            if (this->mqttEventGroup) {
+                xEventGroupSetBits(this->mqttEventGroup, MQTT_BIT_ERROR);
+            }
+            if (event->error_handle) {
+                Serial.printf("[MQTTS-mTLS] LOI MQTT (type=%d, tls_err=0x%x, stack_err=0x%x, cert_flags=0x%x, rc=%d)\n",
+                              (int)event->error_handle->error_type,
+                              (unsigned int)event->error_handle->esp_tls_last_esp_err,
+                              (unsigned int)event->error_handle->esp_tls_stack_err,
+                              (unsigned int)event->error_handle->esp_tls_cert_verify_flags,
+                              (int)event->error_handle->connect_return_code);
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+void TelemetryService::handleCommandPayload(const String &jsonPayload) {
+    cJSON *root = cJSON_Parse(jsonPayload.c_str());
+    if (!root) {
+        Serial.println("[MQTT-CMD] LOI: Khong parse duoc JSON lenh cmd!");
+        return;
+    }
+
+    const cJSON *typeItem = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (!cJSON_IsString(typeItem)) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    const char *cmdType = typeItem->valuestring;
+
+    if (strcmp(cmdType, "config") == 0) {
+        const cJSON *vItem    = cJSON_GetObjectItemCaseSensitive(root, "v");
+        const cJSON *tMinItem = cJSON_GetObjectItemCaseSensitive(root, "tempMin");
+        const cJSON *tMaxItem = cJSON_GetObjectItemCaseSensitive(root, "tempMax");
+        const cJSON *hMaxItem = cJSON_GetObjectItemCaseSensitive(root, "humMax");
+        const cJSON *fireItem = cJSON_GetObjectItemCaseSensitive(root, "fireThreshold");
+
+        if (cJSON_IsNumber(vItem)) {
+            uint32_t newVer = static_cast<uint32_t>(vItem->valuedouble);
+            SensorSettings updated = this->getSettingsSnapshot();
+
+            bool changed = (newVer != updated.configVersion);
+            if (cJSON_IsNumber(tMinItem)) {
+                float val = static_cast<float>(tMinItem->valuedouble);
+                if (val >= -40.0f && val <= 125.0f) updated.tempMin = val;
+            }
+            if (cJSON_IsNumber(tMaxItem)) {
+                float val = static_cast<float>(tMaxItem->valuedouble);
+                if (val >= -40.0f && val <= 125.0f) updated.tempMax = val;
+            }
+            if (cJSON_IsNumber(hMaxItem)) {
+                float val = static_cast<float>(hMaxItem->valuedouble);
+                if (val >= 10.0f && val <= 100.0f) updated.humMax = val;
+            }
+            if (cJSON_IsNumber(fireItem)) {
+                float val = static_cast<float>(fireItem->valuedouble);
+                if (val >= 20.0f && val <= 125.0f) updated.fireThreshold = val;
+            }
+
+            if (changed) {
+                updated.configVersion = newVer;
+                if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+                this->sharedSettings = updated;
+                if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+
+                this->storage.saveSensorSettings(updated);
+                Serial.printf("[MQTT-CMD] Dong bo cau hinh v%u thanh cong (tempMin=%.1f, tempMax=%.1f, humMax=%.1f, fire=%.1f) -> Da luu NVS!\n",
+                              (unsigned int)updated.configVersion,
+                              updated.tempMin, updated.tempMax, updated.humMax, updated.fireThreshold);
+            }
+        }
+    } else if (strcmp(cmdType, "ota") == 0) {
+        const cJSON *verItem = cJSON_GetObjectItemCaseSensitive(root, "version");
+        const cJSON *urlItem = cJSON_GetObjectItemCaseSensitive(root, "url");
+        const cJSON *shaItem = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+        const cJSON *sigItem = cJSON_GetObjectItemCaseSensitive(root, "signature");
+
+        if (cJSON_IsString(verItem) && cJSON_IsString(urlItem) &&
+            cJSON_IsString(shaItem) && cJSON_IsString(sigItem)) {
+            if (this->otaMutex) xSemaphoreTake(this->otaMutex, portMAX_DELAY);
+            this->pendingOtaJob.version = String(verItem->valuestring);
+            this->pendingOtaJob.url = String(urlItem->valuestring);
+            this->pendingOtaJob.sha256Hex = String(shaItem->valuestring);
+            this->pendingOtaJob.signatureBase64 = String(sigItem->valuestring);
+            this->pendingOtaFlag = true;
+            if (this->otaMutex) xSemaphoreGive(this->otaMutex);
+            Serial.printf("[MQTT-CMD] Da tiep nhan lenh Signed OTA phien ban %s -> Chuyen sang SignedOtaService!\n",
+                          verItem->valuestring);
+        } else {
+            Serial.println("[MQTT-CMD] Bo qua lenh OTA thieu truong bat buoc (version/url/sha256/signature)!");
+        }
+    } else if (strcmp(cmdType, "revoked") == 0) {
+        const cJSON *reasonItem = cJSON_GetObjectItemCaseSensitive(root, "reason");
+        const char *reason = cJSON_IsString(reasonItem) ? reasonItem->valuestring : "certificate_revoked";
+        Serial.println("==================================================================");
+        Serial.printf("[MQTT-SEC] THIET BI DA BI THU HOI CHUNG CHI (REVOKED): %s\n", reason);
+        Serial.println("[MQTT-SEC] Ngung ket noi MQTT (khong spam reconnect). Giu nut BOOT 5s de Factory Reset & Enroll lai!");
+        Serial.println("==================================================================");
+        this->revokedState = true;
+        this->stopMqttRequested = true; // Dung client tu TelemetryTask (khong goi stop trong event callback!)
+    }
+
+    cJSON_Delete(root);
+}
+
+bool TelemetryService::startMqttClient(const String &mqttUri,
+                                       const String &caCertPem,
+                                       const String &clientCertPem,
+                                       const String &clientKeyPem) {
+    if (!StorageManager::isAllowedMqttsUrl(mqttUri) ||
+        caCertPem.length() < 200 ||
+        clientCertPem.length() < 200 ||
+        clientKeyPem.length() < 100) {
+        Serial.println("[MQTTS-mTLS] LOI: Thong so chung chi mTLS hoac URI mqtts:// khong hop le!");
+        return false;
+    }
+
+    this->stopAndDestroyMqttClient();
+
+    // Sao chep vao thanh vien on dinh trong suot vong doi esp_mqtt_client
+    this->activeMqttUri = mqttUri;
+    this->activeCaCertPem = caCertPem;
+    this->activeClientCertPem = clientCertPem;
+    this->activeClientKeyPem = clientKeyPem;
+
+    if (this->mqttEventGroup) {
+        xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED | MQTT_BIT_PUBLISHED | MQTT_BIT_ERROR);
+    }
+
+    esp_mqtt_client_config_t cfg = {};
+    cfg.uri = this->activeMqttUri.c_str();
+    cfg.client_id = this->activeDeviceId.c_str();
+    cfg.cert_pem = this->activeCaCertPem.c_str();
+    cfg.client_cert_pem = this->activeClientCertPem.c_str();
+    cfg.client_key_pem = this->activeClientKeyPem.c_str();
+    cfg.lwt_topic = this->topicStatus.c_str();
+    cfg.lwt_msg = this->lwtMessage.c_str();
+    cfg.lwt_msg_len = this->lwtMessage.length();
+    cfg.lwt_qos = 1;
+    cfg.lwt_retain = 1;
+    cfg.keepalive = 30;
+    cfg.buffer_size = 4096;
+    cfg.out_buffer_size = 8192;
+    cfg.task_stack = 8192;
+    cfg.reconnect_timeout_ms = 5000;
+    cfg.network_timeout_ms = 10000;
+    cfg.skip_cert_common_name_check = false;
+    cfg.disable_auto_reconnect = false;
+    cfg.protocol_ver = MQTT_PROTOCOL_V_3_1_1;
+
+    this->mqttClient = esp_mqtt_client_init(&cfg);
+    if (!this->mqttClient) {
+        Serial.println("[MQTTS-mTLS] LOI: esp_mqtt_client_init that bai!");
+        return false;
+    }
+
+    esp_mqtt_client_register_event(this->mqttClient, MQTT_EVENT_ANY,
+                                   TelemetryService::mqttEventHandlerStatic, this);
+
+    esp_err_t err = esp_mqtt_client_start(this->mqttClient);
+    if (err != ESP_OK) {
+        Serial.printf("[MQTTS-mTLS] LOI: esp_mqtt_client_start tra ve %s\n", esp_err_to_name(err));
+        esp_mqtt_client_destroy(this->mqttClient);
+        this->mqttClient = nullptr;
+        return false;
+    }
+
+    Serial.printf("[MQTTS-mTLS] Dang khoi tao ket noi mTLS toi %s...\n", this->activeMqttUri.c_str());
+    return true;
+}
+
+void TelemetryService::stopAndDestroyMqttClient() {
+    this->mqttConnected = false;
+    if (this->mqttClient != nullptr) {
+        esp_mqtt_client_stop(this->mqttClient);
+        esp_mqtt_client_destroy(this->mqttClient);
+        this->mqttClient = nullptr;
+    }
+    if (this->mqttEventGroup) {
+        xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED | MQTT_BIT_PUBLISHED | MQTT_BIT_ERROR);
+    }
+}
+
+bool TelemetryService::waitForMqttConnected(uint32_t timeoutMs) {
+    if (!this->mqttEventGroup) return false;
+    EventBits_t bits = xEventGroupWaitBits(
+        this->mqttEventGroup,
+        MQTT_BIT_CONNECTED,
+        pdFALSE,
+        pdTRUE,
+        pdMS_TO_TICKS(timeoutMs)
+    );
+    return (bits & MQTT_BIT_CONNECTED) != 0;
+}
+
+void TelemetryService::runEnrollmentStep() {
+    static uint32_t lastActionMs = 0;
+    static uint32_t lastBannerMs = 0;
+    static uint32_t backoffUntilMs = 0;
+    static bool wifiAdopted = false;
+
+    if (backoffUntilMs != 0 && static_cast<int32_t>(millis() - backoffUntilMs) < 0) {
+        return;
+    }
+    backoffUntilMs = 0;
+
+    // 1. Cho BLE Provisioning hoan tat ket noi Wi-Fi
+    if (!wifiAdopted) {
+        if (!this->bleProv.isWifiProvisioned()) {
+            return;
+        }
+        String provSsid = this->bleProv.getProvisionedSsid();
+        String provPass = this->bleProv.getProvisionedPassword();
+        this->wifiService.adoptProvisionedConnection(provSsid, provPass);
+        wifiAdopted = true;
+        lastActionMs = 0;
+    }
+
+    if (!this->wifiService.isConnected()) {
+        return;
+    }
+
+    // 2. Dong bo RTC qua HTTPS HEAD /health Date header truoc khi tao/xac thuc TLS Cert
+    if (!this->rtcSynced) {
+        if (millis() - lastActionMs < 3000 && lastActionMs != 0) return;
+        lastActionMs = millis();
+        if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+            this->rtcSynced = true;
+            lastActionMs = 0;
+        } else {
+            return;
+        }
+    }
+
+    // 3. Sinh cap khoa ECDSA P-256 + PKCS#10 CSR + SPKI Fingerprint trong RAM
+    if (!this->pkiEnroll.hasKeypair()) {
+        if (!this->pkiEnroll.generateKeypairAndCsr(this->activeDeviceId)) {
+            lastActionMs = millis();
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            return;
+        }
+        lastBannerMs = millis();
+        lastActionMs = 0;
+    }
+
+    // 4. Gui POST /api/sensor/enroll/request (thu lai moi 10s neu Admin chua mo cua so 15 phut)
+    if (!this->pkiEnroll.isRequestSubmitted()) {
+        if (lastActionMs != 0 && (millis() - lastActionMs < 10000)) return;
+        lastActionMs = millis();
+        if (!this->pkiEnroll.submitEnrollmentRequest(this->activeDeviceId)) {
+            Serial.println("[PKI-ENROLL] Se tu dong thu gui lai CSR sau 10 giay (hay tao thiet bi / mo cua so tren Admin IT)...");
+            return;
+        }
+        lastActionMs = millis();
+        return;
+    }
+
+    // 5. Poll GET /api/sensor/enroll/status moi 5 giay cho den khi Admin IT bam Duyet
+    if (millis() - lastActionMs < ENROLL_POLL_INTERVAL_MS) {
+        return;
+    }
+    lastActionMs = millis();
+
+    EnrollmentBundle bundle;
+    EnrollPollStatus pollSt = this->pkiEnroll.pollEnrollmentStatus(this->activeDeviceId, bundle);
+    if (pollSt == ENROLL_POLL_PENDING) {
+        if (millis() - lastBannerMs >= 30000) {
+            lastBannerMs = millis();
+            this->pkiEnroll.printFingerprintBanner(this->activeDeviceId);
+        }
+        return;
+    }
+
+    if (pollSt == ENROLL_POLL_REJECTED) {
+        Serial.println("[PKI-ENROLL] CSR bi tu choi -> Xoa khoa tam RAM, cho 15 giay truoc khi thu lai...");
+        this->pkiEnroll.clearRamSecrets();
+        backoffUntilMs = millis() + 15000;
+        lastActionMs = 0;
+        return;
+    }
+
+    if (pollSt == ENROLL_POLL_APPROVED) {
+        // Gan thong tin Wi-Fi tu BLE Provisioning (van dang o tren RAM)
+        bundle.wifiSsid = this->wifiService.getSSID();
+        bundle.wifiPass = this->wifiService.getPassword();
+
+        // A6 RULE: Chi ghi Wi-Fi + Private Key + Cert + Root CA vao NVS SAU KHI MQTTS mTLS handshake thanh cong!
+        Serial.println("[PKI-ENROLL] Dang kiem thu MQTTS mTLS handshake bang chung chi trong RAM (A6 Rule)...");
+        if (this->startMqttClient(bundle.mqttUri, bundle.caCertPem, bundle.clientCertPem, bundle.clientKeyPem) &&
+            this->waitForMqttConnected(15000)) {
+            Serial.println("[PKI-ENROLL] XAC MINH MQTTS mTLS THANH CONG! Tien hanh commit vao Flash NVS...");
+
+            if (this->storage.commitEnrollment(bundle)) {
+                if (bundle.hasConfig) {
+                    if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+                    this->sharedSettings.configVersion = bundle.config.configVersion;
+                    this->sharedSettings.tempMin = bundle.config.tempMin;
+                    this->sharedSettings.tempMax = bundle.config.tempMax;
+                    this->sharedSettings.humMax = bundle.config.humMax;
+                    this->sharedSettings.fireThreshold = bundle.config.fireThreshold;
+                    if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+                }
+
+                // Xoa khoa tam trong PkiEnrollmentService va tat han BLE de giai phong BT RAM!
+                this->pkiEnroll.clearRamSecrets();
+                this->bleProv.shutdownBle();
+                this->enrolledMode = true;
+                Serial.println("[ZERO-TRUST] HOAN TAT ENROLLMENT! BLE da tat, MQTTS mTLS dang hoat dong toan phan.");
+            } else {
+                Serial.println("[PKI-ENROLL] LOI: Commit NVS that bai! Dung ket noi de thu lai.");
+                this->stopAndDestroyMqttClient();
+            }
+        } else {
+            Serial.println("[PKI-ENROLL] MQTTS mTLS handshake THAT BAI -> KHONG ghi de NVS (A6 Rule)! Se thu lai...");
+            this->stopAndDestroyMqttClient();
+        }
+    }
 }
 
 void TelemetryService::telemetryTaskLoop() {
     TelemetryPayload payload;
+    uint32_t lastTimeSyncRetryMs = 0;
+    uint32_t lastMqttStartAttemptMs = 0;
+
     while (true) {
+        // 1. Xu ly yeu cau dung MQTT khi nhan lenh REVOKED (an toan ngoai MQTT callback)
+        if (this->stopMqttRequested) {
+            this->stopMqttRequested = false;
+            this->stopAndDestroyMqttClient();
+        }
+
+        // 2. Xu ly yeu cau Signed HTTPS OTA (chay doc lap ngoai MQTT event loop)
+        if (this->pendingOtaFlag && !this->revokedState && this->wifiService.isConnected()) {
+            SignedOtaRequest job;
+            if (this->otaMutex) xSemaphoreTake(this->otaMutex, portMAX_DELAY);
+            job = this->pendingOtaJob;
+            this->pendingOtaFlag = false;
+            if (this->otaMutex) xSemaphoreGive(this->otaMutex);
+
+            // Tam dung MQTT trong luc tai OTA de tiet kiem RAM cho TLS HTTPS + SHA-256 + ECDSA
+            bool hadMqtt = (this->mqttClient != nullptr);
+            this->stopAndDestroyMqttClient();
+            bool otaOk = SignedOtaService::performSignedOta(job);
+            if (!otaOk && hadMqtt && this->enrolledMode && !this->revokedState) {
+                Serial.println("[OTA-SEC] OTA that bai hoac bi tu choi -> Khoi phuc lai ket noi MQTTS mTLS...");
+                lastMqttStartAttemptMs = 0;
+            }
+        }
+
+        // 3. Neu chua Enroll -> Chay state machine BLE -> HTTPS Date -> Keygen/CSR -> Poll -> Verify mTLS -> Commit NVS
+        if (!this->enrolledMode) {
+            this->runEnrollmentStep();
+            // Van rut queue de tranh tran queue trong luc chua enroll
+            xQueueReceive(this->telemetryQueue, &payload, pdMS_TO_TICKS(100));
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        // 4. Neu da bi REVOKED -> Khong spam reconnect MQTT, chi tieu thu queue & cho Factory Reset (BOOT 5s)
+        if (this->revokedState) {
+            xQueueReceive(this->telemetryQueue, &payload, pdMS_TO_TICKS(200));
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+
+        // 5. Da Enroll: Khi co Wi-Fi -> dong bo RTC qua HTTPS /health & khoi dong MQTTS mTLS tu NVS
+        if (this->wifiService.isConnected()) {
+            if (!this->rtcSynced) {
+                time_t nowEpoch = time(nullptr);
+                if (nowEpoch >= 1700000000) {
+                    this->rtcSynced = true;
+                } else if (lastTimeSyncRetryMs == 0 || (millis() - lastTimeSyncRetryMs >= 5000)) {
+                    lastTimeSyncRetryMs = millis();
+                    if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+                        this->rtcSynced = true;
+                    }
+                }
+            }
+
+            if (this->rtcSynced && this->mqttClient == nullptr) {
+                if (lastMqttStartAttemptMs == 0 || (millis() - lastMqttStartAttemptMs >= 5000)) {
+                    lastMqttStartAttemptMs = millis();
+                    String keyPem, certPem, caPem, uri;
+                    if (this->storage.loadMtlsCredentials(keyPem, certPem, caPem, uri)) {
+                        this->startMqttClient(uri, caPem, certPem, keyPem);
+                    } else {
+                        Serial.println("[MQTTS-mTLS] LOI: Khong doc duoc chung chi mTLS tu NVS! Giu nut BOOT 5s de Enroll lai.");
+                    }
+                }
+            }
+        }
+
+        // 6. Nhan va xu ly ban tin Telemetry tu Core 1
         if (xQueueReceive(this->telemetryQueue, &payload, pdMS_TO_TICKS(100)) == pdTRUE) {
             this->processPayloadInternal(payload);
         }
@@ -205,54 +666,80 @@ void TelemetryService::telemetryTaskLoop() {
     }
 }
 
+bool TelemetryService::publishMqttQos1(const String &topic, const String &payload, int retain, uint32_t ackTimeoutMs) {
+    if (!this->mqttClient || !this->mqttConnected) {
+        return false;
+    }
+
+    if (this->mqttEventGroup) {
+        xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED);
+    }
+    this->lastPubAckMsgId = -1;
+
+    int msgId = esp_mqtt_client_publish(
+        this->mqttClient,
+        topic.c_str(),
+        payload.c_str(),
+        payload.length(),
+        1, // QoS 1
+        retain
+    );
+    if (msgId < 0) {
+        return false;
+    }
+
+    if (ackTimeoutMs == 0) {
+        return true;
+    }
+
+    uint32_t start = millis();
+    while (millis() - start < ackTimeoutMs) {
+        if (!this->mqttConnected) return false;
+        if (this->lastPubAckMsgId == msgId) return true;
+        xEventGroupWaitBits(this->mqttEventGroup, MQTT_BIT_PUBLISHED, pdTRUE, pdFALSE, pdMS_TO_TICKS(50));
+        if (this->lastPubAckMsgId == msgId) return true;
+    }
+    return false;
+}
+
 bool TelemetryService::pushPayload(const TelemetryPayload &data) {
-    if (!this->telemetryQueue) {
-        return false;
-    }
-    BaseType_t res = xQueueSend(this->telemetryQueue, &data, 0);
-    if (res != pdTRUE) {
-        Serial.println("[Telemetry-Queue] Canh bao: Queue telemetry bi day, bo qua goi tin!");
-        return false;
-    }
-    return true;
+    if (!this->telemetryQueue) return false;
+    return xQueueSend(this->telemetryQueue, &data, 0) == pdTRUE;
 }
 
-void TelemetryService::sendData(TelemetryPayload data) {
-    this->pushPayload(data);
-}
-
-void TelemetryService::sendData(float temperature, float humidity) {
-    TelemetryPayload payload;
-    payload.temperature = temperature;
-    payload.humidity = humidity;
-    payload.sensorValid = true;
-    payload.uptimeSec = millis() / 1000;
-    payload.freeHeap = ESP.getFreeHeap();
-    payload.wifiRssi = WiFi.RSSI();
-    this->pushPayload(payload);
+SensorSettings TelemetryService::getSettingsSnapshot() {
+    SensorSettings copy;
+    if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+    copy = this->sharedSettings;
+    if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+    return copy;
 }
 
 String TelemetryService::getDeviceId() {
-    if (this->cachedDeviceId.length() == 0) {
-        uint8_t mac[6];
-        WiFi.macAddress(mac);
-        char id[24];
-        snprintf(id, sizeof(id), "ESP32S3_%02X%02X%02X%02X%02X%02X",
-                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        this->cachedDeviceId = String(id);
-    }
-    return this->cachedDeviceId;
+    return this->activeDeviceId;
 }
 
 uint32_t TelemetryService::getSequenceNumber() const {
     return this->packetSeq;
 }
 
+bool TelemetryService::isMqttConnected() const {
+    return this->mqttConnected;
+}
+
+bool TelemetryService::isRevoked() const {
+    return this->revokedState;
+}
+
+bool TelemetryService::isEnrolledAndActive() const {
+    return this->enrolledMode && !this->revokedState;
+}
+
 size_t TelemetryService::getFlashBacklogCount() {
     if (!this->littleFsMounted) return 0;
     struct stat st;
-    if (stat("/littlefs/telemetry_offline.bin", &st) == 0 && st.st_size >= sizeof(TelemetryRecord)) {
-        return st.st_size / sizeof(TelemetryRecord);
+    if (stat("/littlefs/telemetry_offline.bin", &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(TelemetryRecord))) {
+        return static_cast<size_t>(st.st_size) / sizeof(TelemetryRecord);
     }
     return 0;
 }
@@ -260,12 +747,6 @@ size_t TelemetryService::getFlashBacklogCount() {
 size_t TelemetryService::getPsramBufferCount() const {
     return this->psramCount;
 }
-
-// RAII Guard bao ve moi thao tac LittleFS giua Core 0 va Core 1
-struct TelemetryFsGuard {
-    TelemetryFsGuard() { StorageManager::lockFs(); }
-    ~TelemetryFsGuard() { StorageManager::unlockFs(); }
-};
 
 void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
     if (!this->littleFsMounted) return;
@@ -276,8 +757,7 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
     File f = LittleFS.open(OFFLINE_FILE, "rb");
     if (!f) return;
 
-    size_t totalBytes = f.size();
-    size_t totalRecords = totalBytes / sizeof(TelemetryRecord);
+    size_t totalRecords = f.size() / sizeof(TelemetryRecord);
     if (totalRecords <= recordsToRemove) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
@@ -286,7 +766,7 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
 
     f.seek(recordsToRemove * sizeof(TelemetryRecord), SeekSet);
 
-    const char* TEMP_FILE = "/telemetry_fifo.bin";
+    const char *TEMP_FILE = "/telemetry_fifo.bin";
     File temp = LittleFS.open(TEMP_FILE, "wb");
     if (temp) {
         uint8_t buf[256];
@@ -298,7 +778,7 @@ void TelemetryService::pruneOldRecordsFromFlash(size_t recordsToRemove) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
         LittleFS.rename(TEMP_FILE, OFFLINE_FILE);
-        Serial.printf("[Telemetry-FIFO] Da cat bo %u ban ghi cu nhat (Duy tri dung luong Flash luon an toan)!\n",
+        Serial.printf("[Telemetry-FIFO] Da cat bo %u ban ghi cu nhat de duy tri Flash an toan.\n",
                       (unsigned int)recordsToRemove);
     } else {
         f.close();
@@ -311,19 +791,15 @@ bool TelemetryService::appendRecordToFlash(const TelemetryRecord &rec) {
 
     size_t currentCount = this->getFlashBacklogCount();
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
-
     if (currentCount >= MAX_OFFLINE_RECORDS || freeBytes < 300000) {
         this->pruneOldRecordsFromFlash(100);
     }
 
     File f = LittleFS.open(OFFLINE_FILE, "ab");
-    if (!f) {
-        Serial.println("[Telemetry-Flash] LOI: Khong the mo file de ghi!");
-        return false;
-    }
-    size_t written = f.write((const uint8_t *)&rec, sizeof(TelemetryRecord));
+    if (!f) return false;
+    size_t written = f.write(reinterpret_cast<const uint8_t *>(&rec), sizeof(TelemetryRecord));
     f.close();
-    return (written == sizeof(TelemetryRecord));
+    return written == sizeof(TelemetryRecord);
 }
 
 bool TelemetryService::flushPsramToFlash() {
@@ -339,341 +815,36 @@ bool TelemetryService::flushPsramToFlash() {
     }
 
     File f = LittleFS.open(OFFLINE_FILE, "ab");
-    if (!f) {
-        Serial.println("[Telemetry-Flash] LOI: Khong the mo file Flash de flush buffer!");
-        return false;
-    }
+    if (!f) return false;
 
     size_t bytesToWrite = this->psramCount * sizeof(TelemetryRecord);
-    size_t written = f.write((const uint8_t *)this->psramBuffer, bytesToWrite);
+    size_t written = f.write(reinterpret_cast<const uint8_t *>(this->psramBuffer), bytesToWrite);
     f.close();
 
-    bool ok = (written == bytesToWrite);
-    if (ok) {
-        Serial.printf("[Telemetry-PSRAM] Da flush %u mau tu PSRAM xuong Flash LittleFS (1 lan ghi duy nhat)!\n",
+    if (written == bytesToWrite) {
+        Serial.printf("[Telemetry-PSRAM] Da flush %u mau tu PSRAM xuong LittleFS.\n",
                       (unsigned int)this->psramCount);
         this->psramCount = 0;
-    } else {
-        Serial.println("[Telemetry-Flash] LOI: Ghi PSRAM buffer vao Flash khong tron ven!");
+        return true;
     }
-    return ok;
+    return false;
 }
 
 bool TelemetryService::appendRecordToBuffer(const TelemetryRecord &rec) {
     if (!this->psramBuffer) {
         return this->appendRecordToFlash(rec);
     }
-
     if (this->psramCount < PSRAM_BUFFER_CAPACITY) {
         this->psramBuffer[this->psramCount++] = rec;
     }
-
     if (this->psramCount >= PSRAM_BUFFER_CAPACITY) {
         return this->flushPsramToFlash();
     }
     return true;
 }
 
-void TelemetryService::syncTimeFromServer(const String &responseBody) {
-    if (responseBody.length() == 0) return;
-    int idx = responseBody.indexOf("\"server_time\"");
-    if (idx == -1) return;
-    int colon = responseBody.indexOf(':', idx);
-    if (colon == -1) return;
-
-    const char *p = responseBody.c_str() + colon + 1;
-    while (*p == ' ' || *p == '\t') p++;
-    time_t sTime = (time_t)atoll(p);
-
-    if (sTime > 1700000000) {
-        time_t now = time(nullptr);
-        if (now < 1700000000 || labs((long)(sTime - now)) > 5) {
-            struct timeval tv = { .tv_sec = sTime, .tv_usec = 0 };
-            settimeofday(&tv, NULL);
-            Serial.printf("[Telemetry-RTC] Da dong bo RTC he thong tu server_time: %lld (Lech cu: %ld s)\n",
-                          (long long)sTime, (long)(sTime - now));
-        }
-    }
-}
-
-void TelemetryService::closeStream() {
-    if (this->activeClient != nullptr) {
-        if (this->activeClient->connected()) {
-            this->activeClient->stop();
-        }
-        this->activeClient = nullptr;
-    }
-}
-
-bool TelemetryService::ensureStreamConnected(const String &backendUrl) {
-    if (this->activeClient != nullptr && this->activeClient->connected()) {
-        return true; // Da mo san duong ong WebSocket -> Dung tiep, 0 tao request moi!
-    }
-
-    if (this->cachedDeviceSecret.length() < 16) {
-        if (millis() - this->lastAuthErrorLogMs > 10000) {
-            this->lastAuthErrorLogMs = millis();
-            Serial.println("[Telemetry-SEC] Chua nhap Device Secret (HMAC Key) -> Hay cap phat tren Admin IT va dan vao Web Portal!");
-        }
-        return false;
-    }
-
-    // Can thoi gian thuc hop le (NTP) de ky X-Timestamp chong Replay Attack
-    time_t nowEpoch = time(nullptr);
-    if (nowEpoch < 1700000000) {
-        if (millis() - this->lastAuthErrorLogMs > 5000) {
-            this->lastAuthErrorLogMs = millis();
-            Serial.println("[Telemetry-SEC] Dang cho dong bo thoi gian NTP de ky HMAC X-Timestamp...");
-            configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com");
-        }
-        return false;
-    }
-
-    String host, path;
-    uint16_t port = 443;
-    bool isHttps = false;
-    if (!parseBackendUrl(backendUrl, host, port, path, isHttps)) {
-        Serial.println("[Telemetry-WS] LOI: Dinh dang Backend URL khong hop le!");
-        return false;
-    }
-
-    if (!isHttps) {
-#ifndef ALLOW_INSECURE_HTTP
-        Serial.println("[Telemetry-SEC] TU CHOI ket noi HTTP cleartext! Bat buoc dung https:// tren Production.");
-        return false;
-#endif
-    }
-
-    if (isHttps) {
-        // Bat buoc xac thuc chung chi TLS voi Root CA Bundle (Chong MITM)
-        this->secureClient.setCACert(ROOT_CA_BUNDLE);
-        this->activeClient = &this->secureClient;
-    } else {
-        this->activeClient = &this->streamClient;
-    }
-
-    if (!this->activeClient->connect(host.c_str(), port, 4000)) {
-        this->activeClient = nullptr;
-        return false;
-    }
-
-    this->activeClient->setNoDelay(true);
-
-    // Sinh ngau nhien Sec-WebSocket-Key, Nonce (TRNG) va chu ky HMAC-SHA256 co Domain Separator 'WS.'
-    String deviceId = this->getDeviceId();
-    String wsKey = generateRandomWsKey();
-    String expectedAccept = computeExpectedWsAccept(wsKey);
-    String timestampStr = String((unsigned long)nowEpoch);
-    String nonce = generateRandomHex(16); // 32 ky tu hex ngau nhien
-    String canonical = "WS." + deviceId + "." + timestampStr + "." + nonce + ".";
-    String signature = computeHmacSha256Hex(this->cachedDeviceSecret, canonical);
-
-    String hostHeader = (port == 80 || port == 443) ? host : (host + ":" + String(port));
-    this->activeClient->printf(
-        "GET %s HTTP/1.1\r\n"
-        "Host: %s\r\n"
-        "User-Agent: ESP32-S3-Sensor/4.1-HMAC-WS\r\n"
-        "Upgrade: websocket\r\n"
-        "Connection: Upgrade\r\n"
-        "Sec-WebSocket-Key: %s\r\n"
-        "Sec-WebSocket-Version: 13\r\n"
-        "X-Device-ID: %s\r\n"
-        "X-Timestamp: %s\r\n"
-        "X-Nonce: %s\r\n"
-        "X-Signature: %s\r\n\r\n",
-        path.c_str(), hostHeader.c_str(), wsKey.c_str(),
-        deviceId.c_str(), timestampStr.c_str(), nonce.c_str(), signature.c_str()
-    );
-
-    uint32_t startWait = millis();
-    while (!this->activeClient->available()) {
-        if (!this->activeClient->connected() || (millis() - startWait > 4000)) {
-            this->closeStream();
-            return false;
-        }
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
-
-    String statusLine = this->activeClient->readStringUntil('\n');
-    statusLine.trim();
-
-    // Doc HTTP Response Headers va xac minh Sec-WebSocket-Accept chuan RFC 6455
-    String serverAccept = "";
-    while (this->activeClient->connected()) {
-        String headerLine = this->activeClient->readStringUntil('\n');
-        headerLine.trim();
-        if (headerLine.length() == 0) {
-            break;
-        }
-        String lowerLine = headerLine;
-        lowerLine.toLowerCase();
-        if (lowerLine.startsWith("sec-websocket-accept:")) {
-            serverAccept = headerLine.substring(21);
-            serverAccept.trim();
-        }
-    }
-
-    // Bat buoc ma HTTP/1.1 101 va dung chu ky Sec-WebSocket-Accept
-    if (!statusLine.startsWith("HTTP/1.1 101")) {
-        Serial.printf("[Telemetry-SEC] Server tu choi ket noi WebSocket: %s\n", statusLine.c_str());
-        this->closeStream();
-        return false;
-    }
-    if (serverAccept != expectedAccept) {
-        Serial.println("[Telemetry-SEC] Sec-WebSocket-Accept khong khop RFC 6455 -> Dong ket noi!");
-        this->closeStream();
-        return false;
-    }
-
-    Serial.println("[Telemetry-WS] DA THIET LAP DUONG ONG WSS (TLS VERIFIED + RFC6455 ACCEPT + HMAC-SHA256)! Bat dau bom data 1Hz...");
-    return true;
-}
-
-HttpSendResult TelemetryService::sendHttpPayload(const String &payload, const String &backendUrl, bool isBatch, size_t count, uint32_t seq) {
-    if (!this->ensureStreamConnected(backendUrl)) {
-        return HTTP_SEND_RETRYABLE_ERROR;
-    }
-
-    // Don sach byte thua trong buffer doc (neu co)
-    while (this->activeClient->available()) {
-        this->activeClient->read();
-    }
-
-    // Dong goi WebSocket Text Frame (RFC 6455, FIN=1, Opcode=0x01, Masked=1)
-    size_t len = payload.length();
-    if (len >= 65535) {
-        return HTTP_SEND_CLIENT_ERROR;
-    }
-    size_t headerLen = (len < 126) ? 6 : 8;
-    size_t totalFrameLen = headerLen + len;
-
-    uint8_t *frame = (uint8_t *)malloc(totalFrameLen);
-    if (!frame) {
-        return HTTP_SEND_RETRYABLE_ERROR;
-    }
-
-    // Sinh Masking Key 4-byte ngau nhien cho moi frame (RFC 6455 Security)
-    uint8_t mask[4];
-    esp_fill_random(mask, sizeof(mask));
-    frame[0] = 0x81; // FIN + Text Frame
-    size_t maskOffset = 2;
-
-    if (len < 126) {
-        frame[1] = 0x80 | (uint8_t)len;
-        maskOffset = 2;
-    } else {
-        frame[1] = 0x80 | 126;
-        frame[2] = (uint8_t)((len >> 8) & 0xFF);
-        frame[3] = (uint8_t)(len & 0xFF);
-        maskOffset = 4;
-    }
-
-    memcpy(frame + maskOffset, mask, 4);
-    const char *raw = payload.c_str();
-    uint8_t *dst = frame + headerLen;
-    for (size_t i = 0; i < len; i++) {
-        dst[i] = ((uint8_t)raw[i]) ^ mask[i & 3];
-    }
-
-    size_t written = this->activeClient->write(frame, totalFrameLen);
-    free(frame);
-
-    if (written < totalFrameLen) {
-        this->closeStream();
-        return HTTP_SEND_RETRYABLE_ERROR;
-    }
-
-    // Doi ACK Frame tu Server
-    uint32_t timeoutMs = isBatch ? 4000 : 2000;
-    uint32_t startWait = millis();
-    String resp = "";
-
-    while (millis() - startWait < timeoutMs) {
-        if (this->activeClient->available() >= 2) {
-            uint8_t b0 = this->activeClient->read();
-            uint8_t b1 = this->activeClient->read();
-            uint8_t opcode = b0 & 0x0F;
-            size_t rLen = b1 & 0x7F;
-
-            if (rLen == 126) {
-                uint32_t t0 = millis();
-                while (this->activeClient->available() < 2 && (millis() - t0 < 500)) {
-                    vTaskDelay(pdMS_TO_TICKS(1));
-                }
-                uint8_t hi = this->activeClient->read();
-                uint8_t lo = this->activeClient->read();
-                rLen = ((size_t)hi << 8) | lo;
-            }
-
-            if (opcode == 0x08) { // Server dong WS
-                this->closeStream();
-                return HTTP_SEND_RETRYABLE_ERROR;
-            }
-            if (opcode == 0x09) { // Server/Cloudflare gui Ping -> tra loi Pong co mask (RFC 6455)
-                uint8_t pongFrame[6];
-                pongFrame[0] = 0x8A;
-                pongFrame[1] = 0x80;
-                esp_fill_random(pongFrame + 2, 4);
-                this->activeClient->write(pongFrame, sizeof(pongFrame));
-                // Bo qua payload ping (neu co)
-                uint32_t tSkip = millis();
-                size_t skipped = 0;
-                while (skipped < rLen && (millis() - tSkip < 500)) {
-                    if (this->activeClient->available()) {
-                        this->activeClient->read();
-                        skipped++;
-                    } else {
-                        vTaskDelay(pdMS_TO_TICKS(1));
-                    }
-                }
-                continue;
-            }
-
-            // Doc noi dung payload cua Frame Server tra ve
-            String frameBody;
-            frameBody.reserve(rLen + 1);
-            uint32_t tRead = millis();
-            while (frameBody.length() < rLen && (millis() - tRead < 1000)) {
-                if (this->activeClient->available()) {
-                    frameBody += (char)this->activeClient->read();
-                } else {
-                    vTaskDelay(pdMS_TO_TICKS(1));
-                }
-            }
-
-            if (opcode == 0x01 && frameBody.indexOf("\"status\"") != -1) {
-                resp = frameBody;
-                break;
-            }
-        } else {
-            if (!this->activeClient->connected()) {
-                this->closeStream();
-                return HTTP_SEND_RETRYABLE_ERROR;
-            }
-            vTaskDelay(pdMS_TO_TICKS(2));
-        }
-    }
-
-    if (resp.length() == 0) {
-        Serial.printf("[Telemetry-WS] Timeout cho ACK goi %s -> Reset WS!\n",
-                      isBatch ? "BATCH" : ("#" + String(seq)).c_str());
-        this->closeStream();
-        return HTTP_SEND_RETRYABLE_ERROR;
-    }
-
-    if (resp.indexOf("\"status\":\"ok\"") != -1 || resp.indexOf("\"status\": \"ok\"") != -1) {
-        this->syncTimeFromServer(resp);
-        return HTTP_SEND_SUCCESS;
-    } else if (resp.indexOf("\"status\":\"client_error\"") != -1 || resp.indexOf("\"status\": \"client_error\"") != -1) {
-        return HTTP_SEND_CLIENT_ERROR;
-    }
-
-    this->closeStream();
-    return HTTP_SEND_RETRYABLE_ERROR;
-}
-
-bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
-    if (!this->littleFsMounted) return true;
+bool TelemetryService::flushBatchFromFlash() {
+    if (!this->littleFsMounted || !this->mqttConnected) return false;
     TelemetryFsGuard fsGuard;
     struct stat st;
     if (stat("/littlefs/telemetry_offline.bin", &st) != 0 || st.st_size == 0) return true;
@@ -681,8 +852,7 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     File f = LittleFS.open(OFFLINE_FILE, "rb");
     if (!f) return false;
 
-    size_t totalBytes = f.size();
-    size_t totalRecords = totalBytes / sizeof(TelemetryRecord);
+    size_t totalRecords = f.size() / sizeof(TelemetryRecord);
     if (totalRecords == 0) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
@@ -690,14 +860,13 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     }
 
     size_t recordsToRead = (totalRecords > BATCH_CHUNK_SIZE) ? BATCH_CHUNK_SIZE : totalRecords;
-    // Cap phat chunk tren Heap/PSRAM thay vi Stack FreeRTOS de tranh tran Stack khi ket hop mbedTLS
-    TelemetryRecord *chunk = (TelemetryRecord *)malloc(recordsToRead * sizeof(TelemetryRecord));
+    TelemetryRecord *chunk = static_cast<TelemetryRecord *>(malloc(recordsToRead * sizeof(TelemetryRecord)));
     if (!chunk) {
         f.close();
         return false;
     }
-    size_t actualRead = f.read((uint8_t *)chunk, recordsToRead * sizeof(TelemetryRecord)) / sizeof(TelemetryRecord);
-
+    size_t actualRead = f.read(reinterpret_cast<uint8_t *>(chunk),
+                               recordsToRead * sizeof(TelemetryRecord)) / sizeof(TelemetryRecord);
     if (actualRead == 0) {
         free(chunk);
         f.close();
@@ -707,7 +876,7 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     String json;
     json.reserve(actualRead * 280 + 120);
     json = "{";
-    json += "\"device_id\":\"" + this->getDeviceId() + "\",";
+    json += "\"device_id\":\"" + this->activeDeviceId + "\",";
     json += "\"batch\":true,";
     json += "\"count\":" + String(actualRead) + ",";
     json += "\"records\":[";
@@ -741,27 +910,23 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
     json += "]}";
     free(chunk);
 
-    HttpSendResult res = this->sendHttpPayload(json, backendUrl, true, actualRead, 0);
-    if (res == HTTP_SEND_RETRYABLE_ERROR) {
+    // Gui batch qua MQTTS QoS 1 va doi PUBACK truoc khi xoa tren Flash
+    bool pubOk = this->publishMqttQos1(this->topicTelemetry, json, 0, 3000);
+    if (!pubOk) {
         f.close();
         return false;
     }
 
-    if (res == HTTP_SEND_CLIENT_ERROR) {
-        Serial.printf("[Telemetry-Flash] Backend tu choi batch %u ban ghi (Client Error) -> Bo qua de tranh deadlock!\n",
-                      (unsigned int)actualRead);
-    } else {
-        Serial.printf("[Batch-Ingestion] Da gui bu thanh cong dot %u ban ghi Flash qua Stream!\n",
-                      (unsigned int)actualRead);
-    }
+    Serial.printf("[Batch-MQTT] Da gui bu thanh cong %u ban ghi offline qua MQTTS QoS 1!\n",
+                  (unsigned int)actualRead);
 
     size_t remainingRecords = totalRecords - actualRead;
     if (remainingRecords == 0) {
         f.close();
         LittleFS.remove(OFFLINE_FILE);
-        Serial.println("[Batch-Ingestion] DA XA SACH TOAN BO DU LIEU OFFLINE TREN FLASH!");
+        Serial.println("[Batch-MQTT] Da xa sach toan bo du lieu offline tren LittleFS!");
     } else {
-        const char* TEMP_FILE = "/telemetry_temp.bin";
+        const char *TEMP_FILE = "/telemetry_temp.bin";
         File tempFile = LittleFS.open(TEMP_FILE, "wb");
         if (tempFile) {
             uint8_t buffer[256];
@@ -773,7 +938,6 @@ bool TelemetryService::flushBatchFromFlash(const String &backendUrl) {
             f.close();
             LittleFS.remove(OFFLINE_FILE);
             LittleFS.rename(TEMP_FILE, OFFLINE_FILE);
-            Serial.printf("[Batch-Ingestion] Con lai %u ban ghi tren Flash, se tiep tuc gui dot tiep theo.\n", (unsigned int)remainingRecords);
         } else {
             f.close();
         }
@@ -786,30 +950,7 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     data.seq = this->packetSeq;
 
     time_t nowEpoch = time(nullptr);
-    if (nowEpoch > 1700000000) {
-        data.timestamp = (uint32_t)nowEpoch;
-    } else {
-        data.timestamp = 0;
-    }
-
-    // Chi kiem tra cap nhat Backend URL va Device Secret tu NVS moi 5 giay
-    uint32_t nowMs = millis();
-    if (this->cachedBackendUrl.length() == 0 || (nowMs - this->lastConfigCheckMs >= 5000)) {
-        this->lastConfigCheckMs = nowMs;
-        String dummySSID, dummyPass, dummyUser, latestUrl;
-        bool dummyIsEnt = false;
-        this->storage.loadCredentials(dummySSID, dummyPass, dummyUser, dummyIsEnt, latestUrl);
-        String latestSecret = this->storage.loadDeviceSecret();
-        if (latestUrl != this->cachedBackendUrl || latestSecret != this->cachedDeviceSecret) {
-            this->cachedBackendUrl = latestUrl;
-            this->cachedDeviceSecret = latestSecret;
-            this->closeStream(); // Ngat Stream cu de ket noi lai voi URL/Key moi
-        }
-    }
-
-    if (this->cachedBackendUrl.length() == 0) {
-        return;
-    }
+    data.timestamp = (nowEpoch >= 1700000000) ? static_cast<uint32_t>(nowEpoch) : 0;
 
     TelemetryRecord rec;
     rec.seq = data.seq;
@@ -824,47 +965,39 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     rec.cpu1 = data.cpu1;
     rec.freeHeap = data.freeHeap;
     rec.uptimeSec = data.uptimeSec;
-    rec.wifiRssi = (int16_t)data.wifiRssi;
+    rec.wifiRssi = static_cast<int16_t>(data.wifiRssi);
     rec.isAlert = data.isAlert;
     rec.sensorValid = data.sensorValid;
 
-    // Kiem tra ket noi Wi-Fi
-    if (!this->wifiService.isConnected()) {
-        this->closeStream();
+    // Neu mat Wi-Fi hoac chua ket noi MQTTS mTLS -> luu vao PSRAM Circular Buffer -> Flash LittleFS
+    if (!this->wifiService.isConnected() || !this->mqttConnected) {
         this->appendRecordToBuffer(rec);
-        Serial.printf("[Telemetry] Mat Wi-Fi -> Da luu goi #%u vao PSRAM Buffer (Dem: %u/%u, Flash: %u)\n",
-                      data.seq, (unsigned int)this->psramCount, (unsigned int)PSRAM_BUFFER_CAPACITY,
-                      (unsigned int)this->getFlashBacklogCount());
+        if (data.seq % 10 == 1) {
+            Serial.printf("[Telemetry-Offline] Luu goi #%u vao PSRAM Buffer (%u/%u, Flash: %u)\n",
+                          (unsigned int)data.seq,
+                          (unsigned int)this->psramCount,
+                          (unsigned int)PSRAM_BUFFER_CAPACITY,
+                          (unsigned int)this->getFlashBacklogCount());
+        }
         return;
     }
 
-    // Co Wi-Fi: Neu co ban ghi tam trong PSRAM, flush xuong Flash truoc de dam bao thu tu thoi gian
+    // Co ket noi MQTTS: Flush PSRAM xuong Flash roi gui bu theo thu tu thoi gian
     if (this->psramCount > 0) {
         this->flushPsramToFlash();
     }
-
-    // Kiem tra ket noi WebSocket toi Server truoc khi xa Flash hoac gui goi moi (Chong treo Task Queue)
-    if (!this->ensureStreamConnected(this->cachedBackendUrl)) {
-        this->appendRecordToBuffer(rec);
-        Serial.printf("[Telemetry] Khong ket noi duoc toi %s -> Luu goi #%u vao Buffer (Dem: %u/%u, Flash: %u)\n",
-                      this->cachedBackendUrl.c_str(), data.seq, (unsigned int)this->psramCount, (unsigned int)PSRAM_BUFFER_CAPACITY,
-                      (unsigned int)this->getFlashBacklogCount());
-        return;
-    }
-
-    // Xa sach cac batch offline tren Flash qua Stream
     while (this->getFlashBacklogCount() > 0) {
-        bool ok = this->flushBatchFromFlash(this->cachedBackendUrl);
-        if (!ok) {
-            break;
+        if (!this->flushBatchFromFlash()) {
+            this->appendRecordToBuffer(rec);
+            return;
         }
     }
 
-    // Dong goi va gui ban tin thoi gian thuc tren 1 dong NDJSON
+    // Dong goi Telemetry JSON va gui qua MQTTS QoS 1
     String payload;
     payload.reserve(380);
     payload = "{";
-    payload += "\"device_id\":\"" + this->getDeviceId() + "\",";
+    payload += "\"device_id\":\"" + this->activeDeviceId + "\",";
     payload += "\"batch\":false,";
     payload += "\"count\":1,";
     payload += "\"timestamp\":" + String(data.timestamp) + ",";
@@ -890,16 +1023,17 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     payload += "}";
     payload += "}";
 
-    HttpSendResult sendRes = this->sendHttpPayload(payload, this->cachedBackendUrl, false, 1, data.seq);
-    if (sendRes == HTTP_SEND_SUCCESS) {
-        Serial.printf("[Telemetry-Stream] #%u | T: %.2f*C | H: %.2f%% | RSSI: %d dBm -> STREAM ACK (Backlog: %u)\n",
-                      data.seq, data.temperature, data.humidity, data.wifiRssi, (unsigned int)this->getFlashBacklogCount());
-    } else if (sendRes == HTTP_SEND_CLIENT_ERROR) {
-        Serial.printf("[Telemetry-Stream] #%u | Backend tu choi (Client Error) -> Bo qua de tranh deadlock!\n", data.seq);
+    if (this->publishMqttQos1(this->topicTelemetry, payload, 0, 2000)) {
+        if (data.seq % 10 == 1 || data.isAlert) {
+            Serial.printf("[MQTTS-PUB] #%u | T: %.2f*C | H: %.2f%% | RSSI: %d dBm -> PUBACK OK\n",
+                          (unsigned int)data.seq, data.temperature, data.humidity, data.wifiRssi);
+        }
     } else {
         this->appendRecordToBuffer(rec);
-        Serial.printf("[Telemetry] Gui Stream that bai -> Da luu goi #%u vao PSRAM Buffer (Dem: %u/%u, Flash: %u)\n",
-                      data.seq, (unsigned int)this->psramCount, (unsigned int)PSRAM_BUFFER_CAPACITY,
+        Serial.printf("[MQTTS-PUB] Gui goi #%u that bai -> Luu tam PSRAM Buffer (%u/%u, Flash: %u)\n",
+                      (unsigned int)data.seq,
+                      (unsigned int)this->psramCount,
+                      (unsigned int)PSRAM_BUFFER_CAPACITY,
                       (unsigned int)this->getFlashBacklogCount());
     }
 }

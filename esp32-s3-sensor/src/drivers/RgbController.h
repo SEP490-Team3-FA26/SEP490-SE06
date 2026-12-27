@@ -21,6 +21,7 @@ public:
     void setSpeed(uint8_t speed); // 1 (rat cham) den 100 (sieu toc)
 
     void setPurpleBreathing();
+    void setOff();
     void setRainbow();
     void applyConfig(uint8_t mode, uint8_t r, uint8_t g, uint8_t b, uint8_t brightness, uint8_t speed);
 
@@ -49,6 +50,7 @@ private:
     uint8_t clubStep;
     uint8_t clubColorIdx;
     uint16_t clubStepDuration;
+    bool wasAlerting;
 
     void updateBreathing();
     void updateRainbow();

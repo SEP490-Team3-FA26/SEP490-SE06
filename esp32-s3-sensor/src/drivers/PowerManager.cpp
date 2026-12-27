@@ -13,11 +13,10 @@ PowerManager::PowerManager() {
 }
 
 void PowerManager::init() {
-    // Khoi tao voi cau hinh mac dinh (khong doi gi)
+    // Khoi tao voi cau hinh mac dinh (240MHz, Full WiFi).
+    // Khong tat Bluetooth tai day de BleProvisioningService toan quyen quan ly
+    // vong doi BLE va giai phong BT RAM ngay sau khi Enrollment & mTLS thanh cong!
     Serial.println("[Power] Khoi tao Power Manager voi cau hinh mac dinh (240MHz, Full WiFi)");
-    
-    // Tat Bluetooth mac dinh
-    this->disableBluetooth();
 }
 
 void PowerManager::applyCpuFrequency(CpuFrequency freq) {

@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ForbiddenException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import * as path from 'path';
@@ -93,7 +93,7 @@ export class PushNotificationService implements OnModuleInit {
     }
   }
 
-  // Dang ky hoac cap nhat device token tu mobile
+  // Dang ky hoac cap nhat device token tu mobile (chong FCM Token Hijacking tu tai khoan khac)
   async registerToken(data: {
     userId: string;
     role: string;
@@ -105,6 +105,17 @@ export class PushNotificationService implements OnModuleInit {
     const { userId, role, branchId, pushToken, platform, deviceModel } = data;
     if (!pushToken) {
       throw new Error('Push token khong duoc de trong');
+    }
+
+    // Chặn hành vi cướp token đang hoạt động của user khác (ví dụ role 'user' ghi đè token của Quản lý Kho/Chi nhánh)
+    const existing = await this.deviceTokenModel.findOne({ pushToken }).lean();
+    if (existing && existing.isActive && String(existing.userId) !== String(userId)) {
+      this.logger.warn(
+        `[FCM-SEC] Chan ghi de pushToken dang hoat dong thuoc user ${existing.userId} (${existing.role}) boi user ${userId} (${role})`,
+      );
+      throw new ForbiddenException(
+        'Thiết bị đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản cũ trước.',
+      );
     }
 
     const tokenType = pushToken.startsWith('ExponentPushToken') ? 'EXPO' : 'FCM';
@@ -164,7 +175,7 @@ export class PushNotificationService implements OnModuleInit {
     const query =
       targetType === 'BRANCH'
         ? { role: 'branch', branchId: targetId, isActive: true }
-        : { role: 'warehouse', isActive: true };
+        : { role: { $in: ['warehouse', 'warehouse_manager'] }, isActive: true };
 
     const devices = await this.deviceTokenModel.find(query).lean();
     if (!devices || devices.length === 0) {

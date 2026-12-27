@@ -1,11 +1,18 @@
-import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException, NotFoundException, BadRequestException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
 import { PushNotificationService } from './push-notification.service';
 import { IotDeviceService } from './iot-device.service';
+import { AppWebsocketGateway } from '../websocket/websocket.gateway';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { Roles } from '../decorators/roles.decorator';
+import {
+  RegisterDeviceTokenDto,
+  UnregisterDeviceTokenDto,
+  TestPushDto,
+  TestIotAlertDto,
+} from './dto/notification.dto';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -17,7 +24,8 @@ export class NotificationController {
   constructor(
     private readonly notificationService: NotificationService,
     private readonly pushService: PushNotificationService,
-    private readonly iotDeviceService?: IotDeviceService,
+    @Optional() private readonly iotDeviceService?: IotDeviceService,
+    @Optional() @Inject(forwardRef(() => AppWebsocketGateway)) private readonly wsGateway?: AppWebsocketGateway,
   ) {}
 
   @Get('me')
@@ -135,7 +143,7 @@ export class NotificationController {
 
   @Post('devices/register')
   @ApiOperation({ summary: 'Đăng ký push token của thiết bị di động' })
-  async registerDevice(@Body() body: any, @Req() req: any) {
+  async registerDevice(@Body() body: RegisterDeviceTokenDto, @Req() req: any) {
     const pushToken = typeof body?.pushToken === 'string' ? body.pushToken.trim() : '';
     if (!pushToken || pushToken.length < 10 || pushToken.length > 512) {
       throw new BadRequestException('pushToken không hợp lệ');
@@ -160,7 +168,7 @@ export class NotificationController {
 
   @Post('devices/unregister')
   @ApiOperation({ summary: 'Hủy đăng ký push token khi đăng xuất (chỉ hủy token thuộc tài khoản hiện tại)' })
-  async unregisterDevice(@Body() body: any, @Req() req: any) {
+  async unregisterDevice(@Body() body: UnregisterDeviceTokenDto, @Req() req: any) {
     const userId = req.user?.sub || req.user?._id;
     await this.pushService.unregisterToken(body.pushToken, userId);
     return { success: true, message: 'Device unregistered' };
@@ -170,7 +178,7 @@ export class NotificationController {
   @UseGuards(RolesGuard)
   @Roles('admin')
   @ApiOperation({ summary: '[Admin IT] Gửi test thông báo đẩy đến điện thoại theo role' })
-  async testPush(@Body() body: any) {
+  async testPush(@Body() body: TestPushDto) {
     const role = body.role || 'warehouse';
     const title = body.title || 'TEST CÒI BÁO ĐỘNG KHO TỔNG';
     const message = body.body || 'Kiểm tra thông báo đẩy đến điện thoại thủ kho';
@@ -179,10 +187,10 @@ export class NotificationController {
       title,
       body: message,
       channelId: 'iot_temperature_critical',
-      sound: 'siren_alarm',
+      sound: 'default',
       data: {
         type: 'IOT_TEMPERATURE_ALERT',
-        deviceId: 'ESP32S3_2884855FFFFC',
+        deviceId: 'TEST_DEVICE',
         temp: '41.5',
       },
     });
@@ -196,10 +204,10 @@ export class NotificationController {
 
   @Post('test-iot-alert')
   @ApiOperation({ summary: 'Bắn test cảnh báo IoT (GSP hoặc Hỏa hoạn 50°C) tới đúng Quản lý cơ sở sở hữu trạm' })
-  async testIotAlert(@Body() body: any, @Req() req: any) {
+  async testIotAlert(@Body() body: TestIotAlertDto, @Req() req: any) {
     const user = req.user;
     const role = String(user?.role || '').toLowerCase();
-    if (!['warehouse', 'branch', 'admin'].includes(role)) {
+    if (!['warehouse', 'warehouse_manager', 'branch', 'admin'].includes(role)) {
       throw new ForbiddenException('Chỉ thủ kho, quản lý cơ sở hoặc admin mới có quyền test cảnh báo IoT');
     }
 
@@ -229,7 +237,7 @@ export class NotificationController {
     if (role === 'branch' && (targetType !== 'BRANCH' || targetId !== String(user.branchId || ''))) {
       throw new ForbiddenException('Bạn chỉ có thể thử nghiệm cảnh báo cho trạm thuộc chi nhánh mình');
     }
-    if (role === 'warehouse' && targetType !== 'WAREHOUSE') {
+    if ((role === 'warehouse' || role === 'warehouse_manager') && targetType !== 'WAREHOUSE') {
       throw new ForbiddenException('Quản lý Kho Tổng chỉ có thể thử nghiệm cảnh báo cho trạm Kho Tổng');
     }
 
@@ -292,6 +300,16 @@ export class NotificationController {
       severity,
       data: dataPayload,
     });
+
+    // Đồng bộ phát Socket.IO fire:emergency vào đúng phòng Quản lý cơ sở khi test báo cháy
+    if (type === 'FIRE_EMERGENCY' && this.wsGateway?.server) {
+      const managerRoom = targetType === 'BRANCH' ? `branch-manager-${targetId}` : 'warehouse';
+      this.wsGateway.server.to(managerRoom).emit('fire:emergency', {
+        ...dataPayload,
+        title,
+        body: messageBody,
+      });
+    }
 
     return {
       success: true,

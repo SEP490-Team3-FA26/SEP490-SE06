@@ -15,15 +15,18 @@ static const uint8_t CLUB_COLORS[][3] = {
 static const uint8_t NUM_CLUB_COLORS = sizeof(CLUB_COLORS) / sizeof(CLUB_COLORS[0]);
 
 RgbController::RgbController(uint8_t pin)
-    : pin(pin), currentMode(RGB_MODE_BREATHING),
-      colorR(168), colorG(85), colorB(247), // Tim mac dinh
+    : pin(pin), currentMode(RGB_MODE_OFF),
+      colorR(255), colorG(0), colorB(0), // Mac dinh tat LED, chi nhay do khi vuot nguong
       brightness(220), speed(50),
       lastUpdateTick(0), animStep(0),
-      clubStep(0), clubColorIdx(0), clubStepDuration(35) {}
+      clubStep(0), clubColorIdx(0), clubStepDuration(35),
+      wasAlerting(false) {}
 
 void RgbController::init() {
     this->lastUpdateTick = millis();
     this->animStep = 0;
+    this->wasAlerting = false;
+    neopixelWrite(this->pin, 0, 0, 0);
 }
 
 void RgbController::setMode(RgbMode mode) {
@@ -66,6 +69,17 @@ void RgbController::setPurpleBreathing() {
     this->animStep = 0;
 }
 
+void RgbController::setOff() {
+    this->currentMode = RGB_MODE_OFF;
+    this->colorR = 255;
+    this->colorG = 0;
+    this->colorB = 0;
+    this->brightness = 220;
+    this->speed = 50;
+    this->animStep = 0;
+    neopixelWrite(this->pin, 0, 0, 0);
+}
+
 void RgbController::setRainbow() {
     this->currentMode = RGB_MODE_RAINBOW;
     this->brightness = 200;
@@ -102,12 +116,39 @@ void RgbController::setHardwareRgb(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void RgbController::update(float temp, float hum, bool isAlert) {
+    // UU TIEN TUYET DOI: Khi vuot nguong nhiet do/do am -> LUON nhay do bao dong (ke ca khi LED dang mac dinh TAT)
+    if (isAlert) {
+        this->wasAlerting = true;
+        uint32_t now = millis();
+        if (now - this->lastUpdateTick >= 200) {
+            this->lastUpdateTick = now;
+            this->animStep = !this->animStep;
+            if (this->animStep) {
+                neopixelWrite(this->pin, 255, 0, 0); // Do ruc canh bao
+            } else {
+                neopixelWrite(this->pin, 0, 0, 0);
+            }
+        }
+        return;
+    }
+
+    // Khi vua thoat trang thai canh bao -> khoi phuc ngay trang thai LED binh thuong (tat han neu RGB_MODE_OFF)
+    if (this->wasAlerting) {
+        this->wasAlerting = false;
+        this->animStep = 0;
+        if (this->currentMode == RGB_MODE_OFF) {
+            neopixelWrite(this->pin, 0, 0, 0);
+        } else if (this->currentMode == RGB_MODE_STATIC) {
+            this->setHardwareRgb(this->colorR, this->colorG, this->colorB);
+        }
+    }
+
     switch (this->currentMode) {
         case RGB_MODE_OFF:
-            // Khong can lam gi
+            // Mac dinh tat den (chi nhay do khi co canh bao o tren)
             break;
         case RGB_MODE_STATIC:
-            // Sáng tĩnh, đã set khi apply
+            // Sang tinh, da set khi apply
             break;
         case RGB_MODE_BREATHING:
             this->updateBreathing();
