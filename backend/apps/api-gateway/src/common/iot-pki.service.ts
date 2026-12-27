@@ -22,6 +22,35 @@ const ECDSA_SHA256_SIGN_ALG: EcdsaParams = {
   hash: 'SHA-256',
 };
 
+export const IOT_DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
+
+/**
+ * Danh sách định danh đặc quyền cấm cấp phát cho thiết bị IoT
+ * nhằm triệt tiêu leo thang đặc quyền CN collision (ví dụ CN=api-gateway trên Mosquitto ACL).
+ */
+export const RESERVED_IOT_DEVICE_IDS = new Set<string>([
+  'api-gateway',
+  'apigateway',
+  'api_gateway',
+  'gateway',
+  'mosquitto',
+  'mosquitto-svc',
+  'broker',
+  'mqtt',
+  'admin',
+  'administrator',
+  'root',
+  'system',
+  'server',
+  'ca',
+  'localhost',
+]);
+
+export function isReservedIotDeviceId(deviceId: string): boolean {
+  const norm = String(deviceId || '').trim().toLowerCase();
+  return RESERVED_IOT_DEVICE_IDS.has(norm);
+}
+
 export interface VerifiedCsrInfo {
   publicKeyPem: string;
   publicKeyDer: Buffer;
@@ -47,6 +76,7 @@ export interface RevokedCertInput {
 export class IotPkiService implements OnModuleInit {
   private readonly logger = new Logger(IotPkiService.name);
   private readonly pkiDir: string;
+  private readonly brokerPkiDir: string;
   private initialized = false;
   private bootstrapPromise: Promise<void> | null = null;
 
@@ -56,6 +86,9 @@ export class IotPkiService implements OnModuleInit {
         ? '/app/iot-pki'
         : path.resolve(process.cwd(), '.iot-pki');
     this.pkiDir = process.env.IOT_PKI_DIR?.trim() || defaultDir;
+    // Tách riêng thư mục public/broker artifacts (ca.crt, server.crt, server.key, crl.pem)
+    // để container Mosquitto KHÔNG BAO GIỜ mount chung thư mục chứa ca.key & gateway.key
+    this.brokerPkiDir = process.env.IOT_PKI_BROKER_DIR?.trim() || this.pkiDir;
   }
 
   async onModuleInit(): Promise<void> {
@@ -73,8 +106,16 @@ export class IotPkiService implements OnModuleInit {
     return this.pkiDir;
   }
 
+  public getBrokerPkiDir(): string {
+    return this.brokerPkiDir;
+  }
+
   public getCaCertPath(): string {
     return path.join(this.pkiDir, 'ca.crt');
+  }
+
+  public getBrokerCaCertPath(): string {
+    return path.join(this.brokerPkiDir, 'ca.crt');
   }
 
   public getCaKeyPath(): string {
@@ -82,11 +123,11 @@ export class IotPkiService implements OnModuleInit {
   }
 
   public getServerCertPath(): string {
-    return path.join(this.pkiDir, 'server.crt');
+    return path.join(this.brokerPkiDir, 'server.crt');
   }
 
   public getServerKeyPath(): string {
-    return path.join(this.pkiDir, 'server.key');
+    return path.join(this.brokerPkiDir, 'server.key');
   }
 
   public getGatewayCertPath(): string {
@@ -98,7 +139,11 @@ export class IotPkiService implements OnModuleInit {
   }
 
   public getCrlPath(): string {
-    return path.join(this.pkiDir, 'crl.pem');
+    return path.join(this.brokerPkiDir, 'crl.pem');
+  }
+
+  public getCrlRevokedHashPath(): string {
+    return path.join(this.brokerPkiDir, 'crl.revoked.sha256');
   }
 
   /**
@@ -143,10 +188,29 @@ export class IotPkiService implements OnModuleInit {
     return bytes.toString('hex').toUpperCase();
   }
 
-  private writeFileAtomic(targetPath: string, content: string, mode: number): void {
+  private writeFileAtomic(
+    targetPath: string,
+    content: string,
+    mode: number,
+    groupId?: number,
+  ): void {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
     fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode });
+    if (groupId !== undefined && typeof fs.chownSync === 'function') {
+      try {
+        const uid = typeof process.getuid === 'function' ? process.getuid() : -1;
+        if (uid >= 0) {
+          fs.chownSync(tmpPath, uid, groupId);
+        }
+      } catch (err: any) {
+        if (process.env.NODE_ENV === 'production' && process.platform !== 'win32') {
+          this.logger.error(
+            `[IoT-PKI] KHONG THE dat group ${groupId} cho ${targetPath}: ${err?.message}`,
+          );
+        }
+      }
+    }
     try {
       fs.chmodSync(tmpPath, mode);
     } catch {
@@ -232,6 +296,7 @@ export class IotPkiService implements OnModuleInit {
 
   private async doBootstrap(): Promise<void> {
     fs.mkdirSync(this.pkiDir, { recursive: true });
+    fs.mkdirSync(this.brokerPkiDir, { recursive: true });
 
     const caCertPath = this.getCaCertPath();
     const caKeyPath = this.getCaKeyPath();
@@ -274,6 +339,16 @@ export class IotPkiService implements OnModuleInit {
 
     const caCertPem = fs.readFileSync(caCertPath, 'utf8');
     const caKeyPem = fs.readFileSync(caKeyPath, 'utf8');
+    // Đồng bộ bản sao công khai ca.crt sang thư mục broker nếu tách riêng volume
+    const brokerCaCertPath = this.getBrokerCaCertPath();
+    if (brokerCaCertPath !== caCertPath) {
+      const existingBrokerCa = fs.existsSync(brokerCaCertPath)
+        ? fs.readFileSync(brokerCaCertPath, 'utf8')
+        : '';
+      if (existingBrokerCa !== caCertPem) {
+        this.writeFileAtomic(brokerCaCertPath, caCertPem, 0o644);
+      }
+    }
     const caCert = new x509.X509Certificate(caCertPem);
     const { cryptoKey: caSigningKey, signingAlgorithm } = await this.loadSigningKeyFromPem(caKeyPem);
 
@@ -317,8 +392,10 @@ export class IotPkiService implements OnModuleInit {
       );
 
       const serverKeyPem = await this.exportPrivateKeyPem(serverKeys.privateKey);
-      // 0644 trên volume dùng chung để tiến trình mosquitto (uid 1883) đọc được khi mount :ro
-      this.writeFileAtomic(serverKeyPath, serverKeyPem, 0o644);
+      // Quyền tối thiểu 0640 theo group mosquitto (gid 1883) — không bao giờ 0644 world-readable
+      const mosquittoGidRaw = Number(process.env.IOT_MOSQUITTO_GID || 1883);
+      const mosquittoGid = Number.isInteger(mosquittoGidRaw) && mosquittoGidRaw > 0 ? mosquittoGidRaw : 1883;
+      this.writeFileAtomic(serverKeyPath, serverKeyPem, 0o640, mosquittoGid);
       this.writeFileAtomic(serverCertPath, serverCert.toString('pem') + '\n', 0o644);
       this.logger.log(`[IoT-PKI] Da khoi tao Mosquitto Server Cert tai ${serverCertPath}`);
     }
@@ -423,9 +500,9 @@ export class IotPkiService implements OnModuleInit {
       keyAlgorithm = 'ECDSA-P256';
     } else if (algName.startsWith('RSA')) {
       const modulusLength = Number(alg.modulusLength || 0);
-      if (modulusLength < 2048) {
+      if (modulusLength < 2048 || modulusLength > 4096) {
         throw new BadRequestException(
-          `Độ dài khóa RSA quá yếu (${modulusLength}-bit). Yêu cầu tối thiểu 2048-bit`,
+          `Độ dài khóa RSA không hợp lệ (${modulusLength}-bit). Yêu cầu trong khoảng 2048-4096 bit`,
         );
       }
       keyAlgorithm = `RSA-${modulusLength}`;
@@ -436,11 +513,23 @@ export class IotPkiService implements OnModuleInit {
     }
 
     const cnValues = csr.subjectName.getField('2.5.4.3');
-    const subjectCn = cnValues.length > 0 ? String(cnValues[0]).trim() : null;
-    if (expectedDeviceId && subjectCn && subjectCn !== expectedDeviceId) {
-      throw new BadRequestException(
-        `Common Name trong CSR (${subjectCn}) không khớp với deviceId (${expectedDeviceId})`,
-      );
+    if (cnValues.length > 1) {
+      throw new BadRequestException('CSR không được chứa nhiều hơn một Common Name (CN)');
+    }
+    const subjectCn = cnValues.length === 1 ? String(cnValues[0]).trim() : null;
+    if (expectedDeviceId) {
+      if (!IOT_DEVICE_ID_REGEX.test(expectedDeviceId) || isReservedIotDeviceId(expectedDeviceId)) {
+        throw new BadRequestException(
+          `deviceId (${expectedDeviceId}) nằm trong danh sách đặc quyền bị cấm hoặc không hợp lệ`,
+        );
+      }
+      if (!subjectCn || subjectCn !== expectedDeviceId) {
+        throw new BadRequestException(
+          `Common Name trong CSR (${subjectCn || 'missing'}) không khớp với deviceId (${expectedDeviceId})`,
+        );
+      }
+    } else if (subjectCn && isReservedIotDeviceId(subjectCn)) {
+      throw new BadRequestException(`Common Name (${subjectCn}) nằm trong danh sách đặc quyền bị cấm`);
     }
 
     const publicKeyDer = Buffer.from(csr.publicKey.rawData);
@@ -464,9 +553,16 @@ export class IotPkiService implements OnModuleInit {
     csrPem: string,
     validityDays = 180,
   ): Promise<SignedDeviceCertResult> {
+    const cleanDeviceId = String(deviceId || '').trim();
+    if (!IOT_DEVICE_ID_REGEX.test(cleanDeviceId) || isReservedIotDeviceId(cleanDeviceId)) {
+      throw new BadRequestException(
+        `Không được phép ký chứng chỉ cho định danh bị cấm hoặc không hợp lệ: ${cleanDeviceId}`,
+      );
+    }
+
     await this.ensurePkiBootstrapped();
 
-    const verified = await this.verifyAndParseCsr(csrPem, deviceId);
+    const verified = await this.verifyAndParseCsr(csrPem, cleanDeviceId);
     const csr = new x509.Pkcs10CertificateRequest(csrPem.trim());
 
     const caCertPem = fs.readFileSync(this.getCaCertPath(), 'utf8');
@@ -482,7 +578,7 @@ export class IotPkiService implements OnModuleInit {
     const cert = await x509.X509CertificateGenerator.create(
       {
         serialNumber,
-        subject: `CN=${deviceId}, O=ABC Pharmacy IoT, C=VN`,
+        subject: `CN=${cleanDeviceId}, O=ABC Pharmacy IoT, C=VN`,
         issuer: caCert.subjectName,
         notBefore,
         notAfter: expiresAt,
@@ -594,6 +690,17 @@ export class IotPkiService implements OnModuleInit {
 
     const crlPem = crl.toString('pem') + '\n';
     this.writeFileAtomic(this.getCrlPath(), crlPem, 0o644);
+
+    // Ghi dấu vân tay danh sách serial bị thu hồi để Mosquitto phân biệt:
+    // - Thay đổi danh sách serial bị thu hồi -> restart gọn broker cắt đứt ngay phiên mTLS đang sống của thiết bị bị mất
+    // - Gia hạn nextUpdate định kỳ 24h (danh sách serial không đổi) -> chỉ gửi SIGHUP zero-downtime
+    const sortedSerials = entries
+      .map((e) => String(e.serialNumber || '').toUpperCase())
+      .sort()
+      .join('\n');
+    const revokedSetHash = crypto.createHash('sha256').update(sortedSerials).digest('hex');
+    this.writeFileAtomic(this.getCrlRevokedHashPath(), `${revokedSetHash}\n`, 0o644);
+
     return crlPem;
   }
 }

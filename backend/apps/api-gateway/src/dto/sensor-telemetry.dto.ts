@@ -117,13 +117,21 @@ export class EnrollRequestDto {
 
   @IsString()
   @MinLength(64)
-  @MaxLength(16384)
+  @MaxLength(4096)
   csrPem: string;
 
   @IsString()
   @IsOptional()
   @MaxLength(32)
   fwVersion?: string;
+}
+
+export class ApproveEnrollDto {
+  @IsString()
+  @Matches(/^[A-Fa-f0-9-]{16,24}$/, {
+    message: 'fingerprint bắt buộc và phải đúng định dạng SHA-256 SPKI (16 ký tự hex)',
+  })
+  fingerprint: string;
 }
 
 export class TriggerOtaDto {
@@ -134,7 +142,7 @@ export class TriggerOtaDto {
   version: string;
 
   @IsString()
-  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: false })
+  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: true })
   @MaxLength(512)
   url: string;
 
@@ -145,7 +153,7 @@ export class TriggerOtaDto {
   sha256: string;
 
   @IsString()
-  @MinLength(16)
-  @MaxLength(1024)
+  @MinLength(64)
+  @MaxLength(256)
   signature: string;
 }

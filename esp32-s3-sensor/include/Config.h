@@ -60,3 +60,5 @@ struct SensorSettings {
 constexpr const char *ENROLL_BASE_URL = "https://abcpharmacy.store/api/sensor";
 constexpr const char *TIME_SYNC_URL = "https://abcpharmacy.store/health";
 constexpr const char *DEFAULT_MQTT_URI = "mqtts://mqtt.abcpharmacy.store:8883";
+constexpr const char *OTA_ALLOWED_HOST = "abcpharmacy.store";
+constexpr const char *MQTT_ALLOWED_HOST = "mqtt.abcpharmacy.store";

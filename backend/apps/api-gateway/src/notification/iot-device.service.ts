@@ -16,11 +16,16 @@ import Redis from 'ioredis';
 import {
   IotDeviceStatus,
   IotOtaTarget,
+  PendingCsrCandidate,
   SensorStation,
   SensorStationDocument,
 } from './schemas/sensor-station.schema';
 import { RedisService } from '../redis/redis.service';
-import { IotPkiService } from '../common/iot-pki.service';
+import {
+  IotPkiService,
+  IOT_DEVICE_ID_REGEX,
+  isReservedIotDeviceId,
+} from '../common/iot-pki.service';
 
 export interface VerifiedStationContext {
   deviceId: string;
@@ -40,13 +45,16 @@ export interface IotCommandPublisher {
   publishDeviceConfig(station: VerifiedStationContext): void;
   publishOtaCommand(deviceId: string, ota: IotOtaTarget): void;
   publishRevokedNotice(deviceId: string, reason: string): void;
+  onDeviceLifecycleReset?(deviceId: string): void;
 }
 
-const DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
+const DEVICE_ID_REGEX = IOT_DEVICE_ID_REGEX;
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_HEX_REGEX = /^[a-fA-F0-9]{64}$/;
 const ENROLL_WINDOW_MS = 15 * 60 * 1000; // Cửa sổ đăng ký 15 phút
-const CERT_DELIVERY_WINDOW_MS = 5 * 60 * 1000; // Cửa sổ tải chứng chỉ 5 phút sau lần giao đầu tiên
+const CERT_DELIVERY_WINDOW_MS = 60 * 1000; // Cửa sổ tải chứng chỉ tối đa 60 giây sau lần giao đầu tiên
+const MAX_PENDING_CSR_CANDIDATES = 5; // Tối đa 5 ứng viên CSR trong cửa sổ 15 phút (chống DoS chiếm slot đăng ký)
+const DEFAULT_OTA_ALLOWED_HOSTS = ['abcpharmacy.store', 'www.abcpharmacy.store'];
 const CRL_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000; // Gia hạn crl.pem định kỳ mỗi 24 giờ tránh hết hạn CRL
 const REDIS_CONTROL_CHANNEL = 'iot:device:control';
 const MAX_STATION_CACHE_ENTRIES = 500;
@@ -137,7 +145,11 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
         try {
           const parsed = JSON.parse(rawMsg);
           if (parsed?.deviceId) {
-            this.invalidateCache(String(parsed.deviceId));
+            const targetId = String(parsed.deviceId);
+            this.invalidateCache(targetId);
+            if (['APPROVE', 'REOPEN', 'REVOKE', 'DELETE'].includes(String(parsed.action || ''))) {
+              this.commandPublisher?.onDeviceLifecycleReset?.(targetId);
+            }
           } else {
             this.invalidateCache();
           }
@@ -189,13 +201,42 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
    * Kiểm tra thu hồi tức thời 0ms trong Redis (bảo vệ khoảng trễ trước khi Mosquitto reload CRL)
    */
   public async isDeviceRevokedInRedis(deviceId: string): Promise<boolean> {
+    const state = await this.checkDeviceRevokedInRedis(deviceId);
+    return state === 'REVOKED';
+  }
+
+  /**
+   * Trả về trạng thái đầy đủ ('REVOKED' | 'OK' | 'UNAVAILABLE') để IotMqttService
+   * chuyển sang fail-closed (bỏ qua stationCache, truy vấn thẳng MongoDB) khi Redis mất kết nối.
+   */
+  public async checkDeviceRevokedInRedis(
+    deviceId: string,
+  ): Promise<'REVOKED' | 'OK' | 'UNAVAILABLE'> {
     const client = this.redisService?.getClient?.();
-    if (!client || client.status !== 'ready') return false;
+    if (!client || client.status !== 'ready') return 'UNAVAILABLE';
     try {
       const val = await client.get(`iot:revoked:${deviceId}`);
-      return val === '1';
+      return val === '1' ? 'REVOKED' : 'OK';
     } catch {
-      return false;
+      return 'UNAVAILABLE';
+    }
+  }
+
+  /**
+   * Sau khi ESP32-S3 kết nối mTLS online thành công lần đầu, xóa sạch certPem khỏi MongoDB
+   * để endpoint /enroll/status không bao giờ phát lại chứng chỉ lần thứ hai.
+   */
+  public async markCertProvisionedOnline(deviceId: string): Promise<void> {
+    if (!deviceId) return;
+    try {
+      await this.stationModel
+        .updateOne(
+          { deviceId, status: 'ACTIVE' },
+          { $unset: { certPem: 1 } },
+        )
+        .exec();
+    } catch (err: any) {
+      this.logger.warn(`[IoT-PKI] Loi don dep certPem sau khi online cho ${deviceId}: ${err?.message}`);
     }
   }
 
@@ -294,6 +335,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
     // Tuyệt đối không lộ PEM CSR chờ duyệt hay PEM cert nội bộ trên API danh sách
     delete obj.pendingCsrPem;
+    delete obj.pendingCsrCandidates;
     delete obj.certPem;
     delete obj.secretEncrypted;
     delete obj.secretKeyPrefix;
@@ -315,6 +357,11 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       isActive: status === 'ACTIVE',
       online: Boolean(obj.online),
       revokedCertSerials: Array.isArray(obj.revokedCertSerials) ? obj.revokedCertSerials : [],
+      pendingCandidateFingerprints: Array.isArray(obj.pendingCandidateFingerprints)
+        ? obj.pendingCandidateFingerprints
+        : obj.pendingFingerprint
+          ? [obj.pendingFingerprint]
+          : [],
     };
   }
 
@@ -386,8 +433,13 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     return doc;
   }
 
-  public async getStationContext(deviceId: string): Promise<VerifiedStationContext | null> {
-    const doc = await this.getStationDocCached(deviceId);
+  public async getStationContext(
+    deviceId: string,
+    options?: { bypassCache?: boolean },
+  ): Promise<VerifiedStationContext | null> {
+    const doc = options?.bypassCache
+      ? await this.stationModel.findOne({ deviceId }).lean().exec()
+      : await this.getStationDocCached(deviceId);
     if (!doc) return null;
     return this.toVerifiedContext(doc);
   }
@@ -402,37 +454,88 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
   // =========================================================================
   async submitEnrollCsr(deviceId: string, csrPem: string, fwVersion?: string) {
     const cleanId = String(deviceId || '').trim();
-    if (!DEVICE_ID_REGEX.test(cleanId)) {
-      throw new BadRequestException('deviceId không hợp lệ');
+    if (!DEVICE_ID_REGEX.test(cleanId) || isReservedIotDeviceId(cleanId)) {
+      throw new BadRequestException('deviceId không hợp lệ hoặc nằm trong danh sách bị cấm');
     }
 
-    const existing = await this.stationModel.findOne({ deviceId: cleanId }).exec();
+    const query = this.stationModel.findOne({ deviceId: cleanId });
+    const existing =
+      typeof query?.select === 'function'
+        ? await query.select('+pendingCsrPem +pendingCsrCandidates').exec()
+        : await query.exec();
     if (!existing) {
       throw new ForbiddenException('Cửa sổ đăng ký thiết bị không mở hoặc thiết bị chưa được khai báo');
     }
 
     const nowMs = Date.now();
     const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
-    if (existing.status !== 'AWAITING_ENROLL' || !expiresAtMs || expiresAtMs <= nowMs) {
+    const isWindowOpen =
+      (existing.status === 'AWAITING_ENROLL' || existing.status === 'PENDING_APPROVAL') &&
+      Boolean(expiresAtMs) &&
+      expiresAtMs > nowMs;
+
+    if (!isWindowOpen) {
       throw new ForbiddenException('Cửa sổ đăng ký thiết bị không mở hoặc đã hết hạn (15 phút)');
     }
 
     const verified = await this.pkiService.verifyAndParseCsr(csrPem, cleanId);
+    const cleanFw =
+      fwVersion && typeof fwVersion === 'string' ? fwVersion.trim().slice(0, 32) : undefined;
 
+    // Chống Enrollment Squatting DoS: cho phép lưu tối đa 5 ứng viên CSR riêng biệt trong cửa sổ 15 phút
+    // để kẻ tấn công không thể khóa cứng thiết bị thật bằng 1 yêu cầu giả gửi trước.
+    const candidates: PendingCsrCandidate[] = Array.isArray(existing.pendingCsrCandidates)
+      ? [...existing.pendingCsrCandidates]
+      : [];
+    if (candidates.length === 0 && existing.pendingCsrPem && existing.pendingFingerprint) {
+      candidates.push({
+        fingerprint: existing.pendingFingerprint,
+        csrPem: existing.pendingCsrPem,
+        fwVersion: existing.fwVersion,
+        submittedAt: new Date(nowMs),
+      });
+    }
+
+    const normNewFp = this.pkiService.normalizeFingerprint(verified.fingerprint);
+    const existingIdx = candidates.findIndex(
+      (c) => this.pkiService.normalizeFingerprint(c.fingerprint) === normNewFp,
+    );
+
+    if (existingIdx >= 0) {
+      candidates[existingIdx] = {
+        fingerprint: verified.fingerprint,
+        csrPem: csrPem.trim(),
+        fwVersion: cleanFw || candidates[existingIdx].fwVersion,
+        submittedAt: new Date(nowMs),
+      };
+    } else {
+      if (candidates.length >= MAX_PENDING_CSR_CANDIDATES) {
+        throw new ForbiddenException(
+          'Cửa sổ đăng ký đã đạt giới hạn tối đa ứng viên CSR — vui lòng yêu cầu Admin IT mở lại cửa sổ mới',
+        );
+      }
+      candidates.push({
+        fingerprint: verified.fingerprint,
+        csrPem: csrPem.trim(),
+        fwVersion: cleanFw,
+        submittedAt: new Date(nowMs),
+      });
+    }
+
+    existing.pendingCsrCandidates = candidates;
+    existing.pendingCandidateFingerprints = candidates.map((c) => c.fingerprint);
     existing.pendingCsrPem = csrPem.trim();
     existing.pendingFingerprint = verified.fingerprint;
     existing.status = 'PENDING_APPROVAL';
     existing.isActive = false;
-    if (fwVersion && typeof fwVersion === 'string') {
-      existing.fwVersion = fwVersion.trim().slice(0, 32);
-    }
+    // Không ghi đè existing.fwVersion từ CSR chưa xác thực (chỉ cập nhật từ ứng viên được Admin chọn khi duyệt)
 
     await existing.save();
     this.invalidateCache(cleanId);
     await this.publishControlEvent('ENROLL_REQUEST', cleanId);
 
     this.logger.log(
-      `[IoT-Enroll] Nhan CSR hop le tu ${cleanId} (${verified.keyAlgorithm}), Fingerprint=${verified.fingerprint} -> Cho Admin IT duyet`,
+      `[IoT-Enroll] Nhan CSR hop le tu ${cleanId} (${verified.keyAlgorithm}), Fingerprint=${verified.fingerprint} (candidates=${candidates.length}) -> Cho Admin IT duyet`,
     );
 
     return {
@@ -442,23 +545,72 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async approveEnroll(deviceId: string, adminIdentifier: string) {
+  async approveEnroll(
+    deviceId: string,
+    adminIdentifier: string,
+    expectedFingerprint?: string,
+  ) {
+    if (isReservedIotDeviceId(deviceId)) {
+      throw new BadRequestException(`Không thể duyệt định danh đặc quyền bị cấm: ${deviceId}`);
+    }
+
     const existing = await this.stationModel
       .findOne({ deviceId })
-      .select('+pendingCsrPem')
+      .select('+pendingCsrPem +pendingCsrCandidates')
       .exec();
     if (!existing) {
       throw new NotFoundException(`Không tìm thấy thiết bị IoT: ${deviceId}`);
     }
-    if (existing.status !== 'PENDING_APPROVAL' || !existing.pendingCsrPem) {
+
+    const candidates: PendingCsrCandidate[] = Array.isArray(existing.pendingCsrCandidates)
+      ? existing.pendingCsrCandidates
+      : [];
+    if (candidates.length === 0 && existing.pendingCsrPem && existing.pendingFingerprint) {
+      candidates.push({
+        fingerprint: existing.pendingFingerprint,
+        csrPem: existing.pendingCsrPem,
+        fwVersion: existing.fwVersion,
+        submittedAt: new Date(),
+      });
+    }
+
+    if (existing.status !== 'PENDING_APPROVAL' || candidates.length === 0) {
       throw new BadRequestException(
         `Thiết bị ${deviceId} không có yêu cầu CSR đang chờ duyệt (trạng thái hiện tại: ${existing.status})`,
       );
     }
 
+    const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
+    if (expiresAtMs > 0 && expiresAtMs <= Date.now()) {
+      throw new BadRequestException(
+        `Cửa sổ đăng ký 15 phút của thiết bị ${deviceId} đã hết hạn. Vui lòng mở lại cửa sổ đăng ký mới (reopen-enroll)!`,
+      );
+    }
+
+    const normExpected = expectedFingerprint
+      ? this.pkiService.normalizeFingerprint(expectedFingerprint)
+      : '';
+    if (normExpected.length !== 16) {
+      throw new BadRequestException(
+        `Bắt buộc cung cấp chính xác SHA-256 SPKI Key Fingerprint (16 ký tự hex) đối chiếu từ phần cứng ESP32-S3 khi duyệt ${deviceId}!`,
+      );
+    }
+
+    const selectedCandidate = candidates.find((c) =>
+      this.timingSafeEqualStr(
+        normExpected,
+        this.pkiService.normalizeFingerprint(c.fingerprint),
+      ),
+    );
+    if (!selectedCandidate) {
+      throw new BadRequestException(
+        `Fingerprint xác nhận (${expectedFingerprint}) không khớp với bất kỳ CSR nào đang chờ duyệt của ${deviceId}`,
+      );
+    }
+
     const signed = await this.pkiService.signDeviceCertificate(
       deviceId,
-      existing.pendingCsrPem,
+      selectedCandidate.csrPem,
       180,
     );
 
@@ -472,12 +624,18 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     existing.certDeliveredAt = undefined;
     existing.pendingCsrPem = undefined;
     existing.pendingFingerprint = undefined;
+    existing.pendingCsrCandidates = [];
+    existing.pendingCandidateFingerprints = [];
     existing.enrollExpiresAt = undefined;
+    if (selectedCandidate.fwVersion) {
+      existing.fwVersion = selectedCandidate.fwVersion;
+    }
 
     await existing.save();
 
     await this.clearRevokedInRedis(deviceId);
     this.invalidateCache(deviceId);
+    this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
     await this.publishControlEvent('APPROVE', deviceId);
 
     const ctx = this.toVerifiedContext(existing);
@@ -493,7 +651,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
   async getEnrollStatus(deviceId: string, fingerprint: string) {
     const cleanId = String(deviceId || '').trim();
     const normFp = this.pkiService.normalizeFingerprint(fingerprint);
-    if (!DEVICE_ID_REGEX.test(cleanId) || normFp.length !== 16) {
+    if (!DEVICE_ID_REGEX.test(cleanId) || isReservedIotDeviceId(cleanId) || normFp.length !== 16) {
       return { status: 'REJECTED' as const };
     }
 
@@ -506,8 +664,20 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (existing.status === 'PENDING_APPROVAL') {
-      const pendingNorm = this.pkiService.normalizeFingerprint(existing.pendingFingerprint || '');
-      if (!this.timingSafeEqualStr(normFp, pendingNorm)) {
+      const expiresAtMs = existing.enrollExpiresAt ? new Date(existing.enrollExpiresAt).getTime() : 0;
+      if (expiresAtMs > 0 && expiresAtMs <= Date.now()) {
+        return { status: 'REJECTED' as const };
+      }
+      const fpList: string[] = Array.isArray(existing.pendingCandidateFingerprints) &&
+        existing.pendingCandidateFingerprints.length > 0
+        ? existing.pendingCandidateFingerprints
+        : existing.pendingFingerprint
+          ? [existing.pendingFingerprint]
+          : [];
+      const matchedPending = fpList.some((fp) =>
+        this.timingSafeEqualStr(normFp, this.pkiService.normalizeFingerprint(fp)),
+      );
+      if (!matchedPending) {
         return { status: 'REJECTED' as const };
       }
       return { status: 'PENDING_APPROVAL' as const };
@@ -574,6 +744,11 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     const deviceId = String(dto.deviceId || '').trim();
     if (!DEVICE_ID_REGEX.test(deviceId)) {
       throw new BadRequestException('Mã thiết bị (deviceId) phải dài 4-32 ký tự (A-Z, 0-9, _, -)');
+    }
+    if (isReservedIotDeviceId(deviceId)) {
+      throw new BadRequestException(
+        `Mã thiết bị "${deviceId}" trùng với định danh đặc quyền hệ thống và bị cấm sử dụng`,
+      );
     }
 
     const targetType: 'WAREHOUSE' | 'BRANCH' =
@@ -664,6 +839,8 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     existing.enrollExpiresAt = new Date(Date.now() + ENROLL_WINDOW_MS);
     existing.pendingCsrPem = undefined;
     existing.pendingFingerprint = undefined;
+    existing.pendingCsrCandidates = [];
+    existing.pendingCandidateFingerprints = [];
     existing.publicKeyPem = undefined;
     existing.certPem = undefined;
     existing.certSerial = undefined;
@@ -678,6 +855,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     }
 
     this.invalidateCache(deviceId);
+    this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
     await this.publishControlEvent('REOPEN', deviceId);
 
     this.logger.warn(
@@ -710,19 +888,23 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     existing.online = false;
     existing.pendingCsrPem = undefined;
     existing.pendingFingerprint = undefined;
+    existing.pendingCsrCandidates = [];
+    existing.pendingCandidateFingerprints = [];
+    existing.certPem = undefined;
     existing.enrollExpiresAt = undefined;
 
     await existing.save();
 
     await this.markRevokedInRedis(deviceId);
-    await this.syncCrlFromDatabase(extraRevoked);
-    this.invalidateCache(deviceId);
-    await this.publishControlEvent('REVOKE', deviceId);
-
+    // Phát thông báo revoked xuống thiết bị đang kết nối TRƯỚC khi ghi lại CRL kích hoạt restart Mosquitto
     this.commandPublisher?.publishRevokedNotice(
       deviceId,
       'Thiết bị đã bị Admin IT thu hồi chứng chỉ vĩnh viễn (CRL)',
     );
+    await this.syncCrlFromDatabase(extraRevoked);
+    this.invalidateCache(deviceId);
+    this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
+    await this.publishControlEvent('REVOKE', deviceId);
 
     this.logger.warn(
       `[IoT-PKI] Admin ${adminIdentifier} da thu hoi vinh vien ${deviceId} (CRL serial=${extraRevoked.join(',') || 'none'})`,
@@ -798,6 +980,50 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     return this.toPublicStation(existing);
   }
 
+  private getAllowedOtaHosts(): Set<string> {
+    const raw = (process.env.IOT_OTA_ALLOWED_HOSTS || '').trim();
+    const list = raw
+      ? raw
+          .split(',')
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean)
+      : DEFAULT_OTA_ALLOWED_HOSTS;
+    return new Set(list);
+  }
+
+  private getOtaSigningPublicKey(): crypto.KeyObject | null {
+    const rawPem = (process.env.IOT_OTA_SIGNING_PUBKEY_PEM || '').trim();
+    if (!rawPem) return null;
+    const normalizedPem = rawPem.replace(/\\n/g, '\n');
+    const pubKey = crypto.createPublicKey(normalizedPem);
+    const details = pubKey.asymmetricKeyDetails || {};
+    if (
+      pubKey.asymmetricKeyType !== 'ec' ||
+      (details.namedCurve !== 'prime256v1' && details.namedCurve !== 'P-256')
+    ) {
+      throw new BadRequestException('IOT_OTA_SIGNING_PUBKEY_PEM phải là khóa công khai ECDSA P-256');
+    }
+    return pubKey;
+  }
+
+  private compareSemver(a: string, b: string): number {
+    const parse = (v: string) => {
+      const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v.trim());
+      if (!m) return null;
+      return { maj: Number(m[1]), min: Number(m[2]), pat: Number(m[3]), pre: m[4] || '' };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    if (!pa || !pb) return -1;
+    if (pa.maj !== pb.maj) return pa.maj > pb.maj ? 1 : -1;
+    if (pa.min !== pb.min) return pa.min > pb.min ? 1 : -1;
+    if (pa.pat !== pb.pat) return pa.pat > pb.pat ? 1 : -1;
+    if (!pa.pre && pb.pre) return 1;
+    if (pa.pre && !pb.pre) return -1;
+    if (pa.pre !== pb.pre) return pa.pre > pb.pre ? 1 : -1;
+    return 0;
+  }
+
   async triggerOta(
     deviceId: string,
     dto: { version: string; url: string; sha256: string; signature: string },
@@ -817,6 +1043,13 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     if (!SEMVER_REGEX.test(version)) {
       throw new BadRequestException('Phiên bản firmware (version) phải đúng định dạng SemVer (ví dụ: 5.0.1)');
     }
+    if (existing.fwVersion && SEMVER_REGEX.test(existing.fwVersion.trim())) {
+      if (this.compareSemver(version, existing.fwVersion) <= 0) {
+        throw new BadRequestException(
+          `Chặn hạ cấp (Anti-Downgrade): phiên bản OTA (${version}) phải lớn hơn phiên bản hiện tại (${existing.fwVersion})`,
+        );
+      }
+    }
 
     const urlStr = String(dto.url || '').trim();
     let parsedUrl: URL;
@@ -828,6 +1061,19 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     if (parsedUrl.protocol !== 'https:') {
       throw new BadRequestException('Signed OTA bắt buộc sử dụng giao thức HTTPS');
     }
+    if (parsedUrl.port && parsedUrl.port !== '443') {
+      throw new BadRequestException(`URL firmware OTA chỉ được phép dùng cổng HTTPS chuẩn 443 (nhận được :${parsedUrl.port})`);
+    }
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new BadRequestException('URL firmware OTA không được chứa thông tin xác thực nhúng');
+    }
+    const allowedHosts = this.getAllowedOtaHosts();
+    const targetHost = parsedUrl.hostname.toLowerCase();
+    if (!allowedHosts.has(targetHost)) {
+      throw new BadRequestException(
+        `Tên miền tải OTA (${targetHost}) không nằm trong danh sách cho phép (${Array.from(allowedHosts).join(', ')})`,
+      );
+    }
 
     const sha256 = String(dto.sha256 || '').trim().toLowerCase();
     if (!SHA256_HEX_REGEX.test(sha256)) {
@@ -835,8 +1081,38 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     }
 
     const signature = String(dto.signature || '').trim();
-    if (!signature || signature.length < 16 || !/^[A-Za-z0-9+/=]+$/.test(signature)) {
+    if (!signature || !/^[A-Za-z0-9+/=]+$/.test(signature)) {
       throw new BadRequestException('Chữ ký ECDSA OTA (signature Base64) không hợp lệ');
+    }
+    const sigBuf = Buffer.from(signature, 'base64');
+    if (sigBuf.length < 64 || sigBuf.length > 76 || sigBuf[0] !== 0x30) {
+      throw new BadRequestException(
+        'Chữ ký ECDSA P-256 ASN.1 DER không đúng cấu trúc mật mã học',
+      );
+    }
+
+    // Xác minh mật mã học chữ ký ràng buộc version + sha256 (`ABC_OTA_V1\n<version>\n<sha256>\n`)
+    // Production bắt buộc fail-closed nếu chưa cấu hình IOT_OTA_SIGNING_PUBKEY_PEM
+    const otaPubKey = this.getOtaSigningPublicKey();
+    if (!otaPubKey) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException(
+          'Máy chủ chưa cấu hình IOT_OTA_SIGNING_PUBKEY_PEM để xác minh chữ ký Signed OTA trên Production',
+        );
+      }
+    } else {
+      const signingPayload = Buffer.from(`ABC_OTA_V1\n${version}\n${sha256}\n`, 'utf8');
+      const sigValid = crypto.verify(
+        'sha256',
+        signingPayload,
+        { key: otaPubKey, dsaEncoding: 'der' },
+        sigBuf,
+      );
+      if (!sigValid) {
+        throw new BadRequestException(
+          'Chữ ký số ECDSA P-256 không khớp với cặp (version, sha256) của gói OTA!',
+        );
+      }
     }
 
     const otaTarget: IotOtaTarget = {
@@ -884,6 +1160,7 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
     }
 
     this.invalidateCache(deviceId);
+    this.commandPublisher?.onDeviceLifecycleReset?.(deviceId);
     await this.publishControlEvent('DELETE', deviceId);
 
     this.logger.warn(

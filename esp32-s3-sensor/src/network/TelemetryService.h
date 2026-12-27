@@ -15,8 +15,9 @@
 #include "PkiEnrollmentService.h"
 #include "SignedOtaService.h"
 
-// Cau truc ban ghi nhi phan luu truc tiep tren Flash LittleFS (48 bytes)
+// Cau truc ban ghi nhi phan luu truc tiep tren Flash LittleFS (52 bytes)
 struct TelemetryRecord {
+    uint32_t boot;
     uint32_t seq;
     uint32_t timestamp;
     float temperature;
@@ -91,6 +92,7 @@ private:
     SensorSettings &sharedSettings;
     PkiEnrollmentService pkiEnroll;
 
+    uint32_t bootCount;
     uint32_t packetSeq;
     String cachedDeviceId;
     bool littleFsMounted;
@@ -115,6 +117,7 @@ private:
 
     // Bo dem ghep manh MQTT_EVENT_DATA cho lenh cmd lon
     String cmdRxBuffer;
+    bool cmdRxTopicValid;
 
     // Hang doi lenh OTA de thuc thi ben ngoai MQTT event callback
     volatile bool pendingOtaFlag;

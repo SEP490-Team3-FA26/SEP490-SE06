@@ -56,6 +56,8 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
   const mockIotDeviceService = {
     registerCommandPublisher: jest.fn(),
     isDeviceRevokedInRedis: jest.fn().mockResolvedValue(false),
+    checkDeviceRevokedInRedis: jest.fn().mockResolvedValue('OK'),
+    markCertProvisionedOnline: jest.fn().mockResolvedValue(undefined),
     getStationContext: jest.fn().mockResolvedValue(defaultBranchStation),
     touchLastSeen: jest.fn(),
     updatePresence: jest.fn().mockResolvedValue(undefined),
@@ -101,9 +103,39 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       }),
       expire: jest.fn(async () => 1),
       del: jest.fn(async (k: string) => (redisStore.delete(k) ? 1 : 0)),
+      eval: jest.fn(async (script: string, _numKeys: number, key: string, ...args: string[]) => {
+        if (script.includes("redis.call('INCR'")) {
+          const next = Number(redisStore.get(key) || '0') + 1;
+          redisStore.set(key, String(next));
+          return next;
+        }
+        const cur = redisStore.get(key);
+        let curBoot = 0;
+        let curSeq = 0;
+        if (cur) {
+          const parts = cur.split(':');
+          if (parts.length === 2) {
+            curBoot = Number(parts[0]) || 0;
+            curSeq = Number(parts[1]) || 0;
+          } else {
+            curSeq = Number(cur) || 0;
+          }
+        }
+        for (let i = 0; i < args.length; i += 2) {
+          const b = Number(args[i]);
+          const s = Number(args[i + 1]);
+          if (!Number.isFinite(b) || !Number.isFinite(s) || b < 0 || s <= 0) return 0;
+          if (b < curBoot || (b === curBoot && s <= curSeq)) return 0;
+          curBoot = b;
+          curSeq = s;
+        }
+        redisStore.set(key, `${curBoot}:${curSeq}`);
+        return 1;
+      }),
     };
 
     mockIotDeviceService.isDeviceRevokedInRedis.mockResolvedValue(false);
+    mockIotDeviceService.checkDeviceRevokedInRedis.mockResolvedValue('OK');
     mockIotDeviceService.getStationContext.mockResolvedValue(defaultBranchStation);
 
     const module: TestingModule = await Test.createTestingModule({
@@ -191,45 +223,38 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
     });
 
-    it('TC-SENSOR-NORM-05: Tin status online:true KHÔNG retain (thiết bị vừa reboot/mTLS mới) reset iot:seq để nhận lại seq=1, còn tin retain cũ thì KHÔNG reset', async () => {
-      // 1. Thiết bị gửi seq=500 trước khi reboot
+    it('TC-SENSOR-NORM-05: Chặn tự reset seq qua /status và chấp nhận reboot hợp lệ bằng monotonic (boot, seq)', async () => {
+      // 1. Thiết bị gửi boot=1, seq=500 trước khi reboot
       await mqttService.handleMqttMessage(
         'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
-        Buffer.from(JSON.stringify({ seq: 500, metrics: { temperature: 25.0, humidity: 55.0 } })),
+        Buffer.from(JSON.stringify({ boot: 1, seq: 500, metrics: { temperature: 25.0, humidity: 55.0 } })),
       );
-      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('500');
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:500');
       expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
 
-      // 2. Tin status online:true có cờ retain=true (do Gateway reconnect nhận lại từ broker) -> KHÔNG được reset seq
+      // 2. Gửi /status online:true (cả retain và non-retain) KHÔNG ĐƯỢC reset iot:seq (chống client tự reset Anti-Replay)
       await mqttService.handleMqttMessage(
         'abcpharmacy/devices/ESP32S3_A1B2C3/status',
         Buffer.from(JSON.stringify({ online: true, fw_version: '5.0.0' })),
-        true,
+        false,
       );
-      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('500');
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:500');
+      expect(mockIotDeviceService.markCertProvisionedOnline).toHaveBeenCalledWith('ESP32S3_A1B2C3');
 
-      // Gói tin seq=1 lúc này vẫn bị chặn do chưa reset
+      // Phát lại boot=1, seq=1 vẫn bị chặn
       await mqttService.handleMqttMessage(
         'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
-        Buffer.from(JSON.stringify({ seq: 1, metrics: { temperature: 25.1, humidity: 55.0 } })),
+        Buffer.from(JSON.stringify({ boot: 1, seq: 1, metrics: { temperature: 25.1, humidity: 55.0 } })),
       );
       expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
 
-      // 3. ESP32 reboot/OTA hoàn tất -> publish online:true KHÔNG retain (retain=false) -> xóa iot:seq
-      await mqttService.handleMqttMessage(
-        'abcpharmacy/devices/ESP32S3_A1B2C3/status',
-        Buffer.from(JSON.stringify({ online: true, fw_version: '5.0.1' })),
-        false,
-      );
-      expect(redisStore.has('iot:seq:ESP32S3_A1B2C3')).toBe(false);
-
-      // Gói tin đầu tiên sau reboot (seq=1) được chấp nhận trơn tru
+      // 3. ESP32 reboot/OTA hợp lệ -> NVS tăng boot=2, gửi seq=1 -> được chấp nhận nguyên tử
       await mqttService.handleMqttMessage(
         'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
-        Buffer.from(JSON.stringify({ seq: 1, metrics: { temperature: 25.2, humidity: 55.0 } })),
+        Buffer.from(JSON.stringify({ boot: 2, seq: 1, metrics: { temperature: 25.2, humidity: 55.0 } })),
       );
       expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
-      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1');
+      expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('2:1');
     });
 
     it('TC-SENSOR-NORM-04: Endpoint Admin IT provisionDevice KHÔNG trả deviceSecret và getStations lấy trực tiếp từ Gateway', async () => {
@@ -277,12 +302,53 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
     });
 
-    it('TC-SENSOR-ABNORM-02: Loại bỏ tức thời 0ms khi thiết bị nằm trong Redis iot:revoked:<deviceId>', async () => {
-      mockIotDeviceService.isDeviceRevokedInRedis.mockResolvedValueOnce(true);
+    it('TC-SENSOR-ABNORM-02: Loại bỏ tức thời 0ms khi thiết bị nằm trong Redis iot:revoked:<deviceId> và fail-closed bypassCache khi Redis lỗi', async () => {
+      mockIotDeviceService.checkDeviceRevokedInRedis.mockResolvedValueOnce('REVOKED');
 
       await mqttService.handleMqttMessage(
         'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
         Buffer.from(JSON.stringify({ seq: 5, metrics: { temperature: 70, humidity: 40 } })),
+      );
+
+      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+      expect(mockPushService.sendToFacilityManager).not.toHaveBeenCalled();
+
+      // Khi Redis mất kết nối (UNAVAILABLE) -> bắt buộc bỏ qua stationCache, truy vấn thẳng MongoDB
+      mockIotDeviceService.checkDeviceRevokedInRedis.mockResolvedValueOnce('UNAVAILABLE');
+      mockIotDeviceService.getStationContext.mockResolvedValueOnce({
+        ...defaultBranchStation,
+        status: 'REVOKED',
+      });
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ seq: 6, metrics: { temperature: 70, humidity: 40 } })),
+      );
+      expect(mockIotDeviceService.getStationContext).toHaveBeenCalledWith('ESP32S3_A1B2C3', {
+        bypassCache: true,
+      });
+      expect(mockInventoryClient.emit).not.toHaveBeenCalled();
+    });
+
+    it('TC-SENSOR-ABNORM-07: Từ chối gói tin có seq = 0, thiếu seq, hoặc gói telemetry có cờ retain=true', async () => {
+      await expect(
+        mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ seq: 0, metrics: { temperature: 25, humidity: 50 } })),
+        ),
+      ).rejects.toThrow();
+
+      await expect(
+        mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ metrics: { temperature: 25, humidity: 50 } })),
+        ),
+      ).rejects.toThrow();
+
+      // Gói telemetry có retain=true phải bị bỏ qua hoàn toàn
+      await mqttService.handleMqttMessage(
+        'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+        Buffer.from(JSON.stringify({ boot: 1, seq: 1, metrics: { temperature: 70, humidity: 40 } })),
+        true,
       );
 
       expect(mockInventoryClient.emit).not.toHaveBeenCalled();

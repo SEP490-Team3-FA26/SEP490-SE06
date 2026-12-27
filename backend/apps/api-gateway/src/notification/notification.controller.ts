@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException, NotFoundException, BadRequestException, Optional, Inject, forwardRef } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Query, Param, Req, UseGuards, Logger, ForbiddenException, NotFoundException, BadRequestException, HttpException, HttpStatus, Optional, Inject, forwardRef } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
 import { PushNotificationService } from './push-notification.service';
@@ -20,6 +20,8 @@ import {
 @UseGuards(JwtAuthGuard)
 export class NotificationController {
   private readonly logger = new Logger(NotificationController.name);
+  // Rate-limit test báo cháy/quá nhiệt IoT: tối đa 3 lần / 5 phút mỗi cơ sở (chống spam cảnh báo khẩn cấp)
+  private readonly testAlertRateMap = new Map<string, { count: number; resetAt: number }>();
 
   constructor(
     private readonly notificationService: NotificationService,
@@ -210,6 +212,10 @@ export class NotificationController {
     if (!['warehouse', 'warehouse_manager', 'branch', 'admin'].includes(role)) {
       throw new ForbiddenException('Chỉ thủ kho, quản lý cơ sở hoặc admin mới có quyền test cảnh báo IoT');
     }
+    const userBranchId = String(user?.branchId || '').trim();
+    if (role === 'branch' && !userBranchId) {
+      throw new ForbiddenException('Tài khoản quản lý cơ sở thiếu thông tin chi nhánh (branchId)');
+    }
 
     const type = body.type === 'FIRE_EMERGENCY' ? 'FIRE_EMERGENCY' : 'GSP_WARNING';
     const requestedDeviceId = String(body?.deviceId || '').trim();
@@ -219,6 +225,10 @@ export class NotificationController {
         : null;
 
     if (requestedDeviceId && this.iotDeviceService && !station) {
+      // Trả đồng nhất 403 cho role không phải admin để chặn dò quét deviceId (Enumeration Oracle)
+      if (role !== 'admin') {
+        throw new ForbiddenException('Bạn không có quyền thử nghiệm cảnh báo cho trạm cảm biến này');
+      }
       throw new NotFoundException(`Không tìm thấy trạm cảm biến IoT ${requestedDeviceId} trên hệ thống`);
     }
 
@@ -231,14 +241,35 @@ export class NotificationController {
     const targetId = station
       ? station.targetId
       : role === 'branch'
-        ? String(user.branchId || '')
+        ? userBranchId
         : 'CENTRAL_WH';
 
-    if (role === 'branch' && (targetType !== 'BRANCH' || targetId !== String(user.branchId || ''))) {
+    if (role === 'branch' && (targetType !== 'BRANCH' || targetId !== userBranchId)) {
       throw new ForbiddenException('Bạn chỉ có thể thử nghiệm cảnh báo cho trạm thuộc chi nhánh mình');
     }
     if ((role === 'warehouse' || role === 'warehouse_manager') && targetType !== 'WAREHOUSE') {
       throw new ForbiddenException('Quản lý Kho Tổng chỉ có thể thử nghiệm cảnh báo cho trạm Kho Tổng');
+    }
+
+    // Rate-limit theo cơ sở (3 lần / 5 phút) chống spam báo cháy khẩn cấp
+    const rlKey = `${targetType}:${targetId}`;
+    const nowMs = Date.now();
+    if (this.testAlertRateMap.size > 200) {
+      for (const [k, v] of this.testAlertRateMap.entries()) {
+        if (nowMs >= v.resetAt) this.testAlertRateMap.delete(k);
+      }
+    }
+    const rlEntry = this.testAlertRateMap.get(rlKey);
+    if (rlEntry && nowMs < rlEntry.resetAt) {
+      if (rlEntry.count >= 3) {
+        throw new HttpException(
+          'Bạn đã gửi quá 3 lần thử nghiệm cảnh báo IoT trong 5 phút. Vui lòng thử lại sau.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      rlEntry.count += 1;
+    } else {
+      this.testAlertRateMap.set(rlKey, { count: 1, resetAt: nowMs + 5 * 60 * 1000 });
     }
 
     const deviceId = station?.deviceId || requestedDeviceId || 'ESP32S3_DEMO';

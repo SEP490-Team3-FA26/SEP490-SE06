@@ -10,7 +10,10 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/x509_csr.h>
+#include <mbedtls/x509_crt.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/platform_util.h>
 #include <mbedtls/error.h>
 
 PkiEnrollmentService::PkiEnrollmentService()
@@ -24,11 +27,12 @@ PkiEnrollmentService::~PkiEnrollmentService() {
 }
 
 void PkiEnrollmentService::clearRamSecrets() {
-    // Ghi de vung nho truoc khi giai phong de giam thieu du lieu nhay cam con sot trong Heap
+    // Dung mbedtls_platform_zeroize de chong compiler Dead Store Elimination khi xoa Private Key tren Heap
     if (this->ramClientKeyPem.length() > 0) {
-        for (size_t i = 0; i < this->ramClientKeyPem.length(); i++) {
-            this->ramClientKeyPem.setCharAt(i, '\0');
-        }
+        mbedtls_platform_zeroize(
+            const_cast<char *>(this->ramClientKeyPem.c_str()),
+            this->ramClientKeyPem.length()
+        );
     }
     this->ramClientKeyPem = "";
     this->ramCsrPem = "";
@@ -138,6 +142,8 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
     }
 
     time_t parsedEpoch = 0;
+    bool statusLineChecked = false;
+    bool httpStatusOk = false;
     uint32_t readDeadline = millis() + 4000;
     while ((client.connected() || client.available()) && millis() < readDeadline) {
         if (!client.available()) {
@@ -147,6 +153,17 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
         String line = client.readStringUntil('\n');
         line.trim();
         if (line.length() == 0) break;
+        if (!statusLineChecked) {
+            statusLineChecked = true;
+            // Bat buoc HTTP/1.x 200 OK truoc khi tin tuong header Date (tranh trang loi/proxy 5xx)
+            if (line.startsWith("HTTP/1.") && line.indexOf(" 200") > 0) {
+                httpStatusOk = true;
+            } else {
+                Serial.printf("[RTC-HTTPS] Tu choi dong bo gio: trang thai HTTP khong hop le (%s)\n", line.c_str());
+                break;
+            }
+            continue;
+        }
         String lower = line;
         lower.toLowerCase();
         if (lower.startsWith("date:")) {
@@ -158,7 +175,13 @@ bool PkiEnrollmentService::syncTimeViaHttpsDate(const char *healthUrl) {
     }
     client.stop();
 
-    if (parsedEpoch >= 1700000000) {
+    if (httpStatusOk && parsedEpoch >= 1700000000) {
+        time_t curEpoch = time(nullptr);
+        if (curEpoch >= 1700000000 && parsedEpoch + 300 < curEpoch) {
+            Serial.printf("[RTC-HTTPS] CANH BAO: Tu choi giat lui dong ho (%lld < %lld)!\n",
+                          (long long)parsedEpoch, (long long)curEpoch);
+            return false;
+        }
         struct timeval tv;
         tv.tv_sec = parsedEpoch;
         tv.tv_usec = 0;
@@ -257,10 +280,10 @@ bool PkiEnrollmentService::generateKeypairAndCsr(const String &deviceId) {
         ok = true;
     } while (false);
 
-    // Xoa sach buffer tam tren stack
-    memset(keyPemBuf, 0, sizeof(keyPemBuf));
-    memset(pubDerBuf, 0, sizeof(pubDerBuf));
-    memset(csrPemBuf, 0, sizeof(csrPemBuf));
+    // Xoa sach buffer tam tren stack bang mbedtls_platform_zeroize (khong bi compiler toi uu bo qua)
+    mbedtls_platform_zeroize(keyPemBuf, sizeof(keyPemBuf));
+    mbedtls_platform_zeroize(pubDerBuf, sizeof(pubDerBuf));
+    mbedtls_platform_zeroize(csrPemBuf, sizeof(csrPemBuf));
     mbedtls_x509write_csr_free(&csr);
     mbedtls_pk_free(&pk);
 
@@ -404,6 +427,83 @@ EnrollPollStatus PkiEnrollmentService::pollEnrollmentStatus(const String &device
                 if (certStr.indexOf("BEGIN CERTIFICATE") >= 0 &&
                     caStr.indexOf("BEGIN CERTIFICATE") >= 0 &&
                     StorageManager::isAllowedMqttsUrl(uriStr)) {
+                    // Xac minh mat ma hoc chung chi X.509 & chuoi tin cay Internal CA tra ve:
+                    // 1. Parse ca certPem va caCertPem bang mbedTLS
+                    // 2. Xac thuc chuoi ky mbedtls_x509_crt_verify(clientCert, internalCA)
+                    // 3. SPKI Fingerprint cua cert KHOP TUYET DOI voi cap khoa ECDSA sinh tren chip
+                    // 4. Common Name (CN) trong Subject KHOP TUYET DOI voi deviceId
+                    bool certVerified = false;
+                    mbedtls_x509_crt parsedCrt;
+                    mbedtls_x509_crt parsedCa;
+                    mbedtls_x509_crt_init(&parsedCrt);
+                    mbedtls_x509_crt_init(&parsedCa);
+                    int parseRet = mbedtls_x509_crt_parse(
+                        &parsedCrt,
+                        reinterpret_cast<const unsigned char *>(certStr.c_str()),
+                        certStr.length() + 1
+                    );
+                    int parseCaRet = mbedtls_x509_crt_parse(
+                        &parsedCa,
+                        reinterpret_cast<const unsigned char *>(caStr.c_str()),
+                        caStr.length() + 1
+                    );
+                    if (parseRet == 0 && parseCaRet == 0) {
+                        uint32_t verifyFlags = 0;
+                        int chainRet = mbedtls_x509_crt_verify(
+                            &parsedCrt, &parsedCa, nullptr, nullptr, &verifyFlags, nullptr, nullptr
+                        );
+                        if (chainRet != 0) {
+                            Serial.printf("[PKI-ENROLL] TU CHOI: Client cert KHONG duoc ky hop le boi Internal CA (ret=-0x%04X, flags=0x%x)!\n",
+                                          (unsigned int)(-chainRet), (unsigned int)verifyFlags);
+                        } else {
+                            unsigned char crtPubDer[256];
+                            int crtDerLen = mbedtls_pk_write_pubkey_der(&parsedCrt.pk, crtPubDer, sizeof(crtPubDer));
+                            if (crtDerLen > 0) {
+                                const unsigned char *crtSpki = crtPubDer + sizeof(crtPubDer) - static_cast<size_t>(crtDerLen);
+                                unsigned char crtHash[32];
+                                mbedtls_sha256_context shaCtx;
+                                mbedtls_sha256_init(&shaCtx);
+                                mbedtls_sha256_starts_ret(&shaCtx, 0);
+                                mbedtls_sha256_update_ret(&shaCtx, crtSpki, static_cast<size_t>(crtDerLen));
+                                mbedtls_sha256_finish_ret(&shaCtx, crtHash);
+                                mbedtls_sha256_free(&shaCtx);
+
+                                char crtFp[24];
+                                snprintf(crtFp, sizeof(crtFp), "%02X%02X-%02X%02X-%02X%02X-%02X%02X",
+                                         crtHash[0], crtHash[1], crtHash[2], crtHash[3],
+                                         crtHash[4], crtHash[5], crtHash[6], crtHash[7]);
+
+                                bool fpMatched = (strcasecmp(crtFp, this->spkiFingerprint.c_str()) == 0);
+                                bool cnMatched = false;
+                                for (const mbedtls_x509_name *name = &parsedCrt.subject; name != nullptr; name = name->next) {
+                                    if (MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &name->oid) == 0) {
+                                        if (name->val.len == deviceId.length() &&
+                                            memcmp(name->val.p, deviceId.c_str(), name->val.len) == 0) {
+                                            cnMatched = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                certVerified = fpMatched && cnMatched;
+                                if (!certVerified) {
+                                    Serial.printf("[PKI-ENROLL] TU CHOI: Cert tra ve khong khop key/CN tren chip (fpOk=%d, cnOk=%d)!\n",
+                                                  fpMatched ? 1 : 0, cnMatched ? 1 : 0);
+                                }
+                            }
+                            mbedtls_platform_zeroize(crtPubDer, sizeof(crtPubDer));
+                        }
+                    } else {
+                        Serial.printf("[PKI-ENROLL] TU CHOI: Khong parse duoc X.509 certPem/caCertPem (-0x%04X / -0x%04X)!\n",
+                                      (unsigned int)(-parseRet), (unsigned int)(-parseCaRet));
+                    }
+                    mbedtls_x509_crt_free(&parsedCa);
+                    mbedtls_x509_crt_free(&parsedCrt);
+
+                    if (!certVerified) {
+                        cJSON_Delete(json);
+                        return ENROLL_POLL_ERROR;
+                    }
+
                     outBundle.deviceId = deviceId;
                     outBundle.clientKeyPem = this->ramClientKeyPem;
                     outBundle.clientCertPem = certStr;

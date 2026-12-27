@@ -193,5 +193,38 @@ describe('IotPkiService (Internal ECDSA P-256 CA, CSR Verification, X.509v3 Sign
         service.verifyAndParseCsr(weakCsr.toString('pem'), 'ESP32S3_WEAKRSA'),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
+
+    it('TC-PKI-ABNORM-04: Chặn ký chứng chỉ cho định danh đặc quyền (CN=api-gateway) và tách biệt thư mục broker PKI', async () => {
+      const { csrPem } = await generateEcdsaP256Csr('api-gateway');
+      await expect(
+        service.signDeviceCertificate('api-gateway', csrPem),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      // Kiểm tra tách riêng private dir (chứa ca.key, gateway.key) và broker dir (chỉ chứa ca.crt, server.*, crl.*)
+      const privDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdp301-priv-'));
+      const brokerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdp301-broker-'));
+      const prevBrokerEnv = process.env.IOT_PKI_BROKER_DIR;
+      try {
+        process.env.IOT_PKI_DIR = privDir;
+        process.env.IOT_PKI_BROKER_DIR = brokerDir;
+        const isolated = new IotPkiService();
+        await isolated.ensurePkiBootstrapped();
+
+        expect(fs.existsSync(path.join(privDir, 'ca.key'))).toBe(true);
+        expect(fs.existsSync(path.join(privDir, 'gateway.key'))).toBe(true);
+        expect(fs.existsSync(path.join(brokerDir, 'ca.key'))).toBe(false);
+        expect(fs.existsSync(path.join(brokerDir, 'gateway.key'))).toBe(false);
+        expect(fs.existsSync(path.join(brokerDir, 'ca.crt'))).toBe(true);
+        expect(fs.existsSync(path.join(brokerDir, 'server.crt'))).toBe(true);
+        expect(fs.existsSync(path.join(brokerDir, 'server.key'))).toBe(true);
+        expect(fs.existsSync(path.join(brokerDir, 'crl.pem'))).toBe(true);
+        expect(fs.existsSync(path.join(brokerDir, 'crl.revoked.sha256'))).toBe(true);
+      } finally {
+        if (prevBrokerEnv === undefined) delete process.env.IOT_PKI_BROKER_DIR;
+        else process.env.IOT_PKI_BROKER_DIR = prevBrokerEnv;
+        fs.rmSync(privDir, { recursive: true, force: true });
+        fs.rmSync(brokerDir, { recursive: true, force: true });
+      }
+    });
   });
 });

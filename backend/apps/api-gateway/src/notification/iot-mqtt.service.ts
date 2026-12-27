@@ -22,7 +22,7 @@ import { IotOtaTarget } from './schemas/sensor-station.schema';
 import { RedisService } from '../redis/redis.service';
 
 const TOPIC_REGEX = /^abcpharmacy\/devices\/([A-Za-z0-9_-]{4,32})\/(telemetry|status)$/;
-const MAX_PAYLOAD_BYTES = 128 * 1024;
+const MAX_PAYLOAD_BYTES = 32 * 1024;
 const MAX_BATCH_RECORDS = 100;
 const TEMP_MIN_PHYSICAL = -40;
 const TEMP_MAX_PHYSICAL = 125;
@@ -31,6 +31,41 @@ const HUM_MAX_PHYSICAL = 100;
 const ALERT_COOLDOWN_SEC = 30;
 const ALERT_VIOLATION_WINDOW_SEC = 60;
 const SEQ_TTL_SEC = 86400;
+const MAX_LOCAL_SEQ_ENTRIES = 500;
+
+/**
+ * Redis Lua script nguyên tử chống TOCTOU Race Condition cho Anti-Replay (boot, seq).
+ * Lưu bền vững KHÔNG đặt TTL để không bị volatile-lru evict hoặc hết hạn sau 24h cho phép replay batch 7 ngày.
+ */
+const ATOMIC_ADVANCE_SEQ_LUA = `
+local key = KEYS[1]
+local cur = redis.call('GET', key)
+local curBoot = 0
+local curSeq = 0
+if cur then
+  local sep = string.find(cur, ':')
+  if sep then
+    curBoot = tonumber(string.sub(cur, 1, sep - 1)) or 0
+    curSeq = tonumber(string.sub(cur, sep + 1)) or 0
+  else
+    curSeq = tonumber(cur) or 0
+  end
+end
+for i = 1, #ARGV, 2 do
+  local b = tonumber(ARGV[i])
+  local s = tonumber(ARGV[i + 1])
+  if not b or not s or b < 0 or s <= 0 then
+    return 0
+  end
+  if (b < curBoot) or (b == curBoot and s <= curSeq) then
+    return 0
+  end
+  curBoot = b
+  curSeq = s
+end
+redis.call('SET', key, tostring(curBoot) .. ':' .. tostring(curSeq))
+return 1
+`;
 
 @Injectable()
 export class IotMqttService
@@ -39,6 +74,17 @@ export class IotMqttService
   private readonly logger = new Logger(IotMqttService.name);
   private client: mqtt.MqttClient | null = null;
   private lastBrokerErrorLogAt = 0;
+  // Bộ nhớ dự phòng watermark (boot, seq), cooldown & violation count khi Redis tạm mất kết nối
+  private readonly localSeqWatermark = new Map<string, { boot: number; seq: number }>();
+  private readonly localAlertCooldown = new Map<string, number>();
+  private readonly localViolationCount = new Map<string, { count: number; expireAt: number }>();
+
+  public onDeviceLifecycleReset(deviceId: string): void {
+    if (!deviceId) return;
+    this.localSeqWatermark.delete(deviceId);
+    this.localAlertCooldown.delete(deviceId);
+    this.localViolationCount.delete(deviceId);
+  }
 
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,
@@ -73,6 +119,14 @@ export class IotMqttService
 
   private async connectBroker(): Promise<void> {
     const brokerUrl = process.env.IOT_MQTT_URL?.trim() || 'mqtts://mosquitto:8884';
+    const isTlsBroker = brokerUrl.startsWith('mqtts://') || brokerUrl.startsWith('ssl://');
+    if (process.env.NODE_ENV === 'production' && !isTlsBroker) {
+      this.logger.error(
+        `[IoT-MQTT-SEC] TU CHOI ket noi plaintext MQTT tren Production (${brokerUrl}) — bat buoc mqtts:// + mTLS!`,
+      );
+      return;
+    }
+
     try {
       await this.pkiService.ensurePkiBootstrapped();
       const creds = this.pkiService.getGatewayCredentials();
@@ -86,7 +140,7 @@ export class IotMqttService
         keepalive: 30,
       };
 
-      if (brokerUrl.startsWith('mqtts://') || brokerUrl.startsWith('ssl://')) {
+      if (isTlsBroker) {
         options.ca = creds.ca;
         options.cert = creds.cert;
         options.key = creds.key;
@@ -184,7 +238,9 @@ export class IotMqttService
       type: 'revoked',
       reason,
     });
-    this.client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
+    // Tuyệt đối KHÔNG dùng retain: true cho thông báo revoked để tránh kẹt tin cũ trên broker
+    // làm khóa nhầm thiết bị sau khi Admin IT re-enroll; thiết bị offline đã bị chặn ở tầng TLS bởi CRL.
+    this.client.publish(topic, payload, { qos: 1, retain: false }, (err) => {
       if (err) {
         this.logger.warn(`[IoT-MQTT] Loi gui thong bao revoked toi ${deviceId}: ${err.message}`);
       }
@@ -228,14 +284,33 @@ export class IotMqttService
       return;
     }
 
-    // Kiểm tra thu hồi tức thời 0ms trong Redis
-    const isRevokedRedis = await this.iotDeviceService.isDeviceRevokedInRedis(topicDeviceId);
-    if (isRevokedRedis) {
-      this.logger.warn(`[IoT-MQTT-SEC] Tu choi goi tin tu thiet bi da bi thu hoi (Redis 0ms): ${topicDeviceId}`);
-      return;
+    // Kiểm tra thu hồi tức thời 0ms trong Redis; nếu Redis tạm mất kết nối -> fail-closed (bỏ qua stationCache, đọc thẳng MongoDB)
+    let bypassStationCache = false;
+    if (typeof (this.iotDeviceService as any).checkDeviceRevokedInRedis === 'function') {
+      const redisRevokeState = await this.iotDeviceService.checkDeviceRevokedInRedis(topicDeviceId);
+      if (redisRevokeState === 'REVOKED') {
+        this.logger.warn(
+          `[IoT-MQTT-SEC] Tu choi goi tin tu thiet bi da bi thu hoi (Redis 0ms): ${topicDeviceId}`,
+        );
+        return;
+      }
+      if (redisRevokeState === 'UNAVAILABLE') {
+        bypassStationCache = true;
+      }
+    } else {
+      const isRevokedRedis = await this.iotDeviceService.isDeviceRevokedInRedis(topicDeviceId);
+      if (isRevokedRedis) {
+        this.logger.warn(
+          `[IoT-MQTT-SEC] Tu choi goi tin tu thiet bi da bi thu hoi (Redis 0ms): ${topicDeviceId}`,
+        );
+        return;
+      }
     }
 
-    const station = await this.iotDeviceService.getStationContext(topicDeviceId);
+    const station = await this.iotDeviceService.getStationContext(
+      topicDeviceId,
+      bypassStationCache ? { bypassCache: true } : undefined,
+    );
     if (!station || station.status !== 'ACTIVE') {
       this.logger.warn(
         `[IoT-MQTT-SEC] Tu choi goi tin tu ${topicDeviceId} (trang thai=${station?.status || 'NOT_FOUND'})`,
@@ -248,17 +323,15 @@ export class IotMqttService
       return;
     }
 
-    await this.handleTelemetryMessage(station, data);
-  }
-
-  private async resetDeviceSeq(deviceId: string): Promise<void> {
-    const client = this.redisService?.getClient?.();
-    if (!client || client.status !== 'ready') return;
-    try {
-      await client.del(`iot:seq:${deviceId}`);
-    } catch (err: any) {
-      this.logger.warn(`[IoT-MQTT] Loi reset Redis seq cho ${deviceId}: ${err?.message}`);
+    // Chặn tuyệt đối gói retained trên /telemetry (tránh tái kích hoạt báo cháy cũ sau mỗi lần Gateway reconnect)
+    if (isRetained) {
+      this.logger.warn(
+        `[IoT-MQTT-SEC] Loai bo goi tin telemetry co co retain=true tu ${station.deviceId}`,
+      );
+      return;
     }
+
+    await this.handleTelemetryMessage(station, data);
   }
 
   private async handleStatusMessage(
@@ -271,9 +344,10 @@ export class IotMqttService
     await this.iotDeviceService.updatePresence(station.deviceId, { online, fwVersion });
 
     if (online) {
-      // Chỉ reset watermark seq khi thiết bị vừa thiết lập phiên mTLS mới (không phải tin retain cũ trên broker)
-      if (!isRetained) {
-        await this.resetDeviceSeq(station.deviceId);
+      // KHÔNG reset watermark iot:seq từ payload /status để chặn client tự xóa Anti-Replay.
+      // Thiết bị sau khi reboot hợp lệ sẽ tự tăng trường monotonic `boot` lưu trong NVS.
+      if (!isRetained && typeof (this.iotDeviceService as any).markCertProvisionedOnline === 'function') {
+        await this.iotDeviceService.markCertProvisionedOnline(station.deviceId);
       }
       this.publishDeviceConfig(station);
     }
@@ -300,6 +374,15 @@ export class IotMqttService
       return Number.isFinite(n) ? n : fallback;
     };
 
+    const rawSeq = Number(raw.seq);
+    if (!Number.isInteger(rawSeq) || rawSeq <= 0) {
+      throw new Error(`Số thứ tự chống phát lại (seq) không hợp lệ: ${raw.seq}`);
+    }
+    const rawBoot = raw.boot !== undefined ? Number(raw.boot) : 0;
+    if (!Number.isInteger(rawBoot) || rawBoot < 0) {
+      throw new Error(`Chỉ số bootCount (boot) không hợp lệ: ${raw.boot}`);
+    }
+
     // Bản ghi realtime luôn dùng thời gian chuẩn của máy chủ; bản ghi batch offline kẹp trong [now-7d, now+5m]
     let timestamp = nowSec;
     if (isBatch) {
@@ -311,7 +394,8 @@ export class IotMqttService
 
     return {
       timestamp,
-      seq: Math.max(0, Math.floor(safeNumber(raw.seq, 0))),
+      boot: rawBoot,
+      seq: rawSeq,
       metrics: {
         temperature: Number(temp.toFixed(2)),
         humidity: Number(hum.toFixed(2)),
@@ -337,36 +421,109 @@ export class IotMqttService
   }
 
   /**
-   * Kiểm tra số thứ tự đơn điệu tăng (monotonic seq) trên Redis chống phát lại gói tin (Anti-Replay)
+   * Kiểm tra cặp số thứ tự đơn điệu tăng (boot, seq) nguyên tử bằng Redis Lua Script chống Replay & TOCTOU Race Condition.
+   * - Từ chối tuyệt đối seq <= 0 hoặc mảng rỗng.
+   * - Cho phép thiết bị reboot hợp lệ khi NVS boot tăng (boot_new > boot_cur), không cần reset qua /status.
+   * - Khi Redis tạm mất kết nối, fallback sang localSeqWatermark (không fail-open).
    */
-  private async checkAndAdvanceSeq(deviceId: string, seqs: number[]): Promise<boolean> {
-    const positiveSeqs = seqs.filter((s) => Number.isFinite(s) && s > 0);
-    if (positiveSeqs.length === 0) return true;
+  private checkAndAdvanceLocalSeq(
+    deviceId: string,
+    pairs: Array<{ boot: number; seq: number }>,
+  ): boolean {
+    if (this.localSeqWatermark.size >= MAX_LOCAL_SEQ_ENTRIES && !this.localSeqWatermark.has(deviceId)) {
+      const oldest = this.localSeqWatermark.keys().next().value;
+      if (oldest) this.localSeqWatermark.delete(oldest);
+    }
+    const prev = this.localSeqWatermark.get(deviceId) || { boot: 0, seq: 0 };
+    let curBoot = prev.boot;
+    let curSeq = prev.seq;
+    for (const p of pairs) {
+      if (!Number.isInteger(p.boot) || p.boot < 0 || !Number.isInteger(p.seq) || p.seq <= 0) {
+        return false;
+      }
+      if (p.boot < curBoot || (p.boot === curBoot && p.seq <= curSeq)) {
+        return false;
+      }
+      curBoot = p.boot;
+      curSeq = p.seq;
+    }
+    this.localSeqWatermark.set(deviceId, { boot: curBoot, seq: curSeq });
+    return true;
+  }
+
+  private async checkAndAdvanceSeq(
+    deviceId: string,
+    pairs: Array<{ boot: number; seq: number }>,
+  ): Promise<boolean> {
+    if (!Array.isArray(pairs) || pairs.length === 0) return false;
+    for (const p of pairs) {
+      if (!Number.isInteger(p.boot) || p.boot < 0 || !Number.isInteger(p.seq) || p.seq <= 0) {
+        this.logger.warn(
+          `[IoT-MQTT-SEC] Tu choi (boot=${p?.boot}, seq=${p?.seq}) khong hop le tu ${deviceId}`,
+        );
+        return false;
+      }
+    }
 
     const client = this.redisService?.getClient?.();
-    if (!client || client.status !== 'ready') return true;
+    if (!client || client.status !== 'ready') {
+      const localOk = this.checkAndAdvanceLocalSeq(deviceId, pairs);
+      if (!localOk) {
+        this.logger.warn(
+          `[IoT-MQTT-SEC] Phat hien Replay (local fallback) tu ${deviceId} -> Loai bo`,
+        );
+      }
+      return localOk;
+    }
 
     const key = `iot:seq:${deviceId}`;
     try {
-      const rawPrev = await client.get(key);
-      let runningLast = rawPrev !== null ? Number(rawPrev) : 0;
-      if (!Number.isFinite(runningLast)) runningLast = 0;
-
-      for (const s of positiveSeqs) {
-        if (s <= runningLast) {
+      if (typeof (client as any).eval === 'function') {
+        const argv: string[] = [];
+        for (const p of pairs) {
+          argv.push(String(p.boot), String(p.seq));
+        }
+        const ok = await (client as any).eval(ATOMIC_ADVANCE_SEQ_LUA, 1, key, ...argv);
+        if (Number(ok) !== 1) {
           this.logger.warn(
-            `[IoT-MQTT-SEC] Phat hien Replay/Out-of-order seq=${s} <= lastSeq=${runningLast} tu ${deviceId} -> Loai bo`,
+            `[IoT-MQTT-SEC] Phat hien Replay/Out-of-order (boot,seq) tu ${deviceId} -> Loai bo`,
           );
           return false;
         }
-        runningLast = s;
+        const last = pairs[pairs.length - 1];
+        this.localSeqWatermark.set(deviceId, { boot: last.boot, seq: last.seq });
+        return true;
       }
 
-      await client.set(key, String(runningLast), 'EX', SEQ_TTL_SEC);
+      // Fallback cho môi trường mock không cài đặt client.eval
+      const rawPrev = await client.get(key);
+      let curBoot = 0;
+      let curSeq = 0;
+      if (rawPrev !== null) {
+        const parts = String(rawPrev).split(':');
+        if (parts.length === 2) {
+          curBoot = Number(parts[0]) || 0;
+          curSeq = Number(parts[1]) || 0;
+        } else {
+          curSeq = Number(rawPrev) || 0;
+        }
+      }
+      for (const p of pairs) {
+        if (p.boot < curBoot || (p.boot === curBoot && p.seq <= curSeq)) {
+          this.logger.warn(
+            `[IoT-MQTT-SEC] Phat hien Replay/Out-of-order (${p.boot}:${p.seq} <= ${curBoot}:${curSeq}) tu ${deviceId} -> Loai bo`,
+          );
+          return false;
+        }
+        curBoot = p.boot;
+        curSeq = p.seq;
+      }
+      await client.set(key, `${curBoot}:${curSeq}`);
+      this.localSeqWatermark.set(deviceId, { boot: curBoot, seq: curSeq });
       return true;
     } catch (err: any) {
-      this.logger.warn(`[IoT-MQTT] Loi kiem tra Redis seq cho ${deviceId}: ${err?.message}`);
-      return true;
+      this.logger.warn(`[IoT-MQTT] Loi kiem tra Redis seq cho ${deviceId}, dung local fallback: ${err?.message}`);
+      return this.checkAndAdvanceLocalSeq(deviceId, pairs);
     }
   }
 
@@ -386,36 +543,57 @@ export class IotMqttService
   }
 
   /**
-   * Lấy cờ cooldown 30s hoàn toàn bằng Redis nguyên tử (`SET key 1 EX 30 NX`) — KHÔNG dùng RAM Map
+   * Lấy cờ cooldown 30s bằng Redis nguyên tử (`SET key 1 EX 30 NX`), fallback sang local bounded Map khi Redis tạm mất kết nối (chống Alert Storm 1Hz)
    */
   private async acquireAlertCooldown(deviceId: string): Promise<boolean> {
     const client = this.redisService?.getClient?.();
-    if (!client || client.status !== 'ready') return true;
-    try {
-      const res = await client.set(`iot:alert:cd:${deviceId}`, '1', 'EX', ALERT_COOLDOWN_SEC, 'NX');
-      return res === 'OK';
-    } catch {
-      return false;
+    if (client && client.status === 'ready') {
+      try {
+        const res = await client.set(`iot:alert:cd:${deviceId}`, '1', 'EX', ALERT_COOLDOWN_SEC, 'NX');
+        return res === 'OK';
+      } catch {
+        // Fallback sang local bounded map
+      }
     }
+    const now = Date.now();
+    if (this.localAlertCooldown.size >= MAX_LOCAL_SEQ_ENTRIES) {
+      for (const [k, exp] of this.localAlertCooldown.entries()) {
+        if (now >= exp) this.localAlertCooldown.delete(k);
+      }
+    }
+    const exp = this.localAlertCooldown.get(deviceId) || 0;
+    if (now < exp) return false;
+    this.localAlertCooldown.set(deviceId, now + ALERT_COOLDOWN_SEC * 1000);
+    return true;
   }
 
   /**
-   * Đếm số lần vi phạm liên tiếp bằng Redis (`INCR` + `EXPIRE 60`) — hoạt động đồng nhất trên mọi replica Gateway
+   * Đếm số lần vi phạm liên tiếp bằng Redis (`INCR` + `EXPIRE 60`), fallback sang local bounded Map khi Redis mất kết nối
    */
   private async incrementViolationCount(deviceId: string): Promise<number> {
     const client = this.redisService?.getClient?.();
-    if (!client || client.status !== 'ready') return 3;
-    try {
-      const key = `iot:alert:viol:${deviceId}`;
-      const count = await client.incr(key);
-      await client.expire(key, ALERT_VIOLATION_WINDOW_SEC);
-      return count;
-    } catch {
-      return 0;
+    if (client && client.status === 'ready') {
+      try {
+        const key = `iot:alert:viol:${deviceId}`;
+        const count = await client.incr(key);
+        await client.expire(key, ALERT_VIOLATION_WINDOW_SEC);
+        return count;
+      } catch {
+        // Fallback sang local bounded map
+      }
     }
+    const now = Date.now();
+    const cur = this.localViolationCount.get(deviceId);
+    const next = cur && now < cur.expireAt ? cur.count + 1 : 1;
+    this.localViolationCount.set(deviceId, {
+      count: next,
+      expireAt: now + ALERT_VIOLATION_WINDOW_SEC * 1000,
+    });
+    return next;
   }
 
   private async resetViolationCount(deviceId: string): Promise<void> {
+    this.localViolationCount.delete(deviceId);
     const client = this.redisService?.getClient?.();
     if (!client || client.status !== 'ready') return;
     try {
@@ -593,7 +771,7 @@ export class IotMqttService
 
       const seqOk = await this.checkAndAdvanceSeq(
         station.deviceId,
-        normalizedRecords.map((r: any) => r.seq),
+        normalizedRecords.map((r: any) => ({ boot: r.boot, seq: r.seq })),
       );
       if (!seqOk) return;
 
@@ -640,7 +818,9 @@ export class IotMqttService
     }
 
     const normalizedRecord = this.validateAndNormalizeRecord(data, nowSec, false);
-    const seqOk = await this.checkAndAdvanceSeq(station.deviceId, [normalizedRecord.seq]);
+    const seqOk = await this.checkAndAdvanceSeq(station.deviceId, [
+      { boot: normalizedRecord.boot, seq: normalizedRecord.seq },
+    ]);
     if (!seqOk) return;
 
     const temp = normalizedRecord.metrics.temperature;

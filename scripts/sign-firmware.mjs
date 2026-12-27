@@ -4,12 +4,14 @@
  *
  * Uses ONLY Node.js native `node:crypto`, `node:fs`, `node:path` (zero dependencies).
  *
- * Cryptographic Contract (matches ESP32-S3 mbedTLS SignedOtaService):
+ * Cryptographic Contract (matches ESP32-S3 mbedTLS SignedOtaService & Gateway IotDeviceService):
  * - Curve: ECDSA P-256 (prime256v1 / secp256r1)
  * - Public Key Header: `esp32-s3-sensor/include/OtaSigningKey.h` -> `OTA_SIGNING_PUBKEY_PEM`
- * - Digest: SHA-256 over raw `.bin` firmware bytes (64 lowercase hex chars)
+ * - Binary Digest: SHA-256 over raw `.bin` firmware bytes (64 lowercase hex chars)
+ * - Signed Payload (version-bound anti-downgrade):
+ *     `ABC_OTA_V1\n<version>\n<sha256_lowercase_hex>\n`
  * - Signature: ECDSA-SHA256 in ASN.1 DER encoding, Base64-encoded
- *   Compatible natively with `mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, sha256_32, 32, der, der_len)`
+ *   Compatible natively with `mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, manifest_hash_32, 32, der, der_len)`
  *
  * Commands:
  *   node scripts/sign-firmware.mjs keygen [--out-dir .ota-keys] [--header esp32-s3-sensor/include/OtaSigningKey.h] [--force]
@@ -23,6 +25,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+function buildVersionBoundSigningPayload(version, sha256Hex) {
+  return Buffer.from(`ABC_OTA_V1\n${version}\n${sha256Hex.toLowerCase()}\n`, 'utf8');
+}
 
 function printUsage() {
   console.log(`ABC Pharmacy Signed OTA CLI (ECDSA P-256 / SHA-256 / ASN.1 DER Base64)
@@ -193,7 +199,8 @@ function cmdSign(args) {
   assertEcP256Key(privateKey, 'Private key');
 
   const sha256 = crypto.createHash('sha256').update(binBuf).digest('hex');
-  const signatureDer = crypto.sign('sha256', binBuf, {
+  const signingPayload = buildVersionBoundSigningPayload(version, sha256);
+  const signatureDer = crypto.sign('sha256', signingPayload, {
     key: privateKey,
     dsaEncoding: 'der',
   });
@@ -201,7 +208,12 @@ function cmdSign(args) {
 
   // Self-verify immediately before releasing manifest
   const derivedPub = crypto.createPublicKey(privateKey);
-  const ok = crypto.verify('sha256', binBuf, { key: derivedPub, dsaEncoding: 'der' }, signatureDer);
+  const ok = crypto.verify(
+    'sha256',
+    signingPayload,
+    { key: derivedPub, dsaEncoding: 'der' },
+    signatureDer,
+  );
   if (!ok) {
     throw new Error('Internal self-verification failed for generated ECDSA signature.');
   }
@@ -229,17 +241,19 @@ function cmdVerify(args) {
   if (!args.bin) throw new Error('Missing required option: --bin <firmware.bin>');
   if (!args.pub) throw new Error('Missing required option: --pub <public.pem|OtaSigningKey.h>');
 
+  let expectedVersion = args.version ? String(args.version).trim() : '';
   let expectedSha256 = args.sha256 ? String(args.sha256).trim().toLowerCase() : '';
   let signatureB64 = args.signature ? String(args.signature).trim() : '';
 
   if (args.manifest) {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(String(args.manifest)), 'utf8'));
+    expectedVersion = String(manifest.version || '').trim();
     expectedSha256 = String(manifest.sha256 || '').trim().toLowerCase();
     signatureB64 = String(manifest.signature || '').trim();
   }
 
-  if (!expectedSha256 || !signatureB64) {
-    throw new Error('Provide either --manifest <file.json> or both --sha256 <hex> and --signature <base64>.');
+  if (!expectedVersion || !expectedSha256 || !signatureB64) {
+    throw new Error('Provide either --manifest <file.json> or --version <semver> --sha256 <hex> --signature <base64>.');
   }
 
   const binBuf = fs.readFileSync(path.resolve(String(args.bin)));
@@ -252,14 +266,15 @@ function cmdVerify(args) {
 
   const publicKey = extractPublicKeyFromFile(path.resolve(String(args.pub)));
   const sigBuf = Buffer.from(signatureB64, 'base64');
-  const valid = crypto.verify('sha256', binBuf, { key: publicKey, dsaEncoding: 'der' }, sigBuf);
+  const signingPayload = buildVersionBoundSigningPayload(expectedVersion, actualSha256);
+  const valid = crypto.verify('sha256', signingPayload, { key: publicKey, dsaEncoding: 'der' }, sigBuf);
 
   if (!valid) {
-    console.error('[verify] FAILED: ECDSA P-256 signature verification rejected!');
+    console.error('[verify] FAILED: ECDSA P-256 version-bound signature verification rejected!');
     process.exit(1);
   }
 
-  console.log(`[verify] OK: SHA-256 (${actualSha256}) and ECDSA P-256 ASN.1 DER signature verified successfully.`);
+  console.log(`[verify] OK: Version (${expectedVersion}), SHA-256 (${actualSha256}) and ECDSA P-256 ASN.1 DER signature verified successfully.`);
 }
 
 function main() {

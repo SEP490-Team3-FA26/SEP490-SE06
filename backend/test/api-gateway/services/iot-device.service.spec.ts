@@ -160,14 +160,25 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
       expect(enrollRes.status).toBe('PENDING_APPROVAL');
       expect(enrollRes.fingerprint).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
       expect(doc.status).toBe('PENDING_APPROVAL');
-      expect(doc.fwVersion).toBe('5.0.0');
+      // Không ghi đè fwVersion từ CSR chưa xác thực trước khi Admin duyệt
+      expect(doc.fwVersion).toBeUndefined();
 
       const pendingPoll = await service.getEnrollStatus(deviceId, enrollRes.fingerprint);
       expect(pendingPoll).toEqual({ status: 'PENDING_APPROVAL' });
 
-      const approved = await service.approveEnroll(deviceId, 'admin@vinapharmacy.com');
+      // Bắt buộc truyền fingerprint khớp kể cả khi chỉ có 1 ứng viên
+      await expect(
+        service.approveEnroll(deviceId, 'admin@vinapharmacy.com'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const approved = await service.approveEnroll(
+        deviceId,
+        'admin@vinapharmacy.com',
+        enrollRes.fingerprint,
+      );
       expect(approved.status).toBe('ACTIVE');
       expect(approved.isActive).toBe(true);
+      expect(approved.fwVersion).toBe('5.0.0');
       expect(approved.certSerial).toBeTruthy();
       expect(approved.certFingerprint).toBe(enrollRes.fingerprint);
       expect((approved as any).certPem).toBeUndefined();
@@ -237,44 +248,177 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
       expect(wrongFpRes).toEqual({ status: 'REJECTED' });
     });
 
-    it('TC-IOT-DEV-BOUND-03: triggerOta chấp nhận HTTPS + SHA-256 64 hex + Base64 signature và từ chối HTTP thường', async () => {
-      const doc: any = {
-        deviceId: 'ESP32S3_OTA_01',
-        status: 'ACTIVE',
-        save: jest.fn().mockResolvedValue(true),
-      };
-      mockStationModel.findOne.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(doc),
+    it('TC-IOT-DEV-BOUND-03: triggerOta xác minh chặt domain allowlist và chữ ký ECDSA P-256 ràng buộc (version + sha256)', async () => {
+      const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', {
+        namedCurve: 'prime256v1',
       });
+      const prevOtaPub = process.env.IOT_OTA_SIGNING_PUBKEY_PEM;
+      process.env.IOT_OTA_SIGNING_PUBKEY_PEM = publicKey.export({
+        type: 'spki',
+        format: 'pem',
+      }) as string;
 
-      await expect(
-        service.triggerOta(
+      try {
+        const doc: any = {
+          deviceId: 'ESP32S3_OTA_01',
+          status: 'ACTIVE',
+          fwVersion: '5.0.0',
+          save: jest.fn().mockResolvedValue(true),
+        };
+        mockStationModel.findOne.mockReturnValue({
+          exec: jest.fn().mockResolvedValue(doc),
+        });
+
+        const sha256 = 'a'.repeat(64);
+        const validSig = crypto
+          .sign('sha256', Buffer.from(`ABC_OTA_V1\n5.0.1\n${sha256}\n`, 'utf8'), {
+            key: privateKey,
+            dsaEncoding: 'der',
+          })
+          .toString('base64');
+
+        // 1. Từ chối HTTP thường
+        await expect(
+          service.triggerOta(
+            'ESP32S3_OTA_01',
+            {
+              version: '5.0.1',
+              url: 'http://abcpharmacy.store/fw.bin',
+              sha256,
+              signature: validSig,
+            },
+            'admin@vinapharmacy.com',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        // 2. Từ chối domain ngoài allowlist và cổng không chuẩn (:8443)
+        await expect(
+          service.triggerOta(
+            'ESP32S3_OTA_01',
+            {
+              version: '5.0.1',
+              url: 'https://evil-attacker.example.com/fw.bin',
+              sha256,
+              signature: validSig,
+            },
+            'admin@vinapharmacy.com',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        await expect(
+          service.triggerOta(
+            'ESP32S3_OTA_01',
+            {
+              version: '5.0.1',
+              url: 'https://abcpharmacy.store:8443/fw.bin',
+              sha256,
+              signature: validSig,
+            },
+            'admin@vinapharmacy.com',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        // 2b. Từ chối hạ cấp version <= fwVersion hiện tại (5.0.0) ngay tại Backend
+        const downgradeSig = crypto
+          .sign('sha256', Buffer.from(`ABC_OTA_V1\n5.0.0\n${sha256}\n`, 'utf8'), {
+            key: privateKey,
+            dsaEncoding: 'der',
+          })
+          .toString('base64');
+        await expect(
+          service.triggerOta(
+            'ESP32S3_OTA_01',
+            {
+              version: '5.0.0',
+              url: 'https://abcpharmacy.store/ota/fw-5.0.0.bin',
+              sha256,
+              signature: downgradeSig,
+            },
+            'admin@vinapharmacy.com',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        // 3. Từ chối Mix-and-Match downgrade (đổi version sang 9.9.9 nhưng giữ chữ ký của 5.0.1)
+        await expect(
+          service.triggerOta(
+            'ESP32S3_OTA_01',
+            {
+              version: '9.9.9',
+              url: 'https://abcpharmacy.store/ota/fw-5.0.1.bin',
+              sha256,
+              signature: validSig,
+            },
+            'admin@vinapharmacy.com',
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        // 4. Chấp nhận khi đúng domain allowlist + đúng chữ ký (version, sha256)
+        const okRes = await service.triggerOta(
           'ESP32S3_OTA_01',
           {
             version: '5.0.1',
-            url: 'http://abcpharmacy.store/fw.bin',
-            sha256: 'a'.repeat(64),
-            signature: 'MEUCIQDfakedersignaturebase64==',
+            url: 'https://abcpharmacy.store/ota/fw-5.0.1.bin',
+            sha256: sha256.toUpperCase(),
+            signature: validSig,
           },
           'admin@vinapharmacy.com',
-        ),
+        );
+        expect(okRes.ota.sha256).toBe(sha256);
+        expect(mockCommandPublisher.publishOtaCommand).toHaveBeenCalledWith(
+          'ESP32S3_OTA_01',
+          expect.objectContaining({ version: '5.0.1', sha256 }),
+        );
+      } finally {
+        if (prevOtaPub === undefined) delete process.env.IOT_OTA_SIGNING_PUBKEY_PEM;
+        else process.env.IOT_OTA_SIGNING_PUBKEY_PEM = prevOtaPub;
+      }
+    });
+
+    it('TC-IOT-DEV-BOUND-04: Chống Enrollment Squatting — không khóa thiết bị thật khi có CSR giả và buộc Admin chọn đúng Fingerprint', async () => {
+      const deviceId = 'ESP32S3_SQUAT01';
+      const attackerCsr = await makeCsr(deviceId);
+      const legitCsr = await makeCsr(deviceId);
+
+      const doc: any = {
+        deviceId,
+        name: 'Trạm Chống Squatting',
+        targetType: 'WAREHOUSE',
+        targetId: 'CENTRAL_WH',
+        status: 'AWAITING_ENROLL',
+        isActive: false,
+        enrollExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        pendingCsrCandidates: [],
+        pendingCandidateFingerprints: [],
+        revokedCertSerials: [],
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      mockStationModel.findOne.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      // Kẻ tấn công gửi CSR giả trước -> không được khóa thiết bị thật
+      const attackerRes = await service.submitEnrollCsr(deviceId, attackerCsr, '5.0.0');
+      // Thiết bị thật gửi CSR sau trong cửa sổ 15 phút -> vẫn được ghi nhận
+      const legitRes = await service.submitEnrollCsr(deviceId, legitCsr, '5.0.0');
+      expect(doc.pendingCandidateFingerprints).toEqual([
+        attackerRes.fingerprint,
+        legitRes.fingerprint,
+      ]);
+
+      // Duyệt mà không chỉ định fingerprint khi có >1 ứng viên -> phải bị chặn
+      await expect(
+        service.approveEnroll(deviceId, 'admin@vinapharmacy.com'),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      const okRes = await service.triggerOta(
-        'ESP32S3_OTA_01',
-        {
-          version: '5.0.1',
-          url: 'https://abcpharmacy.store/ota/fw-5.0.1.bin',
-          sha256: 'A'.repeat(64),
-          signature: 'MEUCIQDfakedersignaturebase64==',
-        },
+      // Duyệt đúng fingerprint của thiết bị thật -> thành công và chỉ cấp cert cho thiết bị thật
+      const approved = await service.approveEnroll(
+        deviceId,
         'admin@vinapharmacy.com',
+        legitRes.fingerprint,
       );
-      expect(okRes.ota.sha256).toBe('a'.repeat(64));
-      expect(mockCommandPublisher.publishOtaCommand).toHaveBeenCalledWith(
-        'ESP32S3_OTA_01',
-        expect.objectContaining({ version: '5.0.1', sha256: 'a'.repeat(64) }),
-      );
+      expect(approved.certFingerprint).toBe(legitRes.fingerprint);
     });
   });
 
@@ -345,6 +489,20 @@ describe('IotDeviceService (Zero-Trust PKI Lifecycle, CRL Revocation, OTA & RBAC
       const sameBranch = await service.resolveAuthorizedStation('ESP32_BR02', 'branch', 'BR-002');
       expect(sameBranch.forbidden).toBeUndefined();
       expect(sameBranch.targetDeviceId).toBe('ESP32_BR02');
+    });
+
+    it('TC-IOT-DEV-ABNORM-04: Chặn provisionDevice với định danh đặc quyền api-gateway', async () => {
+      await expect(
+        service.provisionDevice(
+          {
+            deviceId: 'api-gateway',
+            name: 'Spoofed Gateway',
+            targetType: 'WAREHOUSE',
+            targetId: 'CENTRAL_WH',
+          },
+          'admin@vinapharmacy.com',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

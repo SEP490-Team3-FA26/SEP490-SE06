@@ -1,11 +1,14 @@
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
+#include <time.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <mbedtls/platform_util.h>
 #include "Config.h"
 
 // Bo chung chi PKI + mTLS + cau hinh nhan duoc khi Enroll thanh cong (luu RAM truoc khi verify mTLS)
+// Tu dong zeroize khoa bi mat (clientKeyPem, wifiPass) khi huy de khong de sot tren Heap
 struct EnrollmentBundle {
     String deviceId;
     String wifiSsid;
@@ -16,6 +19,17 @@ struct EnrollmentBundle {
     String mqttUri;
     SensorSettings config;
     bool hasConfig = false;
+
+    ~EnrollmentBundle() {
+        if (clientKeyPem.length() > 0) {
+            mbedtls_platform_zeroize(const_cast<char *>(clientKeyPem.c_str()), clientKeyPem.length());
+            clientKeyPem = "";
+        }
+        if (wifiPass.length() > 0) {
+            mbedtls_platform_zeroize(const_cast<char *>(wifiPass.c_str()), wifiPass.length());
+            wifiPass = "";
+        }
+    }
 };
 
 class StorageManager {
@@ -52,8 +66,14 @@ public:
     // Xoa sach toan bo NVS (Wi-Fi, Certs, Private Key, PoP, Config) khi giu nut BOOT 5 giay
     void factoryReset();
 
-    // Kiem tra giao thuc URL nghiem ngat (chong ha cap cleartext)
+    // Bo dem so lan khoi dong don dieu & moc thoi gian RTC (luu o namespace rieng KHONG bi xoa khi Factory Reset)
+    uint32_t incrementBootCount();
+    time_t loadLastKnownEpoch();
+    void saveLastKnownEpoch(time_t epoch);
+
+    // Kiem tra giao thuc & ten mien URL nghiem ngat (chong ha cap cleartext va domain gia mao)
     static bool isAllowedHttpsUrl(const String &url);
+    static bool isAllowedOtaHttpsUrl(const String &url);
     static bool isAllowedMqttsUrl(const String &url);
 
     // Mutex dong bo truy cap LittleFS giua Core 0 (TelemetryService) va Core 1 (DataLogger)
@@ -65,6 +85,11 @@ private:
     static SemaphoreHandle_t fsMutex;
     static constexpr const char *NS_CFG = "iot_cfg";
     static constexpr const char *NS_PKI = "iot_pki";
+    // Namespace bao toan qua Factory Reset:
+    // - iot_factory: luu PoP BLE co dinh theo tem QR nha may (tranh brick vinh vien o ban Production Hardened)
+    // - iot_mono: luu boot_cnt & last_epoch tang don dieu (chong reset Anti-Replay khi Factory Reset)
+    static constexpr const char *NS_FACTORY = "iot_factory";
+    static constexpr const char *NS_MONO = "iot_mono";
 
     void lockNvs();
     void unlockNvs();

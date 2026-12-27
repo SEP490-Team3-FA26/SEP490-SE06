@@ -10,9 +10,39 @@ import { Server, Socket } from "socket.io";
 import { JwtService } from "@nestjs/jwt";
 import { SseService } from "./sse.service";
 
+const isProdWs = process.env.NODE_ENV === "production";
+const defaultProdWsOrigins = [
+  "https://abcpharmacy.store",
+  "https://www.abcpharmacy.store",
+];
+const configuredWsOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+const allowedWsOrigins = new Set<string>(
+  configuredWsOrigins.length > 0
+    ? configuredWsOrigins
+    : isProdWs
+      ? defaultProdWsOrigins
+      : [
+          ...defaultProdWsOrigins,
+          "http://localhost:3000",
+          "http://localhost:5173",
+          "http://127.0.0.1:3000",
+        ],
+);
+
 @WebSocketGateway({
   cors: {
-    origin: "*",
+    origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+      if (!origin) return callback(null, true);
+      if (allowedWsOrigins.has(origin)) return callback(null, true);
+      if (!isProdWs && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: true,
   },
 })
 export class AppWebsocketGateway

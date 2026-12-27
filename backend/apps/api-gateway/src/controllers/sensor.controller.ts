@@ -20,6 +20,7 @@ import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../common/kafka.helper';
 import {
+  ApproveEnrollDto,
   EnrollRequestDto,
   ProvisionIotDeviceDto,
   TriggerOtaDto,
@@ -32,8 +33,20 @@ import { RolesGuard } from '../guards/roles.guard';
 import { Roles } from '../decorators/roles.decorator';
 
 const ENROLL_RATE_LIMIT_MAX = 30; // Tối đa 30 request / 60s mỗi IP+endpoint (hỗ trợ poll 5s/lần)
+const ENROLL_DEVICE_RATE_LIMIT_MAX = 6; // Tối đa 6 lần gửi CSR / 60s cho mỗi deviceId
+const ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX = 30; // Tối đa 30 lần poll status / 60s mỗi deviceId
 const ENROLL_RATE_LIMIT_WINDOW_SEC = 60;
 const MAX_LOCAL_RATE_ENTRIES = 1000;
+
+// Lua script nguyên tử INCR + EXPIRE (tránh lỗi mạng giữa 2 lệnh làm khóa bị kẹt vĩnh viễn không có TTL)
+const ATOMIC_RATE_LIMIT_LUA = `
+local c = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if c == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return c
+`;
 
 @ApiTags('IoT Telemetry Sensor')
 @Controller(['api/sensor', 'api/sensors'])
@@ -53,21 +66,27 @@ export class SensorController implements OnModuleInit {
     ]);
   }
 
-  private async enforceEnrollRateLimit(req: any, bucket: string): Promise<void> {
-    const ip =
-      String(req?.ip || req?.headers?.['x-forwarded-for'] || 'unknown')
-        .split(',')[0]
-        .trim() || 'unknown';
-    const key = `iot:rl:${bucket}:${ip}`;
-
+  private async enforceRateBucket(key: string, maxRequests: number): Promise<void> {
     const redisClient = this.redisService?.getClient?.();
     if (redisClient && redisClient.status === 'ready') {
       try {
-        const count = await redisClient.incr(key);
-        if (count === 1) {
-          await redisClient.expire(key, ENROLL_RATE_LIMIT_WINDOW_SEC);
+        let count: number;
+        if (typeof (redisClient as any).eval === 'function') {
+          count = Number(
+            await (redisClient as any).eval(
+              ATOMIC_RATE_LIMIT_LUA,
+              1,
+              key,
+              String(ENROLL_RATE_LIMIT_WINDOW_SEC),
+            ),
+          );
+        } else {
+          count = await redisClient.incr(key);
+          if (count === 1) {
+            await redisClient.expire(key, ENROLL_RATE_LIMIT_WINDOW_SEC);
+          }
         }
-        if (count > ENROLL_RATE_LIMIT_MAX) {
+        if (count > maxRequests) {
           throw new HttpException(
             'Quá nhiều yêu cầu đăng ký thiết bị, vui lòng thử lại sau ít phút',
             HttpStatus.TOO_MANY_REQUESTS,
@@ -101,11 +120,29 @@ export class SensorController implements OnModuleInit {
     }
 
     entry.count += 1;
-    if (entry.count > ENROLL_RATE_LIMIT_MAX) {
+    if (entry.count > maxRequests) {
       throw new HttpException(
         'Quá nhiều yêu cầu đăng ký thiết bị, vui lòng thử lại sau ít phút',
         HttpStatus.TOO_MANY_REQUESTS,
       );
+    }
+  }
+
+  private async enforceEnrollRateLimit(
+    req: any,
+    bucket: string,
+    deviceId?: string,
+    deviceMax: number = ENROLL_DEVICE_RATE_LIMIT_MAX,
+  ): Promise<void> {
+    // Chỉ tin cậy req.ip (đã chuẩn hóa qua Express trust proxy = 1) hoặc socket.remoteAddress; không đọc thô header x-forwarded-for client gửi lên
+    const ip = String(req?.ip || req?.socket?.remoteAddress || 'unknown').trim() || 'unknown';
+    await this.enforceRateBucket(`iot:rl:${bucket}:${ip}`, ENROLL_RATE_LIMIT_MAX);
+
+    if (deviceId) {
+      const cleanDev = String(deviceId).trim();
+      if (cleanDev) {
+        await this.enforceRateBucket(`iot:rl:${bucket}:dev:${cleanDev}`, deviceMax);
+      }
     }
   }
 
@@ -115,7 +152,7 @@ export class SensorController implements OnModuleInit {
   @Post('enroll/request')
   @ApiOperation({ summary: '[ESP32-S3] Gửi PKCS#10 CSR PEM để xin cấp chứng chỉ X.509 mTLS' })
   async requestEnroll(@Body() dto: EnrollRequestDto, @Req() req: any) {
-    await this.enforceEnrollRateLimit(req, 'enroll_req');
+    await this.enforceEnrollRateLimit(req, 'enroll_req', dto.deviceId, ENROLL_DEVICE_RATE_LIMIT_MAX);
     return await this.iotDeviceService.submitEnrollCsr(dto.deviceId, dto.csrPem, dto.fwVersion);
   }
 
@@ -126,7 +163,12 @@ export class SensorController implements OnModuleInit {
     @Query('fingerprint') fingerprint: string,
     @Req() req: any,
   ) {
-    await this.enforceEnrollRateLimit(req, 'enroll_status');
+    await this.enforceEnrollRateLimit(
+      req,
+      'enroll_status',
+      deviceId,
+      ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX,
+    );
     return await this.iotDeviceService.getEnrollStatus(deviceId, fingerprint);
   }
 
@@ -180,9 +222,17 @@ export class SensorController implements OnModuleInit {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @ApiOperation({ summary: '[Admin IT] Phê duyệt Fingerprint và ký cấp chứng chỉ X.509 Client Cert cho ESP32-S3' })
-  async adminApproveEnroll(@Param('deviceId') deviceId: string, @Req() req: any) {
+  async adminApproveEnroll(
+    @Param('deviceId') deviceId: string,
+    @Req() req: any,
+    @Body() dto: ApproveEnrollDto,
+  ) {
     const adminId = req.user?.email || req.user?.sub || 'admin';
-    const approved = await this.iotDeviceService.approveEnroll(deviceId, adminId);
+    const approved = await this.iotDeviceService.approveEnroll(
+      deviceId,
+      adminId,
+      dto.fingerprint,
+    );
     return {
       success: true,
       message: `Đã duyệt và ký chứng chỉ X.509 cho thiết bị ${deviceId}`,

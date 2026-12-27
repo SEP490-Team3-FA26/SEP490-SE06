@@ -66,6 +66,7 @@ export interface SensorStation {
   configVersion?: number;
   enrollExpiresAt?: string;
   pendingFingerprint?: string;
+  pendingCandidateFingerprints?: string[];
   certSerial?: string;
   certFingerprint?: string;
   certExpiresAt?: string;
@@ -161,8 +162,12 @@ export const sensorTelemetryService = {
 
   async adminApproveEnroll(
     deviceId: string,
+    fingerprint?: string,
   ): Promise<{ success: boolean; message: string; data: SensorStation }> {
-    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_APPROVE_ENROLL(deviceId));
+    const res = await api.post(
+      API_ENDPOINTS.SENSORS.ADMIN_DEVICE_APPROVE_ENROLL(deviceId),
+      fingerprint ? { fingerprint } : {},
+    );
     return res.data;
   },
 

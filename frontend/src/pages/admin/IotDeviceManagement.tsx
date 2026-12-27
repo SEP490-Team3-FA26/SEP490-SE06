@@ -143,6 +143,7 @@ export function IotDeviceManagement() {
 
   // Modal xác nhận Duyệt & Ký chứng chỉ X.509 từ CSR đang chờ
   const [approveTarget, setApproveTarget] = useState<SensorStation | null>(null);
+  const [selectedApproveFingerprint, setSelectedApproveFingerprint] = useState<string>("");
 
   // Modal Signed HTTPS OTA
   const [otaTargetDevice, setOtaTargetDevice] = useState<SensorStation | null>(null);
@@ -350,11 +351,38 @@ export function IotDeviceManagement() {
     }
   };
 
+  useEffect(() => {
+    if (approveTarget) {
+      const candidates =
+        approveTarget.pendingCandidateFingerprints &&
+        approveTarget.pendingCandidateFingerprints.length > 0
+          ? approveTarget.pendingCandidateFingerprints
+          : approveTarget.pendingFingerprint
+            ? [approveTarget.pendingFingerprint]
+            : [];
+      setSelectedApproveFingerprint(candidates.length === 1 ? candidates[0] : "");
+    } else {
+      setSelectedApproveFingerprint("");
+    }
+  }, [approveTarget]);
+
   const handleApproveEnroll = async () => {
     if (!approveTarget) return;
+    const candidates =
+      approveTarget.pendingCandidateFingerprints &&
+      approveTarget.pendingCandidateFingerprints.length > 0
+        ? approveTarget.pendingCandidateFingerprints
+        : approveTarget.pendingFingerprint
+          ? [approveTarget.pendingFingerprint]
+          : [];
+    const targetFp = selectedApproveFingerprint.trim() || (candidates.length === 1 ? candidates[0] : "");
+    if (!targetFp) {
+      showToast("Vui lòng chọn chính xác Key Fingerprint khớp với phần cứng ESP32-S3!", "error");
+      return;
+    }
     try {
       setSubmitting(true);
-      const res = await sensorTelemetryService.adminApproveEnroll(approveTarget.deviceId);
+      const res = await sensorTelemetryService.adminApproveEnroll(approveTarget.deviceId, targetFp);
       showToast(
         res?.message || `Đã ký và cấp chứng chỉ X.509 (mTLS) cho ${approveTarget.deviceId}`,
       );
@@ -799,6 +827,12 @@ export function IotDeviceManagement() {
                               <div className="font-mono text-sm font-extrabold text-slate-900 tracking-wide mt-1">
                                 {d.pendingFingerprint || "--"}
                               </div>
+                              {d.pendingCandidateFingerprints &&
+                                d.pendingCandidateFingerprints.length > 1 && (
+                                  <div className="mt-1 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">
+                                    ⚠ {d.pendingCandidateFingerprints.length} ứng viên CSR — kiểm tra kỹ khi duyệt!
+                                  </div>
+                                )}
                             </div>
                             <button
                               type="button"
@@ -1300,13 +1334,41 @@ export function IotDeviceManagement() {
               )}
             </div>
 
-            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 text-center space-y-1.5">
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 text-center space-y-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
                 SHA-256 SPKI Key Fingerprint cần đối chiếu
               </div>
-              <div className="font-mono text-xl font-extrabold text-slate-950 tracking-widest select-all">
-                {approveTarget.pendingFingerprint || "--"}
-              </div>
+              {approveTarget.pendingCandidateFingerprints &&
+              approveTarget.pendingCandidateFingerprints.length > 1 ? (
+                <div className="space-y-2 text-left">
+                  <div className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2">
+                    Cảnh báo: Có {approveTarget.pendingCandidateFingerprints.length} CSR đang chờ duyệt trong cửa sổ 15 phút. Chọn đúng Fingerprint khớp với Serial Monitor của mạch ESP32-S3!
+                  </div>
+                  {approveTarget.pendingCandidateFingerprints.map((fp) => (
+                    <label
+                      key={fp}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer font-mono text-sm font-bold ${
+                        selectedApproveFingerprint === fp
+                          ? "bg-white border-emerald-500 text-slate-950"
+                          : "bg-white/70 border-amber-200 text-slate-700"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="approveFingerprint"
+                        value={fp}
+                        checked={selectedApproveFingerprint === fp}
+                        onChange={() => setSelectedApproveFingerprint(fp)}
+                      />
+                      <span className="tracking-wider">{fp}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div className="font-mono text-xl font-extrabold text-slate-950 tracking-widest select-all">
+                  {approveTarget.pendingFingerprint || "--"}
+                </div>
+              )}
               <p className="text-[11px] text-amber-800">
                 Chỉ bấm duyệt khi chuỗi này khớp tuyệt đối với mã hiển thị trên phần cứng ESP32-S3 thực tế để chống tấn công giả mạo CSR.
               </p>

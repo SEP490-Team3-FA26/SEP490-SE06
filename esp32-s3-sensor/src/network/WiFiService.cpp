@@ -32,17 +32,20 @@ void WiFiService::connectSavedStation() {
         return;
     }
 
-    // Luon chi chay STA (tuyet doi khong mo SoftAP hay cong 80!)
+    if (this->currentPass.length() < 8) {
+        Serial.println("[WiFi-SEC] TU CHOI ket noi mang Wi-Fi Open / mat khau yeu (<8 ky tu). Yeu cau bat buoc WPA2/WPA3!");
+        this->state = WIFI_IDLE;
+        return;
+    }
+
+    // Luon chi chay STA va ep bao mat toi thieu WPA2-PSK (chan Evil Twin / Open AP)
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
+    WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
     WiFi.setAutoReconnect(true);
 
-    Serial.printf("[WiFi] Dang ket noi STA toi '%s'...\n", this->currentSSID.c_str());
-    if (this->currentPass.length() > 0) {
-        WiFi.begin(this->currentSSID.c_str(), this->currentPass.c_str());
-    } else {
-        WiFi.begin(this->currentSSID.c_str());
-    }
+    Serial.printf("[WiFi] Dang ket noi STA (WPA2/WPA3) toi '%s'...\n", this->currentSSID.c_str());
+    WiFi.begin(this->currentSSID.c_str(), this->currentPass.c_str());
 
     this->connectStartTime = millis();
     this->lastReconnectAttempt = millis();
@@ -83,14 +86,11 @@ void WiFiService::loop() {
             if (millis() - this->lastReconnectAttempt >= 10000) {
                 this->lastReconnectAttempt = millis();
                 Serial.println("[WiFi] Mat ket noi STA, dang thu ket noi lai...");
-                if (this->currentSSID.length() > 0) {
-                    if (this->currentPass.length() > 0) {
-                        WiFi.begin(this->currentSSID.c_str(), this->currentPass.c_str());
-                    } else {
-                        WiFi.begin(this->currentSSID.c_str());
-                    }
+                if (this->currentSSID.length() > 0 && this->currentPass.length() >= 8) {
+                    WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
+                    WiFi.begin(this->currentSSID.c_str(), this->currentPass.c_str());
                 } else {
-                    WiFi.reconnect();
+                    Serial.println("[WiFi-SEC] Bo qua reconnect: thieu mat khau WPA2/WPA3 hop le.");
                 }
             }
         }

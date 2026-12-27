@@ -18,8 +18,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Build tất cả services (nest build sẽ output vào ./dist)
-RUN npm run build:all || true
+# Build tất cả services (nest build sẽ output vào ./dist) — fail-fast nếu có lỗi biên dịch
+RUN npm run build:all
 
 # ============================================================
 # Stage 3: Runner – chỉ chứa file JS đã compiled (ít RAM hơn nhiều)
@@ -36,6 +36,14 @@ RUN npm install --omit=dev --legacy-peer-deps
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/apps ./apps
 COPY --from=builder /app/tsconfig*.json ./
+
+# Chạy bằng user non-root (node) kèm group mosquitto (gid 1883) để ghi server.key quyền 0640
+RUN addgroup -g 1883 mosquitto && addgroup node mosquitto \
+    && mkdir -p /app/iot-pki /app/iot-pki-broker \
+    && chown -R node:node /app /app/iot-pki \
+    && chown -R node:mosquitto /app/iot-pki-broker
+
+USER node
 
 EXPOSE 4000
 

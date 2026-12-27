@@ -17,6 +17,13 @@ export interface IotOtaTarget {
   issuedAt: Date;
 }
 
+export interface PendingCsrCandidate {
+  fingerprint: string;
+  csrPem: string;
+  fwVersion?: string;
+  submittedAt: Date;
+}
+
 /**
  * Single Source of Truth cho toàn bộ trạm cảm biến IoT ESP32-S3 (Zero-Trust PKI X.509v3 mTLS).
  * Lưu duy nhất tại API Gateway DB — không nhân bản sang inventory-service để triệt tiêu split-brain.
@@ -69,6 +76,23 @@ export class SensorStation {
 
   @Prop({ type: String })
   pendingFingerprint?: string;
+
+  @Prop({
+    type: [
+      {
+        fingerprint: { type: String, required: true },
+        csrPem: { type: String, required: true },
+        fwVersion: { type: String },
+        submittedAt: { type: Date, required: true },
+      },
+    ],
+    default: [],
+    select: false,
+  })
+  pendingCsrCandidates?: PendingCsrCandidate[];
+
+  @Prop({ type: [String], default: [] })
+  pendingCandidateFingerprints?: string[];
 
   @Prop({ type: String })
   publicKeyPem?: string;

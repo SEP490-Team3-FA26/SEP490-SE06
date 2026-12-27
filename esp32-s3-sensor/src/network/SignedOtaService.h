@@ -23,6 +23,6 @@ public:
     static bool performSignedOta(const SignedOtaRequest &req);
 
 private:
-    static bool parseSemver(const String &ver, int &major, int &minor, int &patch);
+    static bool parseSemver(const String &ver, int &major, int &minor, int &patch, String &preRelease);
     static bool hexToBytes(const String &hex, uint8_t *out, size_t expectedLen);
 };

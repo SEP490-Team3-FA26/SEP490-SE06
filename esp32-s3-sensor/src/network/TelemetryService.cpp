@@ -1,8 +1,10 @@
 #include "TelemetryService.h"
 #include <WiFi.h>
 #include <time.h>
+#include <sys/time.h>
 #include <sys/stat.h>
 #include <esp_ota_ops.h>
+#include <mbedtls/platform_util.h>
 #include <cJSON.h>
 
 static constexpr EventBits_t MQTT_BIT_CONNECTED = BIT0;
@@ -22,6 +24,7 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       storage(storage),
       bleProv(bleProv),
       sharedSettings(sharedSettings),
+      bootCount(1),
       packetSeq(0),
       cachedDeviceId(""),
       littleFsMounted(false),
@@ -42,6 +45,7 @@ TelemetryService::TelemetryService(WiFiService &wifiService,
       topicCmd(""),
       lwtMessage("{\"online\":false,\"reason\":\"lwt_disconnect\"}"),
       cmdRxBuffer(""),
+      cmdRxTopicValid(false),
       pendingOtaFlag(false),
       mqttEventGroup(nullptr),
       lastPubAckMsgId(-1),
@@ -83,6 +87,17 @@ TelemetryService::~TelemetryService() {
 
 void TelemetryService::init(bool alreadyEnrolled) {
     this->enrolledMode = alreadyEnrolled;
+    this->bootCount = this->storage.incrementBootCount();
+    // Khoi tao RTC tu moc thoi gian tin cay gan nhat trong NVS (hoac moc san 2026-01-01)
+    // de mbedTLS CONFIG_MBEDTLS_HAVE_TIME_DATE=y xac thuc duoc TLS ngay tu ket noi /health dau tien
+    if (time(nullptr) < 1700000000) {
+        time_t seedEpoch = this->storage.loadLastKnownEpoch();
+        if (seedEpoch < 1767225600) {
+            seedEpoch = 1767225600; // 2026-01-01T00:00:00Z floor
+        }
+        struct timeval tv = { .tv_sec = seedEpoch, .tv_usec = 0 };
+        settimeofday(&tv, nullptr);
+    }
     this->cachedDeviceId = this->wifiService.getDeviceId();
     this->activeDeviceId = this->cachedDeviceId;
     this->topicTelemetry = "abcpharmacy/devices/" + this->activeDeviceId + "/telemetry";
@@ -93,26 +108,12 @@ void TelemetryService::init(bool alreadyEnrolled) {
     if (!this->otaMutex) this->otaMutex = xSemaphoreCreateMutex();
     if (!this->mqttEventGroup) this->mqttEventGroup = xEventGroupCreate();
 
-    // 1. Mount LittleFS tren phan vung 'littlefs' va khoi phuc packetSeq tu ban ghi cuoi trong backlog (chong lech seq sau reboot)
+    // 1. Mount LittleFS tren phan vung 'littlefs' (giu bootCount tang don dieu chong replay qua reboot)
     this->littleFsMounted = LittleFS.begin(false, "/littlefs", 10, LITTLEFS_PARTITION_LABEL);
     if (this->littleFsMounted) {
         size_t count = this->getFlashBacklogCount();
-        if (count > 0) {
-            TelemetryFsGuard fsGuard;
-            File f = LittleFS.open(OFFLINE_FILE, "rb");
-            if (f) {
-                size_t totalRecords = f.size() / sizeof(TelemetryRecord);
-                if (totalRecords > 0 && f.seek((totalRecords - 1) * sizeof(TelemetryRecord), SeekSet)) {
-                    TelemetryRecord lastRec;
-                    if (f.read(reinterpret_cast<uint8_t *>(&lastRec), sizeof(TelemetryRecord)) == sizeof(TelemetryRecord)) {
-                        this->packetSeq = lastRec.seq;
-                    }
-                }
-                f.close();
-            }
-        }
-        Serial.printf("[Telemetry-Flash] LittleFS san sang (Backlog offline: %u ban ghi, packetSeq=%u).\n",
-                      (unsigned int)count, (unsigned int)this->packetSeq);
+        Serial.printf("[Telemetry-Flash] LittleFS san sang (Backlog offline: %u ban ghi, bootCount=%u).\n",
+                      (unsigned int)count, (unsigned int)this->bootCount);
     } else {
         Serial.println("[Telemetry-Flash] CANH BAO: LittleFS chua duoc mount!");
     }
@@ -236,9 +237,20 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
             static constexpr size_t MAX_CMD_BYTES = 4096;
             if (event->current_data_offset == 0) {
                 this->cmdRxBuffer = "";
+                this->cmdRxTopicValid = (event->topic != nullptr &&
+                                         event->topic_len == static_cast<int>(this->topicCmd.length()) &&
+                                         memcmp(event->topic, this->topicCmd.c_str(), this->topicCmd.length()) == 0);
+                if (!this->cmdRxTopicValid) {
+                    Serial.println("[MQTT-CMD] CANH BAO: Bo qua message tu topic khong khop topicCmd!");
+                    break;
+                }
                 if (event->total_data_len > 0 && static_cast<size_t>(event->total_data_len) <= MAX_CMD_BYTES) {
                     this->cmdRxBuffer.reserve(static_cast<size_t>(event->total_data_len) + 1);
                 }
+            }
+
+            if (!this->cmdRxTopicValid) {
+                break;
             }
 
             if (event->data != nullptr && event->data_len > 0) {
@@ -249,6 +261,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
                 } else {
                     Serial.println("[MQTT-CMD] CANH BAO: Payload cmd vuot qua 4KB -> Bo qua!");
                     this->cmdRxBuffer = "";
+                    this->cmdRxTopicValid = false;
                     break;
                 }
             }
@@ -257,6 +270,7 @@ void TelemetryService::handleMqttEvent(esp_mqtt_event_handle_t event) {
                 this->cmdRxBuffer.length() > 0) {
                 String completedPayload = this->cmdRxBuffer;
                 this->cmdRxBuffer = "";
+                this->cmdRxTopicValid = false;
                 this->handleCommandPayload(completedPayload);
             }
             break;
@@ -307,34 +321,41 @@ void TelemetryService::handleCommandPayload(const String &jsonPayload) {
             uint32_t newVer = static_cast<uint32_t>(vItem->valuedouble);
             SensorSettings updated = this->getSettingsSnapshot();
 
-            bool changed = (newVer != updated.configVersion);
-            if (cJSON_IsNumber(tMinItem)) {
-                float val = static_cast<float>(tMinItem->valuedouble);
-                if (val >= -40.0f && val <= 125.0f) updated.tempMin = val;
-            }
-            if (cJSON_IsNumber(tMaxItem)) {
-                float val = static_cast<float>(tMaxItem->valuedouble);
-                if (val >= -40.0f && val <= 125.0f) updated.tempMax = val;
-            }
-            if (cJSON_IsNumber(hMaxItem)) {
-                float val = static_cast<float>(hMaxItem->valuedouble);
-                if (val >= 10.0f && val <= 100.0f) updated.humMax = val;
-            }
-            if (cJSON_IsNumber(fireItem)) {
-                float val = static_cast<float>(fireItem->valuedouble);
-                if (val >= 20.0f && val <= 125.0f) updated.fireThreshold = val;
-            }
+            // Chong downgrade cau hinh: chi ap dung khi phien ban tang nghiem ngat (newVer > configVersion)
+            if (newVer > updated.configVersion) {
+                if (cJSON_IsNumber(tMinItem)) {
+                    float val = static_cast<float>(tMinItem->valuedouble);
+                    if (val >= -20.0f && val <= 50.0f) updated.tempMin = val;
+                }
+                if (cJSON_IsNumber(tMaxItem)) {
+                    float val = static_cast<float>(tMaxItem->valuedouble);
+                    if (val >= 0.0f && val <= 80.0f) updated.tempMax = val;
+                }
+                if (cJSON_IsNumber(hMaxItem)) {
+                    float val = static_cast<float>(hMaxItem->valuedouble);
+                    if (val >= 10.0f && val <= 100.0f) updated.humMax = val;
+                }
+                if (cJSON_IsNumber(fireItem)) {
+                    float val = static_cast<float>(fireItem->valuedouble);
+                    if (val >= 35.0f && val <= 100.0f) updated.fireThreshold = val;
+                }
 
-            if (changed) {
-                updated.configVersion = newVer;
-                if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
-                this->sharedSettings = updated;
-                if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
+                // Kiem tra rang buoc cheo de tranh cau hinh sai lam kich hoat coi lien tuc hoac vo hieu bao chay
+                if (updated.tempMin < updated.tempMax &&
+                    updated.fireThreshold > updated.tempMax &&
+                    updated.fireThreshold <= 100.0f) {
+                    updated.configVersion = newVer;
+                    if (this->settingsMutex) xSemaphoreTake(this->settingsMutex, portMAX_DELAY);
+                    this->sharedSettings = updated;
+                    if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
 
-                this->storage.saveSensorSettings(updated);
-                Serial.printf("[MQTT-CMD] Dong bo cau hinh v%u thanh cong (tempMin=%.1f, tempMax=%.1f, humMax=%.1f, fire=%.1f) -> Da luu NVS!\n",
-                              (unsigned int)updated.configVersion,
-                              updated.tempMin, updated.tempMax, updated.humMax, updated.fireThreshold);
+                    this->storage.saveSensorSettings(updated);
+                    Serial.printf("[MQTT-CMD] Dong bo cau hinh v%u thanh cong (tempMin=%.1f, tempMax=%.1f, humMax=%.1f, fire=%.1f) -> Da luu NVS!\n",
+                                  (unsigned int)updated.configVersion,
+                                  updated.tempMin, updated.tempMax, updated.humMax, updated.fireThreshold);
+                } else {
+                    Serial.println("[MQTT-CMD] TU CHOI cau hinh khong hop le (vi pham rang buoc tempMin < tempMax < fireThreshold <= 100)!");
+                }
             }
         }
     } else if (strcmp(cmdType, "ota") == 0) {
@@ -444,6 +465,14 @@ void TelemetryService::stopAndDestroyMqttClient() {
         esp_mqtt_client_destroy(this->mqttClient);
         this->mqttClient = nullptr;
     }
+    // Zeroize Private Key PEM tren Heap ngay khi huy client MQTT
+    if (this->activeClientKeyPem.length() > 0) {
+        mbedtls_platform_zeroize(
+            const_cast<char *>(this->activeClientKeyPem.c_str()),
+            this->activeClientKeyPem.length()
+        );
+        this->activeClientKeyPem = "";
+    }
     if (this->mqttEventGroup) {
         xEventGroupClearBits(this->mqttEventGroup, MQTT_BIT_CONNECTED | MQTT_BIT_PUBLISHED | MQTT_BIT_ERROR);
     }
@@ -480,6 +509,10 @@ void TelemetryService::runEnrollmentStep() {
         String provSsid = this->bleProv.getProvisionedSsid();
         String provPass = this->bleProv.getProvisionedPassword();
         this->wifiService.adoptProvisionedConnection(provSsid, provPass);
+        if (provPass.length() > 0) {
+            mbedtls_platform_zeroize(const_cast<char *>(provPass.c_str()), provPass.length());
+            provPass = "";
+        }
         wifiAdopted = true;
         lastActionMs = 0;
     }
@@ -493,6 +526,7 @@ void TelemetryService::runEnrollmentStep() {
         if (millis() - lastActionMs < 3000 && lastActionMs != 0) return;
         lastActionMs = millis();
         if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+            this->storage.saveLastKnownEpoch(time(nullptr));
             this->rtcSynced = true;
             lastActionMs = 0;
         } else {
@@ -569,7 +603,21 @@ void TelemetryService::runEnrollmentStep() {
                     if (this->settingsMutex) xSemaphoreGive(this->settingsMutex);
                 }
 
-                // Xoa khoa tam trong PkiEnrollmentService va tat han BLE de giai phong BT RAM!
+                // Xoa khoa tam trong PkiEnrollmentService, bundle RAM va tat han BLE de giai phong BT RAM!
+                if (bundle.clientKeyPem.length() > 0) {
+                    mbedtls_platform_zeroize(
+                        const_cast<char *>(bundle.clientKeyPem.c_str()),
+                        bundle.clientKeyPem.length()
+                    );
+                    bundle.clientKeyPem = "";
+                }
+                if (bundle.wifiPass.length() > 0) {
+                    mbedtls_platform_zeroize(
+                        const_cast<char *>(bundle.wifiPass.c_str()),
+                        bundle.wifiPass.length()
+                    );
+                    bundle.wifiPass = "";
+                }
                 this->pkiEnroll.clearRamSecrets();
                 this->bleProv.shutdownBle();
                 this->enrolledMode = true;
@@ -634,12 +682,10 @@ void TelemetryService::telemetryTaskLoop() {
         // 5. Da Enroll: Khi co Wi-Fi -> dong bo RTC qua HTTPS /health & khoi dong MQTTS mTLS tu NVS
         if (this->wifiService.isConnected()) {
             if (!this->rtcSynced) {
-                time_t nowEpoch = time(nullptr);
-                if (nowEpoch >= 1700000000) {
-                    this->rtcSynced = true;
-                } else if (lastTimeSyncRetryMs == 0 || (millis() - lastTimeSyncRetryMs >= 5000)) {
+                if (lastTimeSyncRetryMs == 0 || (millis() - lastTimeSyncRetryMs >= 5000)) {
                     lastTimeSyncRetryMs = millis();
                     if (PkiEnrollmentService::syncTimeViaHttpsDate(TIME_SYNC_URL)) {
+                        this->storage.saveLastKnownEpoch(time(nullptr));
                         this->rtcSynced = true;
                     }
                 }
@@ -653,6 +699,13 @@ void TelemetryService::telemetryTaskLoop() {
                         this->startMqttClient(uri, caPem, certPem, keyPem);
                     } else {
                         Serial.println("[MQTTS-mTLS] LOI: Khong doc duoc chung chi mTLS tu NVS! Giu nut BOOT 5s de Enroll lai.");
+                    }
+                    if (keyPem.length() > 0) {
+                        mbedtls_platform_zeroize(
+                            const_cast<char *>(keyPem.c_str()),
+                            keyPem.length()
+                        );
+                        keyPem = "";
                     }
                 }
             }
@@ -885,6 +938,7 @@ bool TelemetryService::flushBatchFromFlash() {
         if (i > 0) json += ",";
         json += "{";
         json += "\"timestamp\":" + String(chunk[i].timestamp) + ",";
+        json += "\"boot\":" + String(chunk[i].boot) + ",";
         json += "\"seq\":" + String(chunk[i].seq) + ",";
         json += "\"metrics\":{";
         json += "\"temperature\":" + String(chunk[i].temperature, 2) + ",";
@@ -953,6 +1007,7 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     data.timestamp = (nowEpoch >= 1700000000) ? static_cast<uint32_t>(nowEpoch) : 0;
 
     TelemetryRecord rec;
+    rec.boot = this->bootCount;
     rec.seq = data.seq;
     rec.timestamp = data.timestamp;
     rec.temperature = data.temperature;
@@ -1001,6 +1056,7 @@ void TelemetryService::processPayloadInternal(TelemetryPayload data) {
     payload += "\"batch\":false,";
     payload += "\"count\":1,";
     payload += "\"timestamp\":" + String(data.timestamp) + ",";
+    payload += "\"boot\":" + String(this->bootCount) + ",";
     payload += "\"seq\":" + String(data.seq) + ",";
     payload += "\"metrics\":{";
     payload += "\"temperature\":" + String(data.temperature, 2) + ",";

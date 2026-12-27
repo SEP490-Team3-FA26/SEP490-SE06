@@ -11,14 +11,15 @@
 # if missing, and `mosquitto` waits cleanly via `entrypoint.sh`.
 #
 # Usage:
-#   sh backend/docker/mosquitto/init-pki.sh [OUTPUT_DIR] [--force]
-#   Example (Docker volume):
-#     docker run --rm -v wdp301_iot_pki:/pki -v "$PWD/backend/docker/mosquitto/init-pki.sh:/init-pki.sh:ro" alpine:3.20 sh -c "apk add --no-cache openssl && sh /init-pki.sh /pki"
+#   IOT_PKI_BROKER_DIR=./.iot-pki-broker sh backend/docker/mosquitto/init-pki.sh ./.iot-pki [--force]
+#   Example (Docker volumes — matches docker-compose.prod.yml):
+#     docker run --rm -v wdp301_iot_pki:/pki -v wdp301_iot_pki_broker:/pki-broker -e IOT_PKI_BROKER_DIR=/pki-broker -v "$PWD/backend/docker/mosquitto/init-pki.sh:/init-pki.sh:ro" alpine:3.20 sh -c "apk add --no-cache openssl && sh /init-pki.sh /pki"
 # ============================================================
 
 set -eu
 
 OUT_DIR="${1:-./.iot-pki}"
+BROKER_DIR="${IOT_PKI_BROKER_DIR:-$OUT_DIR}"
 FORCE="${2:-}"
 DOMAIN="${IOT_MQTT_DOMAIN:-mqtt.abcpharmacy.store}"
 
@@ -27,10 +28,10 @@ if ! command -v openssl >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$OUT_DIR"
+mkdir -p "$OUT_DIR" "$BROKER_DIR"
 
-if [ -s "$OUT_DIR/ca.crt" ] && [ -s "$OUT_DIR/server.crt" ] && [ -s "$OUT_DIR/gateway.crt" ] && [ -s "$OUT_DIR/crl.pem" ] && [ "$FORCE" != "--force" ]; then
-  echo "[init-pki] PKI artifacts already exist in $OUT_DIR (pass --force to regenerate)."
+if [ -s "$OUT_DIR/ca.crt" ] && [ -s "$BROKER_DIR/server.crt" ] && [ -s "$OUT_DIR/gateway.crt" ] && [ -s "$BROKER_DIR/crl.pem" ] && [ "$FORCE" != "--force" ]; then
+  echo "[init-pki] PKI artifacts already exist in $OUT_DIR / $BROKER_DIR (pass --force to regenerate)."
   exit 0
 fi
 
@@ -95,9 +96,9 @@ CN = $DOMAIN
 
 [v3_req]
 basicConstraints = critical, CA:FALSE
-keyUsage = critical, digitalSignature, keyEncipherment
+keyUsage = critical, digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:$DOMAIN,DNS:mosquitto,IP:127.0.0.1
+subjectAltName = DNS:$DOMAIN,DNS:mosquitto,DNS:localhost,IP:127.0.0.1
 EOF
 
 openssl req -new -sha256 \
@@ -157,17 +158,40 @@ openssl ca -gencrl \
   -cert "$TMP_DIR/ca.crt" \
   -out "$TMP_DIR/crl.pem"
 
-# 5. Atomic install with least-privilege permissions
-# - ca.key & gateway.key: 0600 (root / api-gateway ONLY; unreadable by mosquitto uid 1883)
-# - server.key: 0644 (or 0640 gid 1883) so mosquitto uid 1883 can reload on SIGHUP
-# - public certs & crl.pem: 0644
-cp "$TMP_DIR/ca.crt" "$OUT_DIR/ca.crt.tmp" && chmod 644 "$OUT_DIR/ca.crt.tmp" && mv "$OUT_DIR/ca.crt.tmp" "$OUT_DIR/ca.crt"
-cp "$TMP_DIR/ca.key" "$OUT_DIR/ca.key.tmp" && chmod 600 "$OUT_DIR/ca.key.tmp" && mv "$OUT_DIR/ca.key.tmp" "$OUT_DIR/ca.key"
-cp "$TMP_DIR/server.crt" "$OUT_DIR/server.crt.tmp" && chmod 644 "$OUT_DIR/server.crt.tmp" && mv "$OUT_DIR/server.crt.tmp" "$OUT_DIR/server.crt"
-cp "$TMP_DIR/server.key" "$OUT_DIR/server.key.tmp" && chmod 644 "$OUT_DIR/server.key.tmp" && mv "$OUT_DIR/server.key.tmp" "$OUT_DIR/server.key"
-cp "$TMP_DIR/gateway.crt" "$OUT_DIR/gateway.crt.tmp" && chmod 644 "$OUT_DIR/gateway.crt.tmp" && mv "$OUT_DIR/gateway.crt.tmp" "$OUT_DIR/gateway.crt"
-cp "$TMP_DIR/gateway.key" "$OUT_DIR/gateway.key.tmp" && chmod 600 "$OUT_DIR/gateway.key.tmp" && mv "$OUT_DIR/gateway.key.tmp" "$OUT_DIR/gateway.key"
-cp "$TMP_DIR/crl.pem" "$OUT_DIR/crl.pem.tmp" && chmod 644 "$OUT_DIR/crl.pem.tmp" && mv "$OUT_DIR/crl.pem.tmp" "$OUT_DIR/crl.pem"
+# 5. Atomic install with least-privilege permissions & separate broker artifacts
+# - Private dir ($OUT_DIR): owned by api-gateway uid 1000 (node), ca.key & gateway.key 0600
+# - Broker dir ($BROKER_DIR): owned by 1000:1883 (node:mosquitto), server.key 0640
+GATEWAY_UID="${IOT_GATEWAY_UID:-1000}"
+MOSQUITTO_GID="${IOT_MOSQUITTO_GID:-1883}"
+
+cp "$TMP_DIR/ca.crt" "$OUT_DIR/ca.crt.tmp" && chown "$GATEWAY_UID:$GATEWAY_UID" "$OUT_DIR/ca.crt.tmp" 2>/dev/null || true
+chmod 644 "$OUT_DIR/ca.crt.tmp" && mv "$OUT_DIR/ca.crt.tmp" "$OUT_DIR/ca.crt"
+cp "$TMP_DIR/ca.key" "$OUT_DIR/ca.key.tmp" && chown "$GATEWAY_UID:$GATEWAY_UID" "$OUT_DIR/ca.key.tmp" 2>/dev/null || true
+chmod 600 "$OUT_DIR/ca.key.tmp" && mv "$OUT_DIR/ca.key.tmp" "$OUT_DIR/ca.key"
+cp "$TMP_DIR/gateway.crt" "$OUT_DIR/gateway.crt.tmp" && chown "$GATEWAY_UID:$GATEWAY_UID" "$OUT_DIR/gateway.crt.tmp" 2>/dev/null || true
+chmod 644 "$OUT_DIR/gateway.crt.tmp" && mv "$OUT_DIR/gateway.crt.tmp" "$OUT_DIR/gateway.crt"
+cp "$TMP_DIR/gateway.key" "$OUT_DIR/gateway.key.tmp" && chown "$GATEWAY_UID:$GATEWAY_UID" "$OUT_DIR/gateway.key.tmp" 2>/dev/null || true
+chmod 600 "$OUT_DIR/gateway.key.tmp" && mv "$OUT_DIR/gateway.key.tmp" "$OUT_DIR/gateway.key"
+
+if [ "$BROKER_DIR" != "$OUT_DIR" ]; then
+  cp "$TMP_DIR/ca.crt" "$BROKER_DIR/ca.crt.tmp" && chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR/ca.crt.tmp" 2>/dev/null || true
+  chmod 644 "$BROKER_DIR/ca.crt.tmp" && mv "$BROKER_DIR/ca.crt.tmp" "$BROKER_DIR/ca.crt"
+fi
+cp "$TMP_DIR/server.crt" "$BROKER_DIR/server.crt.tmp" && chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR/server.crt.tmp" 2>/dev/null || true
+chmod 644 "$BROKER_DIR/server.crt.tmp" && mv "$BROKER_DIR/server.crt.tmp" "$BROKER_DIR/server.crt"
+cp "$TMP_DIR/server.key" "$BROKER_DIR/server.key.tmp" && chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR/server.key.tmp" 2>/dev/null || true
+chmod 640 "$BROKER_DIR/server.key.tmp" && mv "$BROKER_DIR/server.key.tmp" "$BROKER_DIR/server.key"
+cp "$TMP_DIR/crl.pem" "$BROKER_DIR/crl.pem.tmp" && chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR/crl.pem.tmp" 2>/dev/null || true
+chmod 644 "$BROKER_DIR/crl.pem.tmp" && mv "$BROKER_DIR/crl.pem.tmp" "$BROKER_DIR/crl.pem"
+printf '%s\n' "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" > "$BROKER_DIR/crl.revoked.sha256.tmp" && chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR/crl.revoked.sha256.tmp" 2>/dev/null || true
+chmod 644 "$BROKER_DIR/crl.revoked.sha256.tmp" && mv "$BROKER_DIR/crl.revoked.sha256.tmp" "$BROKER_DIR/crl.revoked.sha256"
+
+chown "$GATEWAY_UID:$GATEWAY_UID" "$OUT_DIR" 2>/dev/null || true
+chmod 700 "$OUT_DIR" 2>/dev/null || true
+if [ "$BROKER_DIR" != "$OUT_DIR" ]; then
+  chown "$GATEWAY_UID:$MOSQUITTO_GID" "$BROKER_DIR" 2>/dev/null || true
+  chmod 750 "$BROKER_DIR" 2>/dev/null || true
+fi
 
 echo "[init-pki] Done! Generated:"
-ls -la "$OUT_DIR"
+ls -la "$OUT_DIR" "$BROKER_DIR"

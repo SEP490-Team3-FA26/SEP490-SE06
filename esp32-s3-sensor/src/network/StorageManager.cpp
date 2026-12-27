@@ -37,12 +37,118 @@ void StorageManager::unlockFs() {
     }
 }
 
+static bool extractUrlHostAndPort(const String &url, const char *schemePrefix, String &outHost, int &outPort) {
+    size_t prefixLen = strlen(schemePrefix);
+    if (!url.startsWith(schemePrefix) || url.length() <= prefixLen + 2) {
+        return false;
+    }
+    String rest = url.substring(prefixLen);
+    int slashIdx = rest.indexOf('/');
+    String authority = (slashIdx >= 0) ? rest.substring(0, slashIdx) : rest;
+    // Chan userinfo nhung trong URL (vd: https://abcpharmacy.store@evil.com/fw.bin)
+    if (authority.indexOf('@') >= 0 || authority.indexOf('\\') >= 0) {
+        return false;
+    }
+    int colonIdx = authority.indexOf(':');
+    String host;
+    outPort = -1;
+    if (colonIdx >= 0) {
+        host = authority.substring(0, colonIdx);
+        String portStr = authority.substring(colonIdx + 1);
+        if (portStr.length() == 0 || portStr.length() > 5) return false;
+        for (size_t i = 0; i < portStr.length(); i++) {
+            if (!isDigit(portStr.charAt(i))) return false;
+        }
+        outPort = portStr.toInt();
+        if (outPort <= 0 || outPort > 65535) return false;
+    } else {
+        host = authority;
+    }
+    host.toLowerCase();
+    if (host.length() == 0) {
+        return false;
+    }
+    outHost = host;
+    return true;
+}
+
 bool StorageManager::isAllowedHttpsUrl(const String &url) {
-    return url.startsWith("https://") && url.length() > 10;
+    String host;
+    int port = -1;
+    if (!extractUrlHostAndPort(url, "https://", host, port)) return false;
+    return (port == -1 || port == 443);
+}
+
+bool StorageManager::isAllowedOtaHttpsUrl(const String &url) {
+    String host;
+    int port = -1;
+    if (!extractUrlHostAndPort(url, "https://", host, port)) {
+        return false;
+    }
+    if (port != -1 && port != 443) {
+        return false;
+    }
+    String allowed = String(OTA_ALLOWED_HOST);
+    allowed.toLowerCase();
+    String wwwAllowed = "www." + allowed;
+    return (host == allowed || host == wwwAllowed);
 }
 
 bool StorageManager::isAllowedMqttsUrl(const String &url) {
-    return url.startsWith("mqtts://") && url.length() > 10;
+    String host;
+    int port = -1;
+    if (!extractUrlHostAndPort(url, "mqtts://", host, port)) {
+        return false;
+    }
+    if (port != 8883) {
+        return false;
+    }
+    String allowed = String(MQTT_ALLOWED_HOST);
+    allowed.toLowerCase();
+    return (host == allowed);
+}
+
+uint32_t StorageManager::incrementBootCount() {
+    this->lockNvs();
+    Preferences p;
+    uint32_t nextBoot = 1;
+    if (p.begin(NS_MONO, false)) {
+        uint32_t cur = p.isKey("boot_cnt") ? p.getUInt("boot_cnt", 0) : 0;
+        nextBoot = cur + 1;
+        if (nextBoot == 0) nextBoot = 1;
+        p.putUInt("boot_cnt", nextBoot);
+        p.end();
+    }
+    this->unlockNvs();
+    return nextBoot;
+}
+
+time_t StorageManager::loadLastKnownEpoch() {
+    this->lockNvs();
+    Preferences p;
+    uint64_t saved = 0;
+    if (p.begin(NS_MONO, true)) {
+        if (p.isKey("last_epoch")) {
+            saved = p.getULong64("last_epoch", 0);
+        }
+        p.end();
+    }
+    this->unlockNvs();
+    return static_cast<time_t>(saved);
+}
+
+void StorageManager::saveLastKnownEpoch(time_t epoch) {
+    if (epoch < 1700000000) return;
+    this->lockNvs();
+    Preferences p;
+    if (p.begin(NS_MONO, false)) {
+        uint64_t cur = p.isKey("last_epoch") ? p.getULong64("last_epoch", 0) : 0;
+        if (static_cast<uint64_t>(epoch) > cur) {
+            p.putULong64("last_epoch", static_cast<uint64_t>(epoch));
+        }
+        p.end();
+    }
+    this->unlockNvs();
 }
 
 bool StorageManager::init() {
@@ -67,9 +173,20 @@ bool StorageManager::init() {
 
 String StorageManager::getOrCreateBlePop() {
     this->lockNvs();
+    // Luu PoP o namespace rieng NS_FACTORY de bao toan qua Factory Reset (khop voi tem QR in tren vo)
     Preferences p;
-    p.begin(NS_CFG, false);
+    p.begin(NS_FACTORY, false);
     String pop = p.isKey("ble_pop") ? p.getString("ble_pop", "") : "";
+    if (pop.length() < 8) {
+        // Ho tro di tru PoP tu namespace cu iot_cfg neu nang cap firmware
+        Preferences pOld;
+        if (pOld.begin(NS_CFG, true)) {
+            if (pOld.isKey("ble_pop")) {
+                pop = pOld.getString("ble_pop", "");
+            }
+            pOld.end();
+        }
+    }
     if (pop.length() < 8) {
         // Sinh ma PoP 10 ky tu ngau nhien tu Hardware TRNG (khong bao gio hardcode!)
         // Loai bo cac ky tu de nham lan (0/O, 1/I/L)
@@ -83,8 +200,10 @@ String StorageManager::getOrCreateBlePop() {
         }
         buf[10] = '\0';
         pop = String(buf);
-        p.putString("ble_pop", pop);
+        mbedtls_platform_zeroize(rnd, sizeof(rnd));
+        mbedtls_platform_zeroize(buf, sizeof(buf));
     }
+    p.putString("ble_pop", pop);
     p.end();
     this->unlockNvs();
     return pop;
@@ -124,11 +243,12 @@ bool StorageManager::hasMtlsCredentials() {
     this->lockNvs();
     Preferences p;
     p.begin(NS_PKI, true);
+    // Dung getBytesLength de khong nap plaintext Private Key len Heap chi de kiem tra ton tai
     bool ok = p.isKey("client_key") && p.isKey("client_cert") && p.isKey("ca_cert");
     if (ok) {
-        ok = (p.getString("client_key", "").length() > 100) &&
-             (p.getString("client_cert", "").length() > 200) &&
-             (p.getString("ca_cert", "").length() > 200);
+        ok = (p.getBytesLength("client_key") > 100) &&
+             (p.getBytesLength("client_cert") > 200) &&
+             (p.getBytesLength("ca_cert") > 200);
     }
     p.end();
     this->unlockNvs();
@@ -155,11 +275,12 @@ bool StorageManager::loadMtlsCredentials(String &clientKeyPem, String &clientCer
 
 bool StorageManager::commitEnrollment(const EnrollmentBundle &bundle) {
     if (bundle.wifiSsid.length() == 0 ||
+        bundle.wifiPass.length() < 8 ||
         bundle.clientKeyPem.length() < 100 ||
         bundle.clientCertPem.length() < 200 ||
         bundle.caCertPem.length() < 200 ||
         !isAllowedMqttsUrl(bundle.mqttUri)) {
-        Serial.println("[NVS-SEC] Tu choi commitEnrollment: du lieu Wi-Fi hoac chung chi PKI khong hop le!");
+        Serial.println("[NVS-SEC] Tu choi commitEnrollment: du lieu Wi-Fi (yeu cau WPA2 >=8 ky tu) hoac chung chi PKI khong hop le!");
         return false;
     }
 

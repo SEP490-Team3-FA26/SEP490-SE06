@@ -174,8 +174,12 @@ export class NotificationService {
     isBranchPIC?: boolean,
   ) {
     const normalizedRole = String(role || '').toLowerCase();
-    if (normalizedRole === 'admin' || normalizedRole === 'director') {
+    if (normalizedRole === 'admin' || normalizedRole === 'director' || normalizedRole === 'head_branch') {
       return this.notificationModel.findByIdAndDelete(notificationId).exec();
+    }
+    // Chặn nhân viên cấp thấp (pharmacist, warehouse_staff) xóa vật lý cảnh báo dùng chung của cả cơ sở (như báo cháy / quá nhiệt GSP)
+    if (!['branch', 'warehouse', 'warehouse_manager'].includes(normalizedRole)) {
+      return null;
     }
     const rooms = this.getUserRooms(role, branchId, isBranchPIC);
     if (rooms.length === 0) return null;

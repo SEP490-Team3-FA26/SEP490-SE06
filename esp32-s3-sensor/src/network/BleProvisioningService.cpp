@@ -2,6 +2,7 @@
 #include <esp_bt.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <mbedtls/platform_util.h>
 #include <wifi_provisioning/manager.h>
 
 BleProvisioningService *BleProvisioningService::instance = nullptr;
@@ -44,10 +45,22 @@ void BleProvisioningService::handleProvEvent(arduino_event_t *sys_event) {
             char passBuf[65] = {0};
             memcpy(ssidBuf, sys_event->event_info.prov_cred_recv.ssid, 32);
             memcpy(passBuf, sys_event->event_info.prov_cred_recv.password, 64);
-            this->recvSsid = String(ssidBuf);
-            this->recvPassword = String(passBuf);
-            Serial.printf("[BLE-PROV] Da nhan thong tin Wi-Fi qua kenh ma hoa BLE (SSID: %s). Dang thu ket noi...\n",
-                          this->recvSsid.c_str());
+            size_t passLen = strlen(passBuf);
+            if (passLen < 8) {
+                Serial.println("[BLE-SEC] TU CHOI mang Wi-Fi Open / mat khau < 8 ky tu! Bat buoc WPA2/WPA3.");
+                this->recvSsid = "";
+                if (this->recvPassword.length() > 0) {
+                    mbedtls_platform_zeroize(const_cast<char *>(this->recvPassword.c_str()), this->recvPassword.length());
+                    this->recvPassword = "";
+                }
+                this->state = BLE_PROV_FAILED;
+            } else {
+                this->recvSsid = String(ssidBuf);
+                this->recvPassword = String(passBuf);
+                Serial.printf("[BLE-PROV] Da nhan thong tin Wi-Fi WPA2/WPA3 qua kenh ma hoa BLE (SSID: %s). Dang thu ket noi...\n",
+                              this->recvSsid.c_str());
+            }
+            mbedtls_platform_zeroize(passBuf, sizeof(passBuf));
             break;
         }
 
@@ -94,6 +107,10 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
     this->state = BLE_PROV_ADVERTISING;
 
     WiFi.onEvent(BleProvisioningService::onSysProvEvent);
+    // Ep bao mat toi thieu WPA2-PSK va chi luu Wi-Fi tam tren RAM (A6 rule: chi commit NVS sau khi mTLS OK)
+    WiFi.persistent(false);
+    WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
 
     // Kich hoat BLE Provisioning chinh hang Espressif:
     // - Transport: BLE (khong phat SoftAP, khong mo cong HTTP 80!)
@@ -112,17 +129,22 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
 }
 
 void BleProvisioningService::printQrPayload() const {
+    Serial.println("==================================================================");
+    Serial.println("[BLE-PROV] CHUA CAP CHUNG CHI X.509 -> CHE DO BLE PROVISIONING");
+    Serial.printf("[BLE-PROV] Service Name : %s\n", this->serviceName.c_str());
+#ifndef FW_ENV_PROD_HARDENED
     char qrJson[160];
     snprintf(qrJson, sizeof(qrJson),
              "{\"ver\":\"v1\",\"name\":\"%s\",\"pop\":\"%s\",\"transport\":\"ble\"}",
              this->serviceName.c_str(), this->pop.c_str());
-
-    Serial.println("==================================================================");
-    Serial.println("[BLE-PROV] CHUA CAP CHUNG CHI X.509 -> CHE DO BLE PROVISIONING");
     Serial.println("[BLE-PROV] Mo app 'ESP BLE Provisioning' (Espressif) -> Quet ma QR:");
     Serial.printf("[BLE-QR] %s\n", qrJson);
-    Serial.printf("[BLE-PROV] Service Name : %s\n", this->serviceName.c_str());
     Serial.printf("[BLE-PROV] PoP (TRNG)   : %s\n", this->pop.c_str());
+#else
+    // Bao mat Production: TUYET DOI KHONG in ma bi mat PoP ra cong USB/UART Serial!
+    // Dung ma QR/PoP duoc in tem tai nha may truoc khi khoa thiet bi.
+    Serial.println("[BLE-PROV] Production Hardened: An ma PoP tren Serial (quet tem QR tren vo thiet bi).");
+#endif
     Serial.println("[BLE-PROV] (Hoac giu nut BOOT 5 giay de Factory Reset toan bo NVS)");
     Serial.println("==================================================================");
 }
@@ -153,6 +175,16 @@ void BleProvisioningService::shutdownBle() {
         Serial.println("[BLE-SEC] Da tat hoan toan BLE va giai phong toan bo BT RAM!");
     } else {
         Serial.println("[BLE-SEC] BLE da duoc tat va giai phong bo nho.");
+    }
+
+    // Zeroize PoP & Wi-Fi password tren Heap sau khi tat BLE
+    if (this->pop.length() > 0) {
+        mbedtls_platform_zeroize(const_cast<char *>(this->pop.c_str()), this->pop.length());
+        this->pop = "";
+    }
+    if (this->recvPassword.length() > 0) {
+        mbedtls_platform_zeroize(const_cast<char *>(this->recvPassword.c_str()), this->recvPassword.length());
+        this->recvPassword = "";
     }
 
     this->bleReleased = true;
