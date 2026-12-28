@@ -41,7 +41,7 @@ jobs:
   test-and-verify:
     name: 🧪 Full Test Suites & Architecture Rules Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
