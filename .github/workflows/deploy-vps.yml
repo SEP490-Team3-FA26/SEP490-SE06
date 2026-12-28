@@ -85,9 +85,9 @@ jobs:
       - name: Execute Remote SSH Commands on iNet VPS
         uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ secrets.VPS_HOST || '103.75.187.86' }}
-          port: ${{ secrets.VPS_PORT || 24700 }}
-          username: ${{ secrets.VPS_USER || 'root' }}
+          host: ${{ secrets.VPS_HOST }}
+          port: ${{ secrets.VPS_PORT }}
+          username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
           key: ${{ secrets.VPS_SSH_KEY }}
           script_stop: true

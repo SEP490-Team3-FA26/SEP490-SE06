@@ -169,6 +169,7 @@ export class MedicineController implements OnModuleInit {
       "inventory.medicine.warehouse_map",
       "inventory.medicine.warehouse_search",
       "inventory.medicine.infinite_scroll",
+      "inventory.medicine.safe_stock_chain", 
     ]);
   }
 

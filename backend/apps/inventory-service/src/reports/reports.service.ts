@@ -44,8 +44,9 @@ export class ReportsService {
           this.logger.warn('Sales aggregation warning:', err);
           return [];
         }),
-        this.poModel.find(poQuery).lean().exec().catch(() => []),
-        this.batchModel.find(batchQuery).lean().exec().catch(() => []),
+        // Chỉ lấy đúng các trường cần thiết để giảm tải bộ nhớ và thời gian truy vấn
+        this.poModel.find(poQuery, 'items.medicineId items.quantity items.receivedQuantity').lean().exec().catch(() => []),
+        this.batchModel.find(batchQuery, 'medicineId stock').lean().exec().catch(() => []),
       ]);
 
       const salesMap = new Map<string, number>();
