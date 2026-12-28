@@ -192,8 +192,8 @@ const App: React.FC = () => {
             </NotificationProvider>
           </AuthProvider>
         </ThemeProvider>
+        <FireEmergencyModal />
       </SafeAreaProvider>
-      <FireEmergencyModal />
       <Toast config={toastConfig} topOffset={Platform.OS === 'ios' ? 52 : 36} />
     </GestureHandlerRootView>
   );

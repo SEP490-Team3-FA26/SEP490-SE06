@@ -76,6 +76,7 @@ class FireEmergencyNotifeeManager {
   private isAlarmActive: boolean = false;
   private currentCallState: EmergencyCallState = 'RINGING';
   private lastTriggerAtMs: number = 0;
+  private lastAlertId: string = '';
   private alertListeners: Set<(payload: FireAlertPayload | null) => void> = new Set();
   private currentPayload: FireAlertPayload | null = null;
   private currentNotificationId: string = FIRE_NOTIFICATION_ID;
@@ -103,7 +104,9 @@ class FireEmergencyNotifeeManager {
         importance: AndroidImportance.HIGH,
         sound: 'content://settings/system/ringtone',
         vibration: true,
-        vibrationPattern: [0, 1000, 500, 1000, 500, 1000],
+        // Notifee bắt buộc toàn bộ phần tử vibrationPattern phải là số dương (> 0) và số lượng chẵn;
+        // số 0 khiến createChannel ném lỗi -> thiếu channel -> Android crash startForeground!
+        vibrationPattern: [100, 1000, 500, 1000, 500, 1000],
         bypassDnd: true,
         lights: true,
         lightColor: '#DC2626',
@@ -134,8 +137,13 @@ class FireEmergencyNotifeeManager {
     };
 
     const now = Date.now();
-    // Nếu 2 sự kiện kích hoạt trùng nhau trong vòng 1.5s khi còi đang kêu -> chỉ cập nhật payload, tránh gọi rung/notification đè
-    if (this.isAlarmActive && now - this.lastTriggerAtMs < 1500) {
+    const incomingAlertId = normalizedPayload.alertId ? String(normalizedPayload.alertId) : '';
+    const isDuplicateAlertId = Boolean(
+      this.isAlarmActive && incomingAlertId && this.lastAlertId === incomingAlertId
+    );
+    // Nếu 2 sự kiện kích hoạt trùng nhau (cùng alertId từ Socket + FCM hoặc trong vòng 1.5s khi còi đang kêu)
+    // -> chỉ cập nhật payload, tránh gọi rung/notification đè
+    if (this.isAlarmActive && (isDuplicateAlertId || now - this.lastTriggerAtMs < 1500)) {
       this.currentPayload = normalizedPayload;
       this.notifyListeners(normalizedPayload);
       return;
@@ -144,6 +152,7 @@ class FireEmergencyNotifeeManager {
     this.isAlarmActive = true;
     this.currentCallState = 'RINGING';
     this.lastTriggerAtMs = now;
+    this.lastAlertId = incomingAlertId;
     this.currentPayload = normalizedPayload;
     this.notifyListeners(normalizedPayload);
 
@@ -226,34 +235,20 @@ class FireEmergencyNotifeeManager {
       await notifee.cancelDisplayedNotification(FIRE_NOTIFICATION_ID).catch(() => {});
       this.currentNotificationId = targetNotifId;
 
-      // Hiển thị dạng Foreground Service + CallStyle.forIncomingCall
-      try {
-        await notifee.displayNotification({
-          id: targetNotifId,
-          title,
-          subtitle: `${normalizedPayload.facilityName} • ABC Pharmacy`,
-          body,
-          data: notificationData,
-          android: {
-            ...baseAndroidConfig,
-            asForegroundService: true,
-          },
-        });
-      } catch (fgsErr) {
-        // Fallback nếu Android 14+ hạn chế khởi chạy Foreground Service từ background
-        console.warn('ForegroundService fallback to high-priority full-screen notification:', fgsErr);
-        await notifee.displayNotification({
-          id: targetNotifId,
-          title,
-          subtitle: `${normalizedPayload.facilityName} • ABC Pharmacy`,
-          body,
-          data: notificationData,
-          android: {
-            ...baseAndroidConfig,
-            asForegroundService: false,
-          },
-        });
-      }
+      // Dùng High-Priority Full-Screen CallStyle (asForegroundService: false) đồng bộ với tầng Native,
+      // tránh tuyệt đối crash CannotPostForegroundServiceNotificationException / ForegroundService trên Android 14/15/16 (targetSdk 36)
+      await notifee.stopForegroundService().catch(() => {});
+      await notifee.displayNotification({
+        id: targetNotifId,
+        title,
+        subtitle: `${normalizedPayload.facilityName} • ABC Pharmacy`,
+        body,
+        data: notificationData,
+        android: {
+          ...baseAndroidConfig,
+          asForegroundService: false,
+        },
+      });
     } catch (err) {
       console.warn('Lỗi hiển thị Notifee full-screen notification:', err);
     }
@@ -389,6 +384,7 @@ class FireEmergencyNotifeeManager {
     this.isAlarmActive = false;
     this.currentCallState = 'RINGING';
     this.lastTriggerAtMs = 0;
+    this.lastAlertId = '';
     this.currentPayload = null;
     this.notifyListeners(null);
 
