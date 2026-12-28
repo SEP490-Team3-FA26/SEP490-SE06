@@ -232,8 +232,10 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
         this->wifiEventId = WiFi.onEvent(BleProvisioningService::onSysProvEvent);
         this->eventRegistered = true;
     }
+    // Khoi dong san Wi-Fi STA (esp_wifi_start) truoc BLE Provisioning de app ESP BLE Prov quet duoc Wi-Fi 2.4GHz ngay lan dau
     // Ep bao mat toi thieu WPA2-PSK (A6 rule: chi commit Wi-Fi vao NVS sau khi mTLS OK)
     WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
     WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
 
     // Kich hoat BLE Provisioning chinh hang Espressif:
