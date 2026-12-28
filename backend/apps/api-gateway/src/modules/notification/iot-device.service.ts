@@ -406,9 +406,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       facilityName:
         obj.facilityName ||
         (obj.targetType === 'BRANCH' ? `Chi nhánh ${obj.targetId}` : 'Kho Tổng Trung Tâm'),
-      tempMin: Number(obj.tempMin ?? 15.0),
+      tempMin: Number(obj.tempMin ?? 10.0),
       tempMax: Number(obj.tempMax ?? 30.0),
-      humMax: Number(obj.humMax ?? 70.0),
+      humMax: Number(obj.humMax ?? 90.0),
       fireThreshold: Number(obj.fireThreshold ?? 50.0),
       configVersion: Number(obj.configVersion ?? 1),
       status,
@@ -438,9 +438,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       facilityName:
         doc.facilityName ||
         (targetType === 'BRANCH' ? `Chi nhánh ${targetId}` : 'Kho Tổng Trung Tâm'),
-      tempMin: Number(doc.tempMin ?? 15.0),
+      tempMin: Number(doc.tempMin ?? 10.0),
       tempMax: Number(doc.tempMax ?? 30.0),
-      humMax: Number(doc.humMax ?? 70.0),
+      humMax: Number(doc.humMax ?? 90.0),
       fireThreshold: Number(doc.fireThreshold ?? 50.0),
       configVersion: Number(doc.configVersion ?? 1),
       status,
@@ -822,9 +822,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
         mqttUri: process.env.IOT_MQTT_PUBLIC_URI || 'mqtts://mqtt.abcpharmacy.store:8883',
         config: {
           v: Number(existing.configVersion ?? 1),
-          tempMin: Number(existing.tempMin ?? 15.0),
+          tempMin: Number(existing.tempMin ?? 10.0),
           tempMax: Number(existing.tempMax ?? 30.0),
-          humMax: Number(existing.humMax ?? 70.0),
+          humMax: Number(existing.humMax ?? 90.0),
           fireThreshold: Number(existing.fireThreshold ?? 50.0),
         },
       };
@@ -879,9 +879,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException(`Thiết bị ${deviceId} đã tồn tại trong hệ thống`);
     }
 
-    const tempMin = Number(dto.tempMin ?? 15.0);
+    const tempMin = Number(dto.tempMin ?? 10.0);
     const tempMax = Number(dto.tempMax ?? 30.0);
-    const humMax = Number(dto.humMax ?? 70.0);
+    const humMax = Number(dto.humMax ?? 90.0);
     const fireThreshold = Number(dto.fireThreshold ?? 50.0);
 
     if (tempMin >= tempMax) {
@@ -1056,9 +1056,9 @@ export class IotDeviceService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Thiếu mã chi nhánh (targetId) khi gán cho cơ sở chi nhánh');
     }
 
-    const nextTempMin = dto.tempMin !== undefined ? Number(dto.tempMin) : Number(existing.tempMin ?? 15.0);
+    const nextTempMin = dto.tempMin !== undefined ? Number(dto.tempMin) : Number(existing.tempMin ?? 10.0);
     const nextTempMax = dto.tempMax !== undefined ? Number(dto.tempMax) : Number(existing.tempMax ?? 30.0);
-    const nextHumMax = dto.humMax !== undefined ? Number(dto.humMax) : Number(existing.humMax ?? 70.0);
+    const nextHumMax = dto.humMax !== undefined ? Number(dto.humMax) : Number(existing.humMax ?? 90.0);
     const nextFireThreshold =
       dto.fireThreshold !== undefined ? Number(dto.fireThreshold) : Number(existing.fireThreshold ?? 50.0);
 

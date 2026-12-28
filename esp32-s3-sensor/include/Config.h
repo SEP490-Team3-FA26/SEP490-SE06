@@ -26,9 +26,9 @@ constexpr const char *LITTLEFS_PARTITION_LABEL = "littlefs";
 // =========================================================================
 // NGUONG CANH BAO GSP / HOA HOAN MAC DINH (CO THE DONG BO 2 CHIEU QUA MQTT)
 // =========================================================================
-constexpr float TEMP_MIN_DEFAULT = 15.0f;       // Nhiet do toi thieu GSP (*C)
+constexpr float TEMP_MIN_DEFAULT = 10.0f;       // Nhiet do toi thieu GSP (*C)
 constexpr float TEMP_MAX_DEFAULT = 30.0f;       // Nhiet do toi da GSP (*C)
-constexpr float HUM_ALERT_THRESHOLD = 70.0f;    // Do am vuot nguong -> canh bao (%RH, khop Backend/Frontend 70%)
+constexpr float HUM_ALERT_THRESHOLD = 90.0f;    // Do am vuot nguong -> canh bao (%RH, khop Backend/Frontend 90%)
 constexpr float FIRE_ALERT_THRESHOLD = 50.0f;   // Nhiet do >= 50 *C -> bao dong hoa hoan (coi + LED do)
 
 // =========================================================================

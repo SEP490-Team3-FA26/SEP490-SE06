@@ -68,9 +68,9 @@ export function evaluateIotStatus(
   humidity: number | null | undefined,
   station?: Partial<IotSensorStation> | null,
 ): IotStatusEvaluation {
-  const tempMin = Number.isFinite(Number(station?.tempMin)) ? Number(station?.tempMin) : 15;
+  const tempMin = Number.isFinite(Number(station?.tempMin)) ? Number(station?.tempMin) : 10;
   const tempMax = Number.isFinite(Number(station?.tempMax)) ? Number(station?.tempMax) : 30;
-  const humMax = Number.isFinite(Number(station?.humMax)) ? Number(station?.humMax) : 70;
+  const humMax = Number.isFinite(Number(station?.humMax)) ? Number(station?.humMax) : 90;
   const fireThreshold = Number.isFinite(Number(station?.fireThreshold))
     ? Number(station?.fireThreshold)
     : 50;
@@ -223,9 +223,9 @@ export function normalizeStationList(raw: any): IotSensorStation[] {
       targetType: item.targetType === 'BRANCH' ? 'BRANCH' : 'WAREHOUSE',
       targetId: String(item.targetId || ''),
       facilityName: item.facilityName ? String(item.facilityName) : undefined,
-      tempMin: Number.isFinite(Number(item.tempMin)) ? Number(item.tempMin) : 15,
+      tempMin: Number.isFinite(Number(item.tempMin)) ? Number(item.tempMin) : 10,
       tempMax: Number.isFinite(Number(item.tempMax)) ? Number(item.tempMax) : 30,
-      humMax: Number.isFinite(Number(item.humMax)) ? Number(item.humMax) : 70,
+      humMax: Number.isFinite(Number(item.humMax)) ? Number(item.humMax) : 90,
       fireThreshold: Number.isFinite(Number(item.fireThreshold)) ? Number(item.fireThreshold) : 50,
       status: String(item.status || 'ACTIVE'),
       online: Boolean(item.online),
