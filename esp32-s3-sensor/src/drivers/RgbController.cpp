@@ -115,6 +115,44 @@ void RgbController::setHardwareRgb(uint8_t r, uint8_t g, uint8_t b) {
     neopixelWrite(this->pin, outR, outG, outB);
 }
 
+void RgbController::updateStatusLed(bool isCriticalAlert, bool hasIssue) {
+    uint32_t now = millis();
+    if (isCriticalAlert) {
+        if (!this->wasAlerting || now - this->lastUpdateTick >= 200) {
+            this->wasAlerting = true;
+            this->lastUpdateTick = now;
+            this->animStep = !this->animStep;
+            if (this->animStep) {
+                neopixelWrite(this->pin, 255, 0, 0); // Do ruc: bao chay / revoked / loi TLS
+            } else {
+                neopixelWrite(this->pin, 0, 0, 0);
+            }
+        }
+        return;
+    }
+
+    if (hasIssue) {
+        if (!this->wasAlerting || now - this->lastUpdateTick >= 500) {
+            this->wasAlerting = true;
+            this->lastUpdateTick = now;
+            this->animStep = !this->animStep;
+            if (this->animStep) {
+                neopixelWrite(this->pin, 255, 140, 0); // Vang cam: chua ket noi server / BLE / loi cam bien
+            } else {
+                neopixelWrite(this->pin, 0, 0, 0);
+            }
+        }
+        return;
+    }
+
+    // Dang hoat dong tot (Wi-Fi + MQTTS mTLS OK + cam bien hop le + khong chay) -> TAT HAN LED
+    if (this->wasAlerting || this->animStep != 0) {
+        this->wasAlerting = false;
+        this->animStep = 0;
+        neopixelWrite(this->pin, 0, 0, 0);
+    }
+}
+
 void RgbController::update(float temp, float hum, bool isAlert) {
     // UU TIEN TUYET DOI: Khi vuot nguong nhiet do/do am -> LUON nhay do bao dong (ke ca khi LED dang mac dinh TAT)
     if (isAlert) {

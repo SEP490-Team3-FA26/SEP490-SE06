@@ -24,9 +24,9 @@ const sampleStation: IotSensorStation = {
   targetType: 'BRANCH',
   targetId: 'BR-001',
   facilityName: 'Nhà thuốc VinaPharmacy - CN1',
-  tempMin: 15,
+  tempMin: 10,
   tempMax: 30,
-  humMax: 70,
+  humMax: 90,
   fireThreshold: 50,
   status: 'ACTIVE',
   online: true,
@@ -47,7 +47,7 @@ describe('iotMonitorHelper - Giám sát Nhiệt độ & Độ ẩm IoT GSP trên
       expect(overTemp.severity).toBe('GSP_WARNING');
       expect(overTemp.label).toBe('QUÁ NHIỆT GSP');
 
-      const overHum = evaluateIotStatus(24.0, 78.5, sampleStation);
+      const overHum = evaluateIotStatus(24.0, 93.5, sampleStation);
       expect(overHum.severity).toBe('GSP_WARNING');
       expect(overHum.label).toBe('ĐỘ ẨM CAO GSP');
     });
@@ -94,9 +94,9 @@ describe('iotMonitorHelper - Giám sát Nhiệt độ & Độ ẩm IoT GSP trên
 
   // ─── 2. [Boundary Values] ────────────────────────────────────────────────
   describe('[Boundary Values] - Kiểm thử ngưỡng biên GSP & Báo cháy', () => {
-    it('Nên coi nhiệt độ đúng bằng 15°C, 30°C và độ ẩm đúng bằng 70% là ĐẠT CHUẨN GSP', () => {
-      expect(evaluateIotStatus(15.0, 70.0, sampleStation).severity).toBe('NORMAL');
-      expect(evaluateIotStatus(30.0, 70.0, sampleStation).severity).toBe('NORMAL');
+    it('Nên coi nhiệt độ đúng bằng 10°C, 30°C và độ ẩm đúng bằng 90% là ĐẠT CHUẨN GSP', () => {
+      expect(evaluateIotStatus(10.0, 90.0, sampleStation).severity).toBe('NORMAL');
+      expect(evaluateIotStatus(30.0, 90.0, sampleStation).severity).toBe('NORMAL');
     });
 
     it('Nên kích hoạt FIRE_EMERGENCY ngay tại biên nhiệt độ bằng đúng 50.0°C (toán tử >=)', () => {

@@ -191,13 +191,17 @@ void setup() {
   // 7. Khoi tao TelemetryService (Native MQTTS mTLS + 2-Way CMD + Signed OTA + Enrollment)
   telemetry.init(alreadyEnrolled);
 
-  // 8. FreeRTOS Task tren Core 0 cho LED RGB (nhay do khi bao dong hoa hoan hoac bi REVOKED)
+  // 8. FreeRTOS Task tren Core 0 cho LED RGB trang thai van hanh:
+  // - Chay / Revoked / loi TLS -> nhay DO gap 200ms
+  // - Chua ket noi server MQTT / BLE / loi cam bien SHT31 -> nhay VANG CAM 500ms
+  // - Dang hoat dong tot -> TAT HAN LED
   xTaskCreatePinnedToCore(
     [](void *pvParameters) {
       (void)pvParameters;
       while (true) {
-        bool ledAlert = alarmSystem.isAlarming() || telemetry.isRevoked() || telemetry.isTlsAlertBlocked();
-        rgbLed.update(currentTemperature, currentHumidity, ledAlert);
+        bool criticalAlert = alarmSystem.isAlarming() || telemetry.isRevoked() || telemetry.isTlsAlertBlocked();
+        bool hasIssue = !telemetry.isMqttConnected() || !hasValidData;
+        rgbLed.updateStatusLed(criticalAlert, hasIssue);
         vTaskDelay(pdMS_TO_TICKS(10));
       }
     },
@@ -229,9 +233,9 @@ void loop() {
       currentHumidity = h;
       hasValidData = true;
 
-      // Nguong bao dong tai cho (coi + LED do): dung fireThreshold (>=) & humMax (>) khop Backend
+      // Nguong bao dong tai cho (coi + LED do): CHI kich hoat khi vuot nguong bao chay (>= fireThreshold)
       float alarmTempThreshold = (activeCfg.fireThreshold > 0.0f) ? activeCfg.fireThreshold : activeCfg.tempMax;
-      bool isLocalAlarm = (t >= alarmTempThreshold || h > activeCfg.humMax);
+      bool isLocalAlarm = (t >= alarmTempThreshold);
       if (isLocalAlarm) {
         alarmSystem.trigger();
       } else {

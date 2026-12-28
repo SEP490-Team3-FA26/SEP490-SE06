@@ -273,7 +273,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
     if (points.length < 2) return null;
 
     const fireThresh = activeStation?.fireThreshold ?? 50;
-    const minRaw = Math.min(...points, (activeStation?.tempMin ?? 15) - 2);
+    const minRaw = Math.min(...points, (activeStation?.tempMin ?? 10) - 2);
     const maxRaw = Math.max(...points, fireThresh + 2);
     const span = Math.max(5, maxRaw - minRaw);
 
@@ -452,7 +452,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
                 {Number.isFinite(tempVal) ? `${(tempVal as number).toFixed(1)}°C` : '--°C'}
               </Text>
               <Text style={styles.metricThreshold}>
-                GSP: {activeStation?.tempMin ?? 15}–{activeStation?.tempMax ?? 30}°C
+                GSP: {activeStation?.tempMin ?? 10}–{activeStation?.tempMax ?? 30}°C
               </Text>
             </View>
 
@@ -465,7 +465,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
                 {Number.isFinite(humVal) ? `${(humVal as number).toFixed(1)}%` : '--%'}
               </Text>
               <Text style={styles.metricThreshold}>
-                Chuẩn GSP: ≤ {activeStation?.humMax ?? 70}%
+                Chuẩn GSP: ≤ {activeStation?.humMax ?? 90}%
               </Text>
             </View>
           </View>

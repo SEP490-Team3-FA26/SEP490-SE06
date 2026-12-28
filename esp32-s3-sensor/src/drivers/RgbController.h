@@ -35,6 +35,12 @@ public:
     // Non-blocking update goi trong loop()
     void update(float temp = 0.0f, float hum = 0.0f, bool isAlert = false);
 
+    // Hien thi trang thai van hanh:
+    // - isCriticalAlert (chay / revoked / loi TLS): nhay DO gap 200ms
+    // - hasIssue (chua ket noi server / mat Wi-Fi / BLE / loi cam bien): nhay VANG CAM 500ms
+    // - Hoat dong tot: TAT HAN LED
+    void updateStatusLed(bool isCriticalAlert, bool hasIssue);
+
 private:
     uint8_t pin;
     RgbMode currentMode;
