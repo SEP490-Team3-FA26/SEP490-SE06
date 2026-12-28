@@ -465,19 +465,30 @@ export class IotPkiService implements OnModuleInit {
       this.logger.log(`[IoT-PKI] Da khoi tao Gateway mTLS Client Cert (CN=api-gateway)`);
     }
 
-    // 4. Bootstrap RFC 5280 CRL rỗng nếu chưa có (hoặc bổ sung crl.revoked.sha256 khi nâng cấp từ volume cũ)
+    // 4. Bootstrap RFC 5280 CRL rỗng nếu chưa có (hoặc chuẩn hóa header RFC 7468 / bổ sung crl.revoked.sha256 khi nâng cấp từ volume cũ)
     if (!fs.existsSync(this.getCrlPath())) {
       await this.writeCrlFile(caCert, caSigningKey, signingAlgorithm, []);
       this.logger.log(`[IoT-PKI] Da khoi tao RFC 5280 CRL tai ${this.getCrlPath()}`);
-    } else if (!fs.existsSync(this.getCrlRevokedHashPath())) {
-      const existingSerials = this.readExistingCrlSerials();
-      const sortedSerials = Array.from(existingSerials.keys())
-        .map((s) => (s.length % 2 === 1 ? `0${s}` : s).toUpperCase())
-        .sort()
-        .join('\n');
-      const revokedSetHash = crypto.createHash('sha256').update(sortedSerials).digest('hex');
-      this.writeFileAtomic(this.getCrlRevokedHashPath(), `${revokedSetHash}\n`, 0o644);
-      this.logger.log(`[IoT-PKI] Da bo sung crl.revoked.sha256 tu crl.pem hien co`);
+    } else {
+      // Tự động chuẩn hóa file crl.pem cũ dùng header "BEGIN CRL" sang chuẩn RFC 7468 "BEGIN X509 CRL" cho OpenSSL 3 / Mosquitto 2.x
+      const existingCrlRaw = fs.readFileSync(this.getCrlPath(), 'utf8');
+      if (/-----BEGIN CRL-----/.test(existingCrlRaw)) {
+        const normalizedCrl = existingCrlRaw
+          .replace(/-----BEGIN CRL-----/g, '-----BEGIN X509 CRL-----')
+          .replace(/-----END CRL-----/g, '-----END X509 CRL-----');
+        this.writeFileAtomic(this.getCrlPath(), normalizedCrl, 0o644);
+        this.logger.log('[IoT-PKI] Da chuan hoa header crl.pem sang chuan RFC 7468 (BEGIN X509 CRL)');
+      }
+      if (!fs.existsSync(this.getCrlRevokedHashPath())) {
+        const existingSerials = this.readExistingCrlSerials();
+        const sortedSerials = Array.from(existingSerials.keys())
+          .map((s) => (s.length % 2 === 1 ? `0${s}` : s).toUpperCase())
+          .sort()
+          .join('\n');
+        const revokedSetHash = crypto.createHash('sha256').update(sortedSerials).digest('hex');
+        this.writeFileAtomic(this.getCrlRevokedHashPath(), `${revokedSetHash}\n`, 0o644);
+        this.logger.log(`[IoT-PKI] Da bo sung crl.revoked.sha256 tu crl.pem hien co`);
+      }
     }
 
     this.initialized = true;
@@ -723,7 +734,9 @@ export class IotPkiService implements OnModuleInit {
       webcrypto,
     );
 
-    const crlPem = crl.toString('pem') + '\n';
+    // Xuất PEM chuẩn RFC 7468 ("BEGIN X509 CRL") bắt buộc cho OpenSSL 3 / Eclipse Mosquitto 2.x
+    // (mặc định crl.toString('pem') của @peculiar/x509 dùng "BEGIN CRL" khiến OpenSSL báo no start line)
+    const crlPem = x509.PemConverter.encode(crl.rawData, 'X509 CRL') + '\n';
     this.writeFileAtomic(this.getCrlPath(), crlPem, 0o644);
 
     // Ghi dấu vân tay danh sách serial bị thu hồi để Mosquitto phân biệt:
