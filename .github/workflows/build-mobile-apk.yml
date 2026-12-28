@@ -18,7 +18,7 @@ on:
         default: 'mobile-demo-latest'
 
 concurrency:
-  group: build-mobile-apk-${{ github.ref }}
+  group: build-mobile-apk-${{ inputs.release_tag || 'mobile-demo-latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -77,11 +77,12 @@ jobs:
             exit 1
           fi
 
-          printf '%s' "$MOBILE_GOOGLE_SERVICES_JSON_B64" | tr -d '\r\n ' | base64 --decode > google-services.json
+          printf '%s' "$MOBILE_GOOGLE_SERVICES_JSON_B64" | tr -d '[:space:]' | base64 --decode > google-services.json
           if [ ! -s google-services.json ]; then
             echo "::error::Giai ma google-services.json that bai (file rong)."
             exit 1
           fi
+          node -e "JSON.parse(require('fs').readFileSync('google-services.json', 'utf8'))"
 
       - name: Generate Android native project (Expo Prebuild)
         working-directory: mobile
@@ -97,7 +98,8 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease \
             -PreactNativeArchitectures=arm64-v8a \
-            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" \
+            -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m" \
+            --max-workers=2 \
             --no-daemon
 
       - name: Package APK & compute SHA-256 checksum
@@ -140,7 +142,7 @@ jobs:
             - **Branch:** `${{ github.ref_name }}`
             - **Commit:** `${{ github.sha }}`
             - **Build Time:** `${{ steps.pkg.outputs.build_date }}`
-            - **Architecture:** `arm64-v8a` (`${{ steps.pkg.outputs.size_mb }}`)
+            - **Architecture:** `arm64-v8a` (`${{ steps.pkg.outputs.size_mb }}`, demo-signed APK)
             - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
 
             ### Tải trực tiếp

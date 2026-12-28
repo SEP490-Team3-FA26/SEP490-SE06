@@ -19,6 +19,7 @@ import {
   evaluateIotStatus,
   formatWifiRssi,
   normalizeStationList,
+  resolveRecordTimestampMs,
 } from '../../services/iotMonitorHelper';
 
 interface IotEnvironmentMonitorCardProps {
@@ -29,6 +30,7 @@ interface IotEnvironmentMonitorCardProps {
 const CHART_WIDTH = 280;
 const CHART_HEIGHT = 76;
 const CHART_PAD_Y = 8;
+const LIVE_FRESHNESS_MS = 12000;
 
 export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps> = ({
   facilityLabel,
@@ -39,52 +41,87 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
   const [latest, setLatest] = useState<IotTelemetryRecord | null>(null);
   const [history, setHistory] = useState<IotTelemetryRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number>(0);
   const [nowTick, setNowTick] = useState<number>(Date.now());
+
   const selectedDeviceIdRef = useRef<string>('');
+  const lastUpdatedAtRef = useRef<number>(0);
+  const requestSeqRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
-    selectedDeviceIdRef.current = selectedDeviceId;
-  }, [selectedDeviceId]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const updateLastUpdatedAt = useCallback((tsMs: number) => {
+    lastUpdatedAtRef.current = tsMs;
+    setLastUpdatedAt(tsMs);
+  }, []);
 
   const activeStation = useMemo(() => {
     if (stations.length === 0) return null;
     return stations.find((s) => s.deviceId === selectedDeviceId) || stations[0];
   }, [stations, selectedDeviceId]);
 
-  const loadStationTelemetry = useCallback(async (deviceId: string) => {
-    if (!deviceId) return;
-    const [latestRes, historyRecords] = await Promise.all([
-      ApiService.getIotLatest(deviceId),
-      ApiService.getIotHistory(deviceId, '5m'),
-    ]);
+  const loadStationTelemetry = useCallback(
+    async (deviceId: string, reqId?: number) => {
+      if (!deviceId) return;
+      const activeReqId = reqId ?? ++requestSeqRef.current;
 
-    if (latestRes.data?.metrics) {
-      setLatest(latestRes.data);
-      setLastUpdatedAt(Date.now());
-    } else if (latestRes.station?.lastMetrics) {
-      setLatest({
-        timestamp: Math.floor(Date.now() / 1000),
-        metrics: latestRes.station.lastMetrics,
-      });
-      setLastUpdatedAt(Date.now());
-    } else {
-      setLatest(null);
-    }
+      const [latestRes, historyRecords] = await Promise.all([
+        ApiService.getIotLatest(deviceId),
+        ApiService.getIotHistory(deviceId, '5m'),
+      ]);
 
-    if (Array.isArray(historyRecords) && historyRecords.length > 0) {
-      setHistory(historyRecords.slice(-30));
-    } else if (latestRes.data?.metrics) {
-      setHistory([latestRes.data]);
-    } else {
-      setHistory([]);
-    }
-  }, []);
+      // Chặn race condition: bỏ qua kết quả cũ nếu người dùng đã chuyển sang trạm khác hoặc component đã unmount
+      if (
+        !mountedRef.current ||
+        activeReqId !== requestSeqRef.current ||
+        selectedDeviceIdRef.current !== deviceId
+      ) {
+        return;
+      }
+
+      if (latestRes.data?.metrics) {
+        setLatest(latestRes.data);
+        updateLastUpdatedAt(
+          resolveRecordTimestampMs(latestRes.data, latestRes.station?.lastSeenAt),
+        );
+      } else if (latestRes.station?.lastMetrics) {
+        const tsMs = resolveRecordTimestampMs(null, latestRes.station.lastSeenAt);
+        setLatest({
+          timestamp: tsMs > 0 ? Math.floor(tsMs / 1000) : 0,
+          metrics: latestRes.station.lastMetrics,
+        });
+        updateLastUpdatedAt(tsMs);
+      } else {
+        setLatest(null);
+        updateLastUpdatedAt(0);
+      }
+
+      if (Array.isArray(historyRecords) && historyRecords.length > 0) {
+        setHistory(historyRecords.slice(-30));
+      } else if (latestRes.data?.metrics) {
+        setHistory([latestRes.data]);
+      } else {
+        setHistory([]);
+      }
+    },
+    [updateLastUpdatedAt],
+  );
 
   const loadAll = useCallback(async () => {
+    const reqId = ++requestSeqRef.current;
     try {
       setLoading(true);
+      setLoadError(null);
       const rawStations = await ApiService.getIotStations();
+      if (!mountedRef.current || reqId !== requestSeqRef.current) return;
+
       const normalized = normalizeStationList(rawStations);
       setStations(normalized);
 
@@ -94,57 +131,73 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
           normalized.some((s) => s.deviceId === selectedDeviceIdRef.current)
             ? selectedDeviceIdRef.current
             : normalized[0].deviceId;
+        selectedDeviceIdRef.current = nextDeviceId;
         setSelectedDeviceId(nextDeviceId);
-        await loadStationTelemetry(nextDeviceId);
+        await loadStationTelemetry(nextDeviceId, reqId);
       } else {
+        selectedDeviceIdRef.current = '';
         setSelectedDeviceId('');
         setLatest(null);
         setHistory([]);
+        updateLastUpdatedAt(0);
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (!mountedRef.current || reqId !== requestSeqRef.current) return;
       console.warn('Lỗi tải dữ liệu cảm biến IoT:', e);
+      setLoadError(e?.message || 'Không thể kết nối máy chủ quan trắc IoT');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [loadStationTelemetry]);
+  }, [loadStationTelemetry, updateLastUpdatedAt]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  // Lắng nghe bản tin realtime 1Hz từ Socket.IO theo đúng thiết bị đang chọn
+  // Lắng nghe bản tin realtime 1Hz từ Socket.IO — CHỈ nhận khi đã chọn đúng deviceId mục tiêu
   useEffect(() => {
     const unsubscribe = SocketService.subscribe((event) => {
       if (event?.type !== 'SENSOR_TELEMETRY') return;
       const incomingId = String(event.deviceId || '').trim();
-      if (!incomingId) return;
-
       const targetId = selectedDeviceIdRef.current;
-      if (targetId && incomingId !== targetId) return;
+      if (!incomingId || !targetId || incomingId !== targetId) return;
 
-      if (!event.metrics || typeof event.metrics.temperature !== 'number') return;
+      const tempNum = Number(event.metrics?.temperature);
+      const humNum = Number(event.metrics?.humidity);
+      if (!Number.isFinite(tempNum)) return;
 
       const record: IotTelemetryRecord = {
         timestamp:
-          typeof event.timestamp === 'number'
+          typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
             ? event.timestamp
             : Math.floor(Date.now() / 1000),
         seq: typeof event.seq === 'number' ? event.seq : undefined,
         deviceId: incomingId,
         stationName: event.stationName,
         facilityName: event.facilityName,
-        metrics: event.metrics,
+        metrics: {
+          ...event.metrics,
+          temperature: tempNum,
+          humidity: Number.isFinite(humNum) ? humNum : 0,
+        },
         diagnostics: event.diagnostics,
         status: event.status,
       };
 
       setLatest(record);
       setHistory((prev) => appendLiveTelemetryPoint(prev, record, 30));
-      setLastUpdatedAt(Date.now());
+      updateLastUpdatedAt(Date.now());
       setStations((prev) =>
         prev.map((s) =>
           s.deviceId === incomingId
-            ? { ...s, online: true, lastMetrics: event.metrics, lastSeenAt: new Date().toISOString() }
+            ? {
+                ...s,
+                online: true,
+                lastMetrics: record.metrics,
+                lastSeenAt: new Date().toISOString(),
+              }
             : s,
         ),
       );
@@ -153,32 +206,55 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
     return () => {
       unsubscribe();
     };
-  }, []);
+  }, [updateLastUpdatedAt]);
 
-  // Cập nhật bộ đếm giây và tự đồng bộ dự phòng nếu WebSocket tạm ngắt quá 6 giây
+  // Bộ đếm cố định 2s (deps=[] tránh tạo/hủy timer mỗi 1Hz) + đồng bộ dự phòng khi WebSocket tạm ngắt
   useEffect(() => {
+    let polling = false;
     const timer = setInterval(() => {
       const now = Date.now();
       setNowTick(now);
+
+      const targetId = selectedDeviceIdRef.current;
       if (
-        selectedDeviceIdRef.current &&
+        !polling &&
+        targetId &&
         !SocketService.connected &&
-        now - lastUpdatedAt >= 6000
+        now - lastUpdatedAtRef.current >= 6000
       ) {
-        void ApiService.getIotLatest(selectedDeviceIdRef.current).then((res) => {
-          if (res?.data?.metrics) {
-            setLatest(res.data);
-            setHistory((prev) => appendLiveTelemetryPoint(prev, res.data, 30));
-            setLastUpdatedAt(Date.now());
-          }
-        });
+        polling = true;
+        const pollReqId = requestSeqRef.current;
+        void ApiService.getIotLatest(targetId)
+          .then((res) => {
+            if (
+              !mountedRef.current ||
+              pollReqId !== requestSeqRef.current ||
+              selectedDeviceIdRef.current !== targetId
+            ) {
+              return;
+            }
+            if (res?.data?.metrics) {
+              const tsMs = resolveRecordTimestampMs(res.data, res.station?.lastSeenAt);
+              setLatest(res.data);
+              setHistory((prev) => appendLiveTelemetryPoint(prev, res.data, 30));
+              updateLastUpdatedAt(tsMs);
+            }
+          })
+          .finally(() => {
+            polling = false;
+          });
       }
     }, 2000);
     return () => clearInterval(timer);
-  }, [lastUpdatedAt]);
+  }, [updateLastUpdatedAt]);
 
   const handleSelectStation = (deviceId: string) => {
+    if (!deviceId || deviceId === selectedDeviceIdRef.current) return;
+    selectedDeviceIdRef.current = deviceId;
     setSelectedDeviceId(deviceId);
+    setLatest(null);
+    setHistory([]);
+    updateLastUpdatedAt(0);
     void loadStationTelemetry(deviceId);
   };
 
@@ -187,7 +263,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
   const dewPointVal = latest?.metrics?.dewPoint ?? latest?.metrics?.dew_point;
   const rssiVal = latest?.diagnostics?.wifiRssi ?? latest?.diagnostics?.wifi_rssi;
   const statusEval = evaluateIotStatus(tempVal, humVal, activeStation);
-  const isLive = lastUpdatedAt > 0 && nowTick - lastUpdatedAt < 10000;
+  const isLive = lastUpdatedAt > 0 && nowTick - lastUpdatedAt < LIVE_FRESHNESS_MS;
 
   // Tính tọa độ đường biểu đồ SVG theo nhiệt độ thực tế và ngưỡng cháy
   const chartModel = useMemo(() => {
@@ -221,8 +297,14 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
     };
   }, [history, activeStation]);
 
-  const elapsedSec =
-    lastUpdatedAt > 0 ? Math.max(0, Math.floor((nowTick - lastUpdatedAt) / 1000)) : null;
+  const elapsedLabel = useMemo(() => {
+    if (lastUpdatedAt <= 0) return '--';
+    const sec = Math.max(0, Math.floor((nowTick - lastUpdatedAt) / 1000));
+    if (sec < 60) return `${sec}s trước`;
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}p trước`;
+    return `${Math.floor(min / 60)}g trước`;
+  }, [lastUpdatedAt, nowTick]);
 
   return (
     <View style={[styles.card, { borderColor: statusEval.borderColor }]}>
@@ -271,7 +353,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
                 { color: isLive ? '#047857' : '#64748B' },
               ]}
             >
-              {isLive ? 'LIVE' : 'ĐỢI'}
+              {isLive ? 'LIVE' : 'OFFLINE'}
             </Text>
           </View>
           <TouchableOpacity
@@ -319,6 +401,15 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
           <ActivityIndicator size="small" color="#0284C7" />
           <Text style={styles.loadingText}>Đang kết nối dữ liệu cảm biến mTLS...</Text>
         </View>
+      ) : loadError && stations.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Ionicons name="cloud-offline-outline" size={26} color="#D97706" />
+          <Text style={styles.emptyTitle}>Mất kết nối dữ liệu cảm biến</Text>
+          <Text style={styles.emptySub}>{loadError}</Text>
+          <TouchableOpacity onPress={() => void loadAll()} style={styles.retryBtn}>
+            <Text style={styles.retryBtnText}>Thử tải lại</Text>
+          </TouchableOpacity>
+        </View>
       ) : stations.length === 0 ? (
         <View style={styles.emptyBox}>
           <Ionicons name="hardware-chip-outline" size={26} color="#94A3B8" />
@@ -358,7 +449,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
                 <Text style={styles.metricLabel}>NHIỆT ĐỘ HIỆN TẠI</Text>
               </View>
               <Text style={[styles.metricValue, { color: statusEval.accentColor }]}>
-                {typeof tempVal === 'number' ? `${tempVal.toFixed(1)}°C` : '--°C'}
+                {Number.isFinite(tempVal) ? `${(tempVal as number).toFixed(1)}°C` : '--°C'}
               </Text>
               <Text style={styles.metricThreshold}>
                 GSP: {activeStation?.tempMin ?? 15}–{activeStation?.tempMax ?? 30}°C
@@ -371,7 +462,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
                 <Text style={styles.metricLabel}>ĐỘ ẨM KHÔNG KHÍ</Text>
               </View>
               <Text style={[styles.metricValue, { color: '#0369A1' }]}>
-                {typeof humVal === 'number' ? `${humVal.toFixed(1)}%` : '--%'}
+                {Number.isFinite(humVal) ? `${(humVal as number).toFixed(1)}%` : '--%'}
               </Text>
               <Text style={styles.metricThreshold}>
                 Chuẩn GSP: ≤ {activeStation?.humMax ?? 70}%
@@ -384,7 +475,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
             <View style={styles.fireMeterHeader}>
               <Text style={styles.fireMeterLabel}>Ngưỡng kích hoạt báo cháy</Text>
               <Text style={[styles.fireMeterValue, { color: statusEval.accentColor }]}>
-                {typeof tempVal === 'number' ? `${tempVal.toFixed(1)}°C` : '--'} /{' '}
+                {Number.isFinite(tempVal) ? `${(tempVal as number).toFixed(1)}°C` : '--'} /{' '}
                 {activeStation?.fireThreshold ?? 50}°C
               </Text>
             </View>
@@ -446,12 +537,10 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
           {/* Thông số chẩn đoán gọn */}
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>
-              Điểm sương: {typeof dewPointVal === 'number' ? `${dewPointVal.toFixed(1)}°C` : '--'}
+              Điểm sương: {Number.isFinite(dewPointVal) ? `${(dewPointVal as number).toFixed(1)}°C` : '--'}
             </Text>
             <Text style={styles.footerText}>Wi-Fi: {formatWifiRssi(rssiVal)}</Text>
-            <Text style={styles.footerText}>
-              {elapsedSec !== null ? `${elapsedSec}s trước` : '--'}
-            </Text>
+            <Text style={styles.footerText}>{elapsedLabel}</Text>
           </View>
         </>
       )}
@@ -580,6 +669,18 @@ const styles = StyleSheet.create({
     color: '#64748B',
     textAlign: 'center',
     marginTop: 3,
+  },
+  retryBtn: {
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#0284C7',
+  },
+  retryBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   statusBanner: {
     flexDirection: 'row',

@@ -29,10 +29,12 @@ const TEMP_MAX_PHYSICAL = 125;
 const HUM_MIN_PHYSICAL = 0;
 const HUM_MAX_PHYSICAL = 100;
 const ALERT_COOLDOWN_SEC = 30;
-const FIRE_ALERT_COOLDOWN_SEC = Math.max(
-  5,
-  Number(process.env.IOT_FIRE_ALERT_COOLDOWN_SEC) || 10,
-);
+const parseFireCooldownSec = (raw?: string): number => {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 10;
+  return Math.min(300, Math.max(5, Math.floor(parsed)));
+};
+const FIRE_ALERT_COOLDOWN_SEC = parseFireCooldownSec(process.env.IOT_FIRE_ALERT_COOLDOWN_SEC);
 const ALERT_VIOLATION_WINDOW_SEC = 60;
 const BATCH_LIVE_ALERT_WINDOW_SEC = 300; // Chỉ phát báo cháy/cảnh báo realtime cho bản ghi batch mới trong vòng 5 phút gần nhất
 const MAX_LOCAL_SEQ_ENTRIES = 500;

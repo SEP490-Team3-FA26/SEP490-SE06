@@ -182,10 +182,34 @@ export function appendLiveTelemetryPoint(
 
   const limit = Math.max(2, Math.floor(maxPoints));
   const last = safeList[safeList.length - 1];
-  if (last && last.seq && normalized.seq && last.seq === normalized.seq) {
+  const sameSeq = Boolean(last && last.seq && normalized.seq && last.seq === normalized.seq);
+  const sameTsWithoutSeq = Boolean(
+    last &&
+      (!last.seq || !normalized.seq) &&
+      last.timestamp === normalized.timestamp,
+  );
+  if (sameSeq || sameTsWithoutSeq) {
     return [...safeList.slice(0, -1), normalized].slice(-limit);
   }
   return [...safeList, normalized].slice(-limit);
+}
+
+// Chuyển mốc thời gian thực của bản ghi telemetry/station sang mili-giây (không giả lập bằng Date.now())
+export function resolveRecordTimestampMs(
+  record?: { timestamp?: number | string } | null,
+  fallbackIso?: string | null,
+): number {
+  const rawTs = Number(record?.timestamp);
+  if (Number.isFinite(rawTs) && rawTs > 0) {
+    return rawTs > 1e12 ? Math.floor(rawTs) : Math.floor(rawTs * 1000);
+  }
+  if (fallbackIso) {
+    const parsed = Date.parse(fallbackIso);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return 0;
 }
 
 // Chuẩn hóa danh sách trạm từ API /api/sensor/stations

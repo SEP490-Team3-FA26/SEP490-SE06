@@ -256,9 +256,10 @@ void BleProvisioningService::beginProvisioning(bool resetExistingWifi) {
         resetExistingWifi
     );
 
-    // Bat buoc goi SAU WiFiProv.beginProvision() vi wifiLowLevelInit(true) ben trong moi khoi tao esp_wifi_init()
-    // voi mac dinh WIFI_STORAGE_FLASH; dat lai WIFI_STORAGE_RAM de CRED_RECV khong ghi som Wi-Fi vao nvs.net80211 (A6 rule)
+    // Bat buoc goi SAU WiFiProv.beginProvision() vi resetExistingWifi=true co the goi esp_wifi_restore()
+    // reset storage ve FLASH va power-save; dat lai WIFI_STORAGE_RAM (A6 rule) + WIFI_PS_MIN_MODEM (BLE+Wi-Fi coex)
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
 }
 
 void BleProvisioningService::printQrPayload() const {

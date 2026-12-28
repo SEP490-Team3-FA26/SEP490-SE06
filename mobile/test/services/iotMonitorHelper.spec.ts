@@ -15,6 +15,7 @@ import {
   IotSensorStation,
   IotTelemetryRecord,
   normalizeStationList,
+  resolveRecordTimestampMs,
 } from '../../src/services/iotMonitorHelper';
 
 const sampleStation: IotSensorStation = {
@@ -123,6 +124,26 @@ describe('iotMonitorHelper - Giám sát Nhiệt độ & Độ ẩm IoT GSP trên
       );
       expect(deduped).toHaveLength(30);
       expect(deduped[deduped.length - 1].metrics.temperature).toBe(40.0);
+
+      // Khử trùng theo timestamp khi bản ghi lịch sử không có seq
+      const noSeqBase: IotTelemetryRecord[] = [
+        { timestamp: 1700000500, metrics: { temperature: 25.0, humidity: 55 } },
+      ];
+      const noSeqDup = appendLiveTelemetryPoint(noSeqBase, {
+        timestamp: 1700000500,
+        metrics: { temperature: 25.2, humidity: 55 },
+      });
+      expect(noSeqDup).toHaveLength(1);
+      expect(noSeqDup[0].metrics.temperature).toBe(25.2);
+    });
+
+    it('Nên giải mã chính xác mốc thời gian bản ghi sang ms để không báo LIVE giả cho cảm biến offline', () => {
+      expect(resolveRecordTimestampMs({ timestamp: 1700000000 })).toBe(1700000000000);
+      expect(resolveRecordTimestampMs({ timestamp: 1700000000123 })).toBe(1700000000123);
+      expect(resolveRecordTimestampMs(null, '2026-12-28T10:00:00.000Z')).toBe(
+        Date.parse('2026-12-28T10:00:00.000Z'),
+      );
+      expect(resolveRecordTimestampMs(null, null)).toBe(0);
     });
   });
 

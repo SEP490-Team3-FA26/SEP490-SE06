@@ -3455,22 +3455,20 @@ export class ApiService {
 
   // --- IOT GSP TELEMETRY (GIÁM SÁT NHIỆT ĐỘ & ĐỘ ẨM CƠ SỞ REALTIME) ---
   public static async getIotStations(): Promise<any[]> {
-    try {
-      const res = await fetch(`${this.baseUrl}/api/sensor/stations`, {
-        headers: this.authHeaders,
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
-      }
-    } catch (e) {
-      console.warn('Lỗi getIotStations:', e);
+    await this.ensureAuthToken();
+    const res = await fetch(`${this.baseUrl}/api/sensor/stations`, {
+      headers: this.authHeaders,
+    });
+    if (!res.ok) {
+      throw new Error(`Không thể tải danh sách trạm cảm biến (HTTP ${res.status})`);
     }
-    return [];
+    const json = await res.json();
+    return Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
   }
 
   public static async getIotLatest(deviceId?: string): Promise<{ station: any | null; data: any | null }> {
     try {
+      await this.ensureAuthToken();
       const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
       const res = await fetch(`${this.baseUrl}/api/sensor/latest${query}`, {
         headers: this.authHeaders,
@@ -3490,6 +3488,7 @@ export class ApiService {
 
   public static async getIotHistory(deviceId?: string, range: string = '5m'): Promise<any[]> {
     try {
+      await this.ensureAuthToken();
       const params: string[] = [`range=${encodeURIComponent(range)}`];
       if (deviceId) params.push(`deviceId=${encodeURIComponent(deviceId)}`);
       const res = await fetch(`${this.baseUrl}/api/sensor/history?${params.join('&')}`, {

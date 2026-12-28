@@ -4,7 +4,10 @@ const {
   withAppBuildGradle,
   withGradleProperties,
   withMainActivity,
+  withDangerousMod,
 } = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
 
 /**
  * Expo Config Plugin cấu hình Android Manifest, MainActivity và Gradle cho tính năng Báo động Khẩn cấp:
@@ -180,6 +183,35 @@ subprojects { subproject ->
 
     return config;
   });
+
+  // Giữ nguyên NotificationManager.triggerNativeFireEmergencyCall trước R8/ProGuard minify ở bản Release APK
+  config = withDangerousMod(config, [
+    'android',
+    async (config) => {
+      const proguardPath = path.join(
+        config.modRequest.platformProjectRoot,
+        'app',
+        'proguard-rules.pro'
+      );
+      const keepMarker = '# KEEP_FIRE_EMERGENCY_NATIVE_REFLECTION';
+      const keepRules = `
+${keepMarker}
+-keep class app.notifee.core.NotificationManager {
+  public static void triggerNativeFireEmergencyCall(android.content.Context, java.util.Map);
+  public static void stopNativeEmergencyVibration(android.content.Context);
+}
+`;
+      if (fs.existsSync(proguardPath)) {
+        const current = fs.readFileSync(proguardPath, 'utf8');
+        if (!current.includes(keepMarker)) {
+          fs.writeFileSync(proguardPath, `${current.trimEnd()}\n${keepRules}`, 'utf8');
+        }
+      }
+      return config;
+    },
+  ]);
+
+  return config;
 };
 
 module.exports = withFireEmergencyAndroid;

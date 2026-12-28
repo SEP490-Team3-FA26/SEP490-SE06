@@ -12,6 +12,8 @@
 const fs = require('fs');
 const path = require('path');
 
+let patchMissCount = 0;
+
 function patchFile(relativePath, patchName, transformFn, verifyMarker) {
   const fullPath = path.resolve(__dirname, relativePath);
   if (!fs.existsSync(fullPath)) {
@@ -26,6 +28,7 @@ function patchFile(relativePath, patchName, transformFn, verifyMarker) {
   } else if (!verifyMarker || original.includes(verifyMarker)) {
     console.log(`[patch-notify-kit] Da duoc patch tu truoc: ${patchName}`);
   } else {
+    patchMissCount += 1;
     console.warn(`[patch-notify-kit] CANH BAO PATCH MISS (khong tim thay pattern): ${patchName}`);
   }
 }
@@ -934,3 +937,20 @@ patchFile(
   },
   'CMAKE_OBJECT_PATH_MAX 210'
 );
+
+// 11. Bổ sung rule giữ nguyên NotificationManager.triggerNativeFireEmergencyCall trước R8/ProGuard cho Release APK
+patchFile(
+  '../node_modules/react-native-notify-kit/android/proguard-rules.pro',
+  'react-native-notify-kit/android/proguard-rules.pro (Keep FireEmergency reflection)',
+  (content) => {
+    const marker = 'triggerNativeFireEmergencyCall';
+    if (content.includes(marker)) return content;
+    return `${content.trimEnd()}\n\n# Keep native FCM fire emergency reflection target in R8 Release builds\n-keep class app.notifee.core.NotificationManager {\n  public static void triggerNativeFireEmergencyCall(android.content.Context, java.util.Map);\n  public static void stopNativeEmergencyVibration(android.content.Context);\n}\n`;
+  },
+  'triggerNativeFireEmergencyCall'
+);
+
+if (patchMissCount > 0 && (process.env.CI === 'true' || process.env.CI === '1')) {
+  console.error(`[patch-notify-kit] LOI NGHIEM TRONG: Co ${patchMissCount} patch khong khop trong moi truong CI!`);
+  process.exit(1);
+}
