@@ -1,0 +1,156 @@
+name: Build Mobile APK & Publish GitHub Release (demo)
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches:
+      - demo
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/build-mobile-apk.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag (default: mobile-demo-latest)'
+        required: false
+        default: 'mobile-demo-latest'
+
+concurrency:
+  group: build-mobile-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup JDK 17 (Gradle / AGP)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle & Android build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-mobile-${{ runner.os }}-${{ hashFiles('mobile/package.json', 'mobile/app.json', 'mobile/plugins/**') }}
+          restore-keys: |
+            gradle-mobile-${{ runner.os }}-
+
+      - name: Install Mobile dependencies (triggers postinstall notify-kit patch)
+        working-directory: mobile
+        run: npm install --legacy-peer-deps
+
+      - name: Run Mobile Jest unit tests
+        working-directory: mobile
+        run: npm test -- --watchAll=false
+
+      - name: Configure Production .env & Firebase google-services.json
+        working-directory: mobile
+        env:
+          MOBILE_GOOGLE_SERVICES_JSON_B64: ${{ secrets.MOBILE_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          cat > .env <<'EOF'
+          EXPO_PUBLIC_API_URL=https://abcpharmacy.store
+          EXPO_PUBLIC_AI_URL=https://abcpharmacy.store
+          EOF
+
+          if [ -z "$MOBILE_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "::error::Thieu GitHub Secret MOBILE_GOOGLE_SERVICES_JSON_B64! Hay ma hoa base64 file mobile/google-services.json va them vao Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          printf '%s' "$MOBILE_GOOGLE_SERVICES_JSON_B64" | tr -d '\r\n ' | base64 --decode > google-services.json
+          if [ ! -s google-services.json ]; then
+            echo "::error::Giai ma google-services.json that bai (file rong)."
+            exit 1
+          fi
+
+      - name: Generate Android native project (Expo Prebuild)
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: |
+          npx expo prebuild --platform android --clean --no-install
+          node scripts/patch-notify-kit.js
+
+      - name: Build Production Release APK (arm64-v8a)
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" \
+            --no-daemon
+
+      - name: Package APK & compute SHA-256 checksum
+        id: pkg
+        working-directory: mobile
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +'%Y-%m-%d %H:%M UTC')"
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          mkdir -p release-assets
+          cp "$APK_SRC" "release-assets/abc-pharmacy-demo.apk"
+          SHA256="$(sha256sum release-assets/abc-pharmacy-demo.apk | awk '{print $1}')"
+          SIZE_MB="$(du -h release-assets/abc-pharmacy-demo.apk | awk '{print $1}')"
+
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
+          echo "Built abc-pharmacy-demo.apk ($SIZE_MB, sha256=$SHA256)"
+
+      - name: Update Release tag to current commit
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'mobile-demo-latest' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$RELEASE_TAG" "${{ github.sha }}"
+          git push -f origin "refs/tags/$RELEASE_TAG"
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || 'mobile-demo-latest' }}
+          name: ABC Pharmacy Mobile APK (demo — ${{ steps.pkg.outputs.short_sha }})
+          make_latest: true
+          body: |
+            ## ABC Pharmacy Android APK (Production Target)
+
+            - **Server API:** `https://abcpharmacy.store`
+            - **Branch:** `${{ github.ref_name }}`
+            - **Commit:** `${{ github.sha }}`
+            - **Build Time:** `${{ steps.pkg.outputs.build_date }}`
+            - **Architecture:** `arm64-v8a` (`${{ steps.pkg.outputs.size_mb }}`)
+            - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
+
+            ### Tải trực tiếp
+            File `abc-pharmacy-demo.apk` được đính kèm bên dưới (link cố định luôn trỏ bản mới nhất của nhánh `demo`).
+          files: |
+            mobile/release-assets/abc-pharmacy-demo.apk
+
+      - name: Upload APK workflow artifact (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: abc-pharmacy-demo-${{ steps.pkg.outputs.short_sha }}
+          path: mobile/release-assets/abc-pharmacy-demo.apk
+          retention-days: 14

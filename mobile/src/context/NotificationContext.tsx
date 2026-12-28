@@ -47,6 +47,10 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     fetchNotifications();
 
     const unsubscribe = SocketService.subscribe((notification) => {
+      // Dữ liệu cảm biến realtime (1Hz) chỉ cấp cho widget nhiệt độ, không tăng badge hoặc spam Toast thông báo
+      if (notification?.type === 'SENSOR_TELEMETRY') {
+        return;
+      }
       setUnreadCount((prev) => prev + 1);
       const newNotif: AppNotification = {
         id: notification.id || notification._id || `notif_${Date.now()}`,

@@ -3452,4 +3452,56 @@ export class ApiService {
       throw e;
     }
   }
+
+  // --- IOT GSP TELEMETRY (GIÁM SÁT NHIỆT ĐỘ & ĐỘ ẨM CƠ SỞ REALTIME) ---
+  public static async getIotStations(): Promise<any[]> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/sensor/stations`, {
+        headers: this.authHeaders,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+      }
+    } catch (e) {
+      console.warn('Lỗi getIotStations:', e);
+    }
+    return [];
+  }
+
+  public static async getIotLatest(deviceId?: string): Promise<{ station: any | null; data: any | null }> {
+    try {
+      const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+      const res = await fetch(`${this.baseUrl}/api/sensor/latest${query}`, {
+        headers: this.authHeaders,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return {
+          station: json?.station ?? null,
+          data: json?.data ?? null,
+        };
+      }
+    } catch (e) {
+      console.warn('Lỗi getIotLatest:', e);
+    }
+    return { station: null, data: null };
+  }
+
+  public static async getIotHistory(deviceId?: string, range: string = '5m'): Promise<any[]> {
+    try {
+      const params: string[] = [`range=${encodeURIComponent(range)}`];
+      if (deviceId) params.push(`deviceId=${encodeURIComponent(deviceId)}`);
+      const res = await fetch(`${this.baseUrl}/api/sensor/history?${params.join('&')}`, {
+        headers: this.authHeaders,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return Array.isArray(json?.records) ? json.records : [];
+      }
+    } catch (e) {
+      console.warn('Lỗi getIotHistory:', e);
+    }
+    return [];
+  }
 }

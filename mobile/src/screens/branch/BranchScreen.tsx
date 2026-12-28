@@ -33,6 +33,7 @@ import { StaffCertificateModal } from '../../components/certificate/StaffCertifi
 import { BranchPayrollModal } from '../../components/payroll/BranchPayrollModal';
 import { StaffIdCardScanModal } from '../../components/attendance/StaffIdCardScanModal';
 import { ClinicalSidebarDrawer } from '../../components/clinical/ClinicalSidebarDrawer';
+import { IotEnvironmentMonitorCard } from '../../components/iot/IotEnvironmentMonitorCard';
 import { SocketService } from '../../services/socket.service';
 
 // Phân giải tên nhân sự chuyên nghiệp, không để lọt email thô
@@ -447,6 +448,9 @@ export const BranchScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </View>
               <Ionicons name="chevron-forward" size={18} color="#0284C7" />
             </AnimatedTouchable>
+
+            {/* Thẻ giám sát nhiệt độ & độ ẩm IoT GSP realtime của chi nhánh */}
+            <IotEnvironmentMonitorCard facilityLabel={branchName} />
 
             <Text style={styles.sectionTitle}>Nhân Sự Trong Ca Trực Hôm Nay</Text>
             {staffs.map((st, idx) => {
