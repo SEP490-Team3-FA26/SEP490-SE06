@@ -113,7 +113,7 @@ subprojects { subproject ->
     return config;
   });
 
-  return withAndroidManifest(config, async (config) => {
+  config = withAndroidManifest(config, async (config) => {
     const manifest = config.modResults.manifest;
 
     if (!manifest['uses-permission']) {
@@ -199,7 +199,10 @@ ${keepMarker}
 -keep class app.notifee.core.NotificationManager {
   public static void triggerNativeFireEmergencyCall(android.content.Context, java.util.Map);
   public static void stopNativeEmergencyVibration(android.content.Context);
+  public static void notifyWithCallStyleFallback(android.content.Context, java.lang.String, int, android.app.Notification);
 }
+-keep class app.notifee.core.ForegroundService { *; }
+-keep class app.notifee.core.FullScreenNotificationActivity { *; }
 `;
       if (fs.existsSync(proguardPath)) {
         const current = fs.readFileSync(proguardPath, 'utf8');

@@ -376,11 +376,18 @@ patchFile(
       NotificationManagerCompat.from(context).notify(tag, id, notification);
     } catch (RuntimeException e) {
       Logger.w(TAG, "CallStyle notify() rejected by OS, retrying with standard high-priority template", e);
-      if (notification != null && notification.extras != null) {
-        notification.extras.remove("android.template");
-        notification.extras.remove("android.callType");
+      try {
+        if (notification != null && notification.extras != null) {
+          notification.extras.remove("android.template");
+          notification.extras.remove("android.callType");
+          notification.extras.remove("android.callPerson");
+          notification.extras.remove("android.answerIntent");
+          notification.extras.remove("android.declineIntent");
+        }
+        NotificationManagerCompat.from(context).notify(tag, id, notification);
+      } catch (RuntimeException fallbackErr) {
+        Logger.e(TAG, "Fallback notify() also failed", fallbackErr);
       }
-      NotificationManagerCompat.from(context).notify(tag, id, notification);
     }
   }
 `;
@@ -423,11 +430,18 @@ patchFile(
       NotificationManagerCompat.from(context).notify(tag, id, notification);
     } catch (RuntimeException e) {
       Logger.w(TAG, "CallStyle notify() rejected by OS, retrying with standard high-priority template", e);
-      if (notification != null && notification.extras != null) {
-        notification.extras.remove("android.template");
-        notification.extras.remove("android.callType");
+      try {
+        if (notification != null && notification.extras != null) {
+          notification.extras.remove("android.template");
+          notification.extras.remove("android.callType");
+          notification.extras.remove("android.callPerson");
+          notification.extras.remove("android.answerIntent");
+          notification.extras.remove("android.declineIntent");
+        }
+        NotificationManagerCompat.from(context).notify(tag, id, notification);
+      } catch (RuntimeException fallbackErr) {
+        Logger.e(TAG, "Fallback notify() also failed", fallbackErr);
       }
-      NotificationManagerCompat.from(context).notify(tag, id, notification);
     }
   }
 
@@ -894,23 +908,28 @@ patchFile(
         .addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);`;
-    const replacement = `    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-      setShowWhenLocked(true);
-      setTurnScreenOn(true);
-    }
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-      android.app.KeyguardManager km =
-          (android.app.KeyguardManager) getSystemService(android.content.Context.KEYGUARD_SERVICE);
-      if (km != null) {
-        km.requestDismissKeyguard(this, null);
+    const replacement = `    try {
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+        setShowWhenLocked(true);
+        setTurnScreenOn(true);
       }
-    }
-    getWindow()
-        .addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);`;
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        android.app.KeyguardManager km =
+            (android.app.KeyguardManager) getSystemService(android.content.Context.KEYGUARD_SERVICE);
+        if (km != null) {
+          km.requestDismissKeyguard(this, null);
+        }
+      }
+      if (getWindow() != null) {
+        getWindow()
+            .addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+      }
+    } catch (Throwable ignored) {
+    }`;
     if (content.includes(target) && !content.includes('requestDismissKeyguard')) {
       return content.replace(target, replacement);
     }
