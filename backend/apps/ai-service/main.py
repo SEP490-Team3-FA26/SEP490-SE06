@@ -18,7 +18,7 @@ else:
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from routers import prescription, forecast, token_usage
+from routers import prescription, forecast, token_usage, translation
 from services.token_usage_service import ensure_token_usage_indexes, set_request_actor
 from scripts.index_from_mongo import main as index_db
 from qdrant_client import QdrantClient
@@ -136,6 +136,7 @@ def init_token_usage_indexes_on_startup():
 app.include_router(prescription.router)
 app.include_router(forecast.router)
 app.include_router(token_usage.router)
+app.include_router(translation.router)
 
 # Đã gỡ public mount /static không xác thực; file upload phục vụ qua router có kiểm tra X-Internal-Token (/static/uploads/{filename})
 static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "static"))

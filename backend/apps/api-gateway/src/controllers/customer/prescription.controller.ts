@@ -383,6 +383,11 @@ export class PrescriptionController implements OnModuleInit {
    */
   private async verifyServerAiConsent(req: any, body?: any): Promise<void> {
     const CURRENT_TERMS_VERSION = "v1.0-OTC";
+    // Nhân sự chuyên môn nội bộ (pharmacist, admin) sử dụng trực tiếp tại quầy POS không bị chặn bởi popup điều khoản tự phục vụ của khách
+    const role = String(req?.user?.role || "").toLowerCase();
+    if (role === "pharmacist" || role === "admin") {
+      return;
+    }
     const userId = req?.user?.sub || req?.user?.userId || req?.user?.id || req?.user?._id;
     const sessionId =
       req?.headers?.["x-client-session-id"] ||
