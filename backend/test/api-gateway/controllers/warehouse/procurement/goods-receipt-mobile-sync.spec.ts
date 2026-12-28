@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { GoodsReceiptController } from './goods-receipt.controller';
+import { GoodsReceiptController } from '../../../../../apps/api-gateway/src/controllers/warehouse/procurement/goods-receipt.controller';
 
 describe('GoodsReceiptController - Mobile-to-Web PO Inspection SSE Sync', () => {
   const createController = () => {

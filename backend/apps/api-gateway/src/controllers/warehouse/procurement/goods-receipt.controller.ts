@@ -158,6 +158,8 @@ export class GoodsReceiptController implements OnModuleInit {
   }
 
   @Get()
+  // Cho phép branch & pharmacist chỉ đọc danh sách GRN phục vụ màn hình đồng bộ GPP (mọi tác vụ ghi vẫn khóa chặt)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async listGoodsReceiptNotes(
     @Query('status') status?: string,
     @Query('limit') limit?: number,
@@ -171,6 +173,7 @@ export class GoodsReceiptController implements OnModuleInit {
   }
 
   @Get(':id')
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'branch', 'pharmacist')
   async getGoodsReceiptNoteById(@Param('id') id: string) {
     assertValidObjectId(id, 'Mã phiếu nhập kho');
     return await sendKafkaMessage(this.inventoryClient, 'inventory.grn.get_by_id', { id });

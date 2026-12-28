@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Types } from 'mongoose';
-import { MedicineService } from './medicine.service';
+import { MedicineService } from '../../../apps/inventory-service/src/medicine/medicine.service';
 import {
   DEFAULT_BIN_CAPACITY,
   LOW_STOCK_RATIO,
@@ -8,7 +8,7 @@ import {
   pickLeastLoadedReserveSlot,
   resolveCategoryZone,
   syncBinLocationsStatus,
-} from './warehouse-location.helper';
+} from '../../../apps/inventory-service/src/medicine/warehouse-location.helper';
 
 /**
  * Helper tạo query chain giống Mongoose Query (.select/.lean/.session/.exec) phục vụ Unit Test

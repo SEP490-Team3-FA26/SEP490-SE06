@@ -10,15 +10,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { RpcException } from '@nestjs/microservices';
-import { MedicineService } from './medicine.service';
-import { Medicine } from './schemas/medicine.schema';
-import { MedicineBatch } from './schemas/medicine-batch.schema';
-import { MedicineLocation } from './schemas/medicine-location.schema';
-import { BranchInventory } from './schemas/branch-inventory.schema';
-import { BranchStockBalance } from './schemas/branch-stock-balance.schema';
-import { InventoryCheck } from './schemas/inventory-check.schema';
-import { InventoryTransaction } from '../purchase/schemas/inventory-transaction.schema';
-import { NationalPharmaService } from '../national-pharma/national-pharma.service';
+import { MedicineService } from '../../../apps/inventory-service/src/medicine/medicine.service';
+import { Medicine } from '../../../apps/inventory-service/src/medicine/schemas/medicine.schema';
+import { MedicineBatch } from '../../../apps/inventory-service/src/medicine/schemas/medicine-batch.schema';
+import { MedicineLocation } from '../../../apps/inventory-service/src/medicine/schemas/medicine-location.schema';
+import { BranchInventory } from '../../../apps/inventory-service/src/medicine/schemas/branch-inventory.schema';
+import { BranchStockBalance } from '../../../apps/inventory-service/src/medicine/schemas/branch-stock-balance.schema';
+import { InventoryCheck } from '../../../apps/inventory-service/src/medicine/schemas/inventory-check.schema';
+import { InventoryTransaction } from '../../../apps/inventory-service/src/purchase/schemas/inventory-transaction.schema';
+import { NationalPharmaService } from '../../../apps/inventory-service/src/national-pharma/national-pharma.service';
 
 describe('MedicineService - getMedicinesInfiniteScroll (Bài toán cuộn 2000+ sản phẩm cho Mobile)', () => {
   let service: MedicineService;

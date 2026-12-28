@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
-import { SseController } from './sse.controller';
-import { SseService } from './sse.service';
+import { SseController } from '../../../../apps/api-gateway/src/modules/websocket/sse.controller';
+import { SseService } from '../../../../apps/api-gateway/src/modules/websocket/sse.service';
 import { JwtService } from '@nestjs/jwt';
 
 /**

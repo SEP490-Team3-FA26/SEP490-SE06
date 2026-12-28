@@ -1871,11 +1871,20 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       };
     }
 
-    // Toggle trạng thái isActive
-    employee.isActive = !employee.isActive;
-    await employee.save();
+    // Toggle trạng thái isActive bằng $set để tránh Mongoose validate lại các trường cũ như email không hợp lệ
+    const updatedEmployee = await this.userModel
+      .findByIdAndUpdate(
+        id,
+        { $set: { isActive: !employee.isActive } },
+        { new: true },
+      )
+      .exec();
 
-    const result = employee.toObject();
+    if (!updatedEmployee) {
+      return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
+    }
+
+    const result = updatedEmployee.toObject();
     delete result.passwordHash;
     return result;
   }

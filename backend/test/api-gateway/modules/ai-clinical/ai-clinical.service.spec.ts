@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { AiClinicalService } from './ai-clinical.service';
+import { AiClinicalService } from '../../../../apps/api-gateway/src/modules/ai-clinical/ai-clinical.service';
 
 describe('AiClinicalService - Media URL Refresh', () => {
   let service: AiClinicalService;

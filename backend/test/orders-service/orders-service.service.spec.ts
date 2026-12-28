@@ -1,14 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { OrdersServiceService } from './orders-service.service';
-import { Order } from './schemas/order.schema';
-import { Voucher } from './schemas/voucher.schema';
-import { Expense } from './schemas/expense.schema';
-import { PaymentWebhookLog } from './schemas/payment-webhook-log.schema';
-import { PaymentReconciliation } from './schemas/payment-reconciliation.schema';
-import { PaymentVoucher } from './schemas/payment-voucher.schema';
-import { MarketingCampaign } from './schemas/marketing-campaign.schema';
+import { OrdersServiceService } from '../../apps/orders-service/src/orders-service.service';
+import { Order } from '../../apps/orders-service/src/schemas/order.schema';
+import { Voucher } from '../../apps/orders-service/src/schemas/voucher.schema';
+import { Expense } from '../../apps/orders-service/src/schemas/expense.schema';
+import { PaymentWebhookLog } from '../../apps/orders-service/src/schemas/payment-webhook-log.schema';
+import { PaymentReconciliation } from '../../apps/orders-service/src/schemas/payment-reconciliation.schema';
+import { PaymentVoucher } from '../../apps/orders-service/src/schemas/payment-voucher.schema';
+import { MarketingCampaign } from '../../apps/orders-service/src/schemas/marketing-campaign.schema';
 
 // Bộ kiểm thử đơn vị cho phân trang và giới hạn kích thước gói tin Kafka trong OrdersServiceService
 describe('OrdersServiceService - Pagination & Kafka Ceiling', () => {

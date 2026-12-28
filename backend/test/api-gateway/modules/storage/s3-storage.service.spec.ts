@@ -1,5 +1,5 @@
 import { InternalServerErrorException } from '@nestjs/common';
-import { S3StorageService } from './s3-storage.service';
+import { S3StorageService } from '../../../../apps/api-gateway/src/modules/storage/s3-storage.service';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 jest.mock('@aws-sdk/s3-request-presigner', () => ({

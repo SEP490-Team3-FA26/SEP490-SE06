@@ -3,7 +3,7 @@ import {
   parseRoboflowResult,
   processWithRoboflowDirectly,
   resolveInspectionImage,
-} from './grn-ai-vision.helper';
+} from '../../../../../../apps/api-gateway/src/controllers/warehouse/procurement/goods-receipt/grn-ai-vision.helper';
 
 describe('grn-ai-vision.helper', () => {
   // 1. Nhóm giá trị chuẩn

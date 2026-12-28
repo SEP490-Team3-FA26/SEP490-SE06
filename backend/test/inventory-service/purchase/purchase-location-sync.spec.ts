@@ -3,7 +3,7 @@
 // Chú thích mã nguồn: Tiếng Việt 100% theo quy chuẩn dự án WDP301/SEP490
 
 import { RpcException } from '@nestjs/microservices';
-import { PurchaseService } from './purchase.service';
+import { PurchaseService } from '../../../apps/inventory-service/src/purchase/purchase.service';
 
 describe('PurchaseService - Tự Động Phân Bổ Vị Trí Kho (MAIN Quy Hoạch & RESERVE Trống)', () => {
   // Helper tạo mock Mongoose Query hỗ trợ .session().select().limit().lean().exec()

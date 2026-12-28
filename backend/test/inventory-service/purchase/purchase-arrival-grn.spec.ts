@@ -1,5 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
-import { PurchaseService } from './purchase.service';
+import { PurchaseService } from '../../../apps/inventory-service/src/purchase/purchase.service';
 
 describe('PurchaseService - markPurchaseOrderArrived & listGoodsReceiptNotes enrichment', () => {
   const validPoId = '507f1f77bcf86cd799439011';

@@ -1,17 +1,17 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { RpcException } from '@nestjs/microservices';
-import { SalesService } from './sales.service';
-import { SalesOrder } from './schemas/sales-order.schema';
-import { Prescription } from './schemas/prescription.schema';
-import { Medicine } from '../medicine/schemas/medicine.schema';
-import { MedicineBatch } from '../medicine/schemas/medicine-batch.schema';
-import { BranchInventory } from '../medicine/schemas/branch-inventory.schema';
-import { BranchStockBalance } from '../medicine/schemas/branch-stock-balance.schema';
-import { InventoryTransaction } from '../purchase/schemas/inventory-transaction.schema';
-import { PricingService } from '../pricing/pricing.service';
-import { NationalPharmaService } from './national-pharma.service';
-import { buildRetailDosageInstruction, resolveBaseUnitLabel } from './unit-pricing';
+import { SalesService } from '../../../apps/inventory-service/src/sales/sales.service';
+import { SalesOrder } from '../../../apps/inventory-service/src/sales/schemas/sales-order.schema';
+import { Prescription } from '../../../apps/inventory-service/src/sales/schemas/prescription.schema';
+import { Medicine } from '../../../apps/inventory-service/src/medicine/schemas/medicine.schema';
+import { MedicineBatch } from '../../../apps/inventory-service/src/medicine/schemas/medicine-batch.schema';
+import { BranchInventory } from '../../../apps/inventory-service/src/medicine/schemas/branch-inventory.schema';
+import { BranchStockBalance } from '../../../apps/inventory-service/src/medicine/schemas/branch-stock-balance.schema';
+import { InventoryTransaction } from '../../../apps/inventory-service/src/purchase/schemas/inventory-transaction.schema';
+import { PricingService } from '../../../apps/inventory-service/src/pricing/pricing.service';
+import { NationalPharmaService } from '../../../apps/inventory-service/src/sales/national-pharma.service';
+import { buildRetailDosageInstruction, resolveBaseUnitLabel } from '../../../apps/inventory-service/src/sales/unit-pricing';
 
 // Bộ kiểm thử đơn vị cho SalesService.getRevenueReportData
 describe('SalesService - getRevenueReportData', () => {

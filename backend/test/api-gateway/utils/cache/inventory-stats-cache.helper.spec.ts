@@ -1,14 +1,14 @@
 import { ClientKafka } from "@nestjs/microservices";
 import { Cache } from "cache-manager";
-import { sendKafkaMessage } from "../kafka/kafka.helper";
+import { sendKafkaMessage } from "../../../../apps/api-gateway/src/utils/kafka/kafka.helper";
 import {
   buildInventoryStatsCacheKey,
   clearInventoryStatsInFlight,
   getInventoryStatsWithCache,
   INVENTORY_STATS_CACHE_TTL_MS,
-} from "./inventory-stats-cache.helper";
+} from "../../../../apps/api-gateway/src/utils/cache/inventory-stats-cache.helper";
 
-jest.mock("../kafka/kafka.helper", () => ({
+jest.mock("../../../../apps/api-gateway/src/utils/kafka/kafka.helper", () => ({
   sendKafkaMessage: jest.fn(),
 }));
 

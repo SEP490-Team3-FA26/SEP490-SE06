@@ -1,10 +1,10 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { SseController } from './sse.controller';
+import { SseController } from '../../../../apps/api-gateway/src/modules/websocket/sse.controller';
 import {
   SseAuthenticatedUser,
   SseJwtAuthGuard,
-} from './sse-jwt-auth.guard';
+} from '../../../../apps/api-gateway/src/modules/websocket/sse-jwt-auth.guard';
 
 /**
  * sse-jwt-auth.guard.spec.ts

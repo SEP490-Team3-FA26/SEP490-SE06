@@ -13,7 +13,7 @@ import {
   MAX_IMAGE_SIZE_BYTES,
   MAX_REDIRECTS_ALLOWED,
   FALLBACK_BUFFER,
-} from './image-proxy.controller';
+} from '../../../../apps/api-gateway/src/controllers/public/image-proxy.controller';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 

@@ -1,4 +1,4 @@
-import { bumpWarehouseMapCacheVersion, getWarehouseMapCacheVersion } from './warehouse-map-cache.helper';
+import { bumpWarehouseMapCacheVersion, getWarehouseMapCacheVersion } from '../../../../apps/api-gateway/src/utils/cache/warehouse-map-cache.helper';
 
 describe('WarehouseMapCacheHelper (Cache Versioning Sơ Đồ Kho)', () => {
   afterEach(() => {

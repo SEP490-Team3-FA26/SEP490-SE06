@@ -2,7 +2,7 @@ import {
   broadcastMobileAiCountToWeb,
   emitPoInspectionEvent,
   syncPoPhotoResultToCacheAndSse,
-} from './po-mobile-sync.helper';
+} from '../../../../../../apps/api-gateway/src/controllers/warehouse/procurement/goods-receipt/po-mobile-sync.helper';
 
 describe('po-mobile-sync.helper', () => {
   const createCache = () => {

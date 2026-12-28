@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { assertValidObjectId } from './object-id.validator';
+import { assertValidObjectId } from '../../../../apps/api-gateway/src/utils/security/object-id.validator';
 
 describe('assertValidObjectId', () => {
   // 1. Nhóm giá trị chuẩn

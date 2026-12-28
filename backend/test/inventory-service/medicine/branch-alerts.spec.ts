@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Types } from 'mongoose';
-import { MedicineService } from './medicine.service';
+import { MedicineService } from '../../../apps/inventory-service/src/medicine/medicine.service';
 
 /**
  * Helper tạo query chain giống Mongoose Query (.select/.sort/.limit/.lean/.exec)

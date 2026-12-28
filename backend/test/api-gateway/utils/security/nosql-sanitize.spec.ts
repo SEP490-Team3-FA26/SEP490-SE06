@@ -5,7 +5,7 @@ import {
   MAX_SAFE_REGEX_LENGTH,
   nosqlSanitizeMiddleware,
   stripMongoOperators,
-} from './nosql-sanitize';
+} from '../../../../apps/api-gateway/src/utils/security/nosql-sanitize';
 
 describe('nosql-sanitize (MongoDB Operator & Regex/ReDoS Protection)', () => {
   describe('[Normal Values]', () => {

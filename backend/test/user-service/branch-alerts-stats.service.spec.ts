@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { of, throwError } from 'rxjs';
-import { BranchService } from './branch.service';
+import { BranchService } from '../../apps/user-service/src/branch.service';
 
 /**
  * Helper tạo query chain giống Mongoose Query (.sort/.lean/.exec) phục vụ Unit Test
