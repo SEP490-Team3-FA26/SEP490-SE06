@@ -2,6 +2,7 @@
 #include <LittleFS.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <nvs.h>
 #include <wifi_provisioning/manager.h>
 
 SemaphoreHandle_t StorageManager::fsMutex = nullptr;
@@ -243,18 +244,24 @@ void StorageManager::loadWifiCredentials(String &ssid, String &password) {
     this->unlockNvs();
 }
 
+static size_t getNvsStringLen(nvs_handle_t handle, const char *key) {
+    size_t len = 0;
+    esp_err_t err = nvs_get_str(handle, key, nullptr, &len);
+    return (err == ESP_OK && len > 0) ? (len - 1) : 0; // Tru byte null terminator '\0'
+}
+
 bool StorageManager::hasMtlsCredentials() {
     this->lockNvs();
-    Preferences p;
-    p.begin(NS_PKI, true);
-    // Dung getBytesLength de khong nap plaintext Private Key len Heap chi de kiem tra ton tai
-    bool ok = p.isKey("client_key") && p.isKey("client_cert") && p.isKey("ca_cert");
-    if (ok) {
-        ok = (p.getBytesLength("client_key") > 100) &&
-             (p.getBytesLength("client_cert") > 200) &&
-             (p.getBytesLength("ca_cert") > 200);
+    // Dung truc tiep nvs_get_str(..., nullptr, &len) de lay do dai chuoi NVS_TYPE_STR ma KHONG nap Private Key len Heap
+    // (Luu y: Preferences::getBytesLength chi doc NVS_TYPE_BLOB nen luon tra 0 voi chuoi ghi bang putString!)
+    nvs_handle_t handle = 0;
+    bool ok = false;
+    if (nvs_open(NS_PKI, NVS_READONLY, &handle) == ESP_OK) {
+        ok = (getNvsStringLen(handle, "client_key") > 100) &&
+             (getNvsStringLen(handle, "client_cert") > 200) &&
+             (getNvsStringLen(handle, "ca_cert") > 200);
+        nvs_close(handle);
     }
-    p.end();
     this->unlockNvs();
     return ok;
 }
