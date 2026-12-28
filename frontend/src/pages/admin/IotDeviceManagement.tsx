@@ -144,7 +144,7 @@ export function IotDeviceManagement() {
   // Modal xác nhận Duyệt & Ký chứng chỉ X.509 từ CSR đang chờ
   const [approveTarget, setApproveTarget] = useState<SensorStation | null>(null);
   const [selectedApproveFingerprint, setSelectedApproveFingerprint] = useState<string>("");
-  const [approveConfirmInput, setApproveConfirmInput] = useState<string>("");
+  const [approveVerifiedChecked, setApproveVerifiedChecked] = useState<boolean>(false);
 
   // Modal Signed HTTPS OTA
   const [otaTargetDevice, setOtaTargetDevice] = useState<SensorStation | null>(null);
@@ -366,20 +366,15 @@ export function IotDeviceManagement() {
             ? [approveTarget.pendingFingerprint]
             : [];
       setSelectedApproveFingerprint(candidates.length === 1 ? candidates[0] : "");
-      setApproveConfirmInput("");
+      setApproveVerifiedChecked(false);
     } else {
       setSelectedApproveFingerprint("");
-      setApproveConfirmInput("");
+      setApproveVerifiedChecked(false);
     }
   }, [approveTarget]);
 
-  const normalizeFpHex = (value: string) =>
-    String(value || "")
-      .toUpperCase()
-      .replace(/[^A-F0-9]/g, "");
-
   const isApproveFingerprintConfirmed = useMemo(() => {
-    if (!approveTarget) return false;
+    if (!approveTarget || !approveVerifiedChecked) return false;
     const candidates =
       approveTarget.pendingCandidateFingerprints &&
       approveTarget.pendingCandidateFingerprints.length > 0
@@ -389,11 +384,8 @@ export function IotDeviceManagement() {
           : [];
     const targetFp =
       selectedApproveFingerprint.trim() || (candidates.length === 1 ? candidates[0] : "");
-    const normTarget = normalizeFpHex(targetFp);
-    const normInput = normalizeFpHex(approveConfirmInput);
-    if (normTarget.length !== 16 || normInput.length < 8) return false;
-    return normInput === normTarget || (normInput.length === 8 && normTarget.endsWith(normInput));
-  }, [approveTarget, selectedApproveFingerprint, approveConfirmInput]);
+    return Boolean(targetFp);
+  }, [approveTarget, selectedApproveFingerprint, approveVerifiedChecked]);
 
   const handleApproveEnroll = async () => {
     if (!approveTarget) return;
@@ -409,9 +401,9 @@ export function IotDeviceManagement() {
       showToast("Vui lòng chọn chính xác Key Fingerprint khớp với phần cứng ESP32-S3!", "error");
       return;
     }
-    if (!isApproveFingerprintConfirmed) {
+    if (!approveVerifiedChecked) {
       showToast(
-        "Vui lòng nhập chính xác 8 ký tự cuối (hoặc đủ 16 ký tự) của Key Fingerprint từ phần cứng để xác nhận!",
+        "Vui lòng tích xác nhận bạn đã đối chiếu Key Fingerprint trên mạch ESP32-S3 khớp 100%!",
         "error",
       );
       return;
@@ -1452,31 +1444,24 @@ export function IotDeviceManagement() {
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                Nhập 8 ký tự cuối (hoặc đủ 16 ký tự) của Fingerprint đọc từ mạch ESP32-S3 *
-              </label>
+            <label
+              className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                approveVerifiedChecked
+                  ? "bg-emerald-50/70 border-emerald-400 text-emerald-950"
+                  : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100/70"
+              }`}
+            >
               <input
-                type="text"
-                value={approveConfirmInput}
-                onChange={(e) => setApproveConfirmInput(e.target.value)}
-                placeholder="Ví dụ: E5F6-7890 hoặc XXXX-XXXX-XXXX-XXXX"
-                autoComplete="off"
-                spellCheck={false}
-                className={`w-full px-3 py-2 rounded-xl border font-mono text-sm uppercase tracking-wider ${
-                  approveConfirmInput.trim().length === 0
-                    ? "border-slate-300"
-                    : isApproveFingerprintConfirmed
-                      ? "border-emerald-500 bg-emerald-50/40 text-emerald-900"
-                      : "border-rose-300 bg-rose-50/40 text-rose-900"
-                }`}
+                type="checkbox"
+                checked={approveVerifiedChecked}
+                onChange={(e) => setApproveVerifiedChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0 cursor-pointer"
               />
-              {approveConfirmInput.trim().length > 0 && !isApproveFingerprintConfirmed && (
-                <p className="text-[11px] text-rose-600 font-medium">
-                  Chuỗi xác nhận chưa khớp với 8 ký tự cuối hoặc đủ 16 ký tự của Fingerprint đang chọn.
-                </p>
-              )}
-            </div>
+              <span className="text-xs leading-relaxed font-medium">
+                Tôi đã đối chiếu trực tiếp mã Fingerprint phía trên với{" "}
+                <strong>Serial Monitor của phần cứng ESP32-S3</strong> và xác nhận khớp 100%.
+              </span>
+            </label>
 
             <div className="flex justify-end gap-2 pt-1">
               <button

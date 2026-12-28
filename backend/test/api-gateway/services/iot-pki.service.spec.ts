@@ -140,6 +140,10 @@ describe('IotPkiService (Internal ECDSA P-256 CA, CSR Verification, X.509v3 Sign
       // Rebuild lần 2 chỉ truyền cert2 -> cert1 vẫn phải được giữ lại trong crl.pem (mergeExisting)
       const crlPem = await service.rebuildCrl([cert2.serialNumber]);
 
+      // Bắt buộc chuẩn PEM RFC 7468 ("BEGIN X509 CRL") tương thích OpenSSL 3 / Mosquitto 2.x
+      expect(crlPem).toContain('-----BEGIN X509 CRL-----');
+      expect(crlPem).toContain('-----END X509 CRL-----');
+
       const caCert = new x509.X509Certificate(service.getCaCertPem());
       const crl = new x509.X509Crl(crlPem);
       expect(await crl.verify({ publicKey: caCert.publicKey }, webcrypto)).toBe(true);
@@ -220,11 +224,18 @@ describe('IotPkiService (Internal ECDSA P-256 CA, CSR Verification, X.509v3 Sign
         expect(fs.existsSync(path.join(brokerDir, 'crl.pem'))).toBe(true);
         expect(fs.existsSync(path.join(brokerDir, 'crl.revoked.sha256'))).toBe(true);
 
-        // Mô phỏng nâng cấp từ volume cũ (có sẵn crl.pem nhưng thiếu crl.revoked.sha256) -> bootstrap phải tự tạo bổ sung
+        // Mô phỏng nâng cấp từ volume cũ (có crl.pem header "BEGIN CRL" cũ và thiếu crl.revoked.sha256) -> bootstrap phải tự sửa sang "BEGIN X509 CRL"
+        const crlFile = path.join(brokerDir, 'crl.pem');
+        const legacyCrl = fs
+          .readFileSync(crlFile, 'utf8')
+          .replace(/-----BEGIN X509 CRL-----/g, '-----BEGIN CRL-----')
+          .replace(/-----END X509 CRL-----/g, '-----END CRL-----');
+        fs.writeFileSync(crlFile, legacyCrl, 'utf8');
         fs.unlinkSync(path.join(brokerDir, 'crl.revoked.sha256'));
         const upgraded = new IotPkiService();
         await upgraded.ensurePkiBootstrapped();
         expect(fs.existsSync(path.join(brokerDir, 'crl.revoked.sha256'))).toBe(true);
+        expect(fs.readFileSync(crlFile, 'utf8')).toContain('-----BEGIN X509 CRL-----');
       } finally {
         if (prevBrokerEnv === undefined) delete process.env.IOT_PKI_BROKER_DIR;
         else process.env.IOT_PKI_BROKER_DIR = prevBrokerEnv;
