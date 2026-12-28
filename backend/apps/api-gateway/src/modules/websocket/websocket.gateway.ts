@@ -10,20 +10,42 @@ import { Server, Socket } from "socket.io";
 import { JwtService } from "@nestjs/jwt";
 import { SseService } from "./sse.service";
 
+const DEFAULT_PROD_WS_ORIGINS = [
+  "https://abcpharmacy.store",
+  "https://www.abcpharmacy.store",
+];
+
+function isAllowedWsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const isProd = process.env.NODE_ENV === "production";
+  const configured = [
+    ...(process.env.CORS_ALLOWED_ORIGINS || "").split(","),
+    ...(process.env.CORS_ORIGINS || "").split(","),
+  ]
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const allowed = new Set<string>(
+    isProd
+      ? [...DEFAULT_PROD_WS_ORIGINS, ...configured]
+      : [
+          ...DEFAULT_PROD_WS_ORIGINS,
+          ...configured,
+          "http://localhost:3000",
+          "http://localhost:5173",
+          "http://127.0.0.1:3000",
+        ],
+  );
+  if (allowed.has(origin)) return true;
+  if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
 @WebSocketGateway({
   cors: {
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-      if (!origin) return callback(null, true);
-      const allowed = new Set([
-        'https://abcpharmacy.store',
-        'https://www.abcpharmacy.store',
-        ...(process.env.CORS_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
-      ]);
-      if (allowed.has(origin)) return callback(null, true);
-      if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-        return callback(null, true);
-      }
-      return callback(null, false);
+      return callback(null, isAllowedWsOrigin(origin));
     },
     credentials: true,
   },
@@ -74,14 +96,27 @@ export class AppWebsocketGateway
 
   handleConnection(client: Socket, ...args: any[]) {
     try {
-      // Extract token from handshake auth or query
-      const token =
+      // Extract token from handshake auth or query (chỉ chấp nhận chuỗi hợp lệ)
+      const rawToken =
         client.handshake.auth?.token || client.handshake.query?.token;
+      const token = typeof rawToken === "string" ? rawToken.trim() : "";
 
       if (token) {
         // Verify JWT token
-        const decoded = this.jwtService.verify(token as string);
-        const { role, branchId, email, fullName } = decoded;
+        const decoded = this.jwtService.verify(token);
+
+        // Chặn token tạm 2FA bước 1 kết nối Socket.IO vào các phòng nội bộ (chống bypass 2FA)
+        if (decoded?.is2faPending === true) {
+          this.logger.warn(
+            `⚠️  Rejecting 2FA-pending Socket.IO token, disconnecting: ${client.id}`,
+          );
+          client.disconnect(true);
+          return;
+        }
+
+        const role =
+          typeof decoded.role === "string" ? decoded.role.toLowerCase() : "";
+        const { branchId, email, fullName } = decoded;
         const userId = decoded.sub || decoded._id;
 
         // Store user data in socket
@@ -97,7 +132,7 @@ export class AppWebsocketGateway
           );
         }
 
-        if (role === "warehouse") {
+        if (role === "warehouse" || role === "warehouse_manager" || role === "warehouse_staff") {
           client.join("warehouse");
           this.logger.log(
             `📦 Warehouse connected: ${email} (${client.id}) → joined room 'warehouse'`,
@@ -106,8 +141,10 @@ export class AppWebsocketGateway
 
         if (role === "branch" && branchId) {
           client.join(`branch-${branchId}`);
+          // Phòng riêng CHỈ dành cho Quản lý chi nhánh để nhận cuộc gọi báo động hỏa hoạn khẩn cấp (không lẫn Dược sĩ)
+          client.join(`branch-manager-${branchId}`);
           this.logger.log(
-            `🏪 Branch connected: ${email} from ${branchId} (${client.id}) → joined room 'branch-${branchId}'`,
+            `🏪 Branch connected: ${email} from ${branchId} (${client.id}) → joined room 'branch-${branchId}', 'branch-manager-${branchId}'`,
           );
         }
 
@@ -137,7 +174,7 @@ export class AppWebsocketGateway
           `✅ Client ${email} joined ${rooms.length} rooms: ${rooms.join(", ")}`,
         );
       } else {
-        this.logger.warn(`⚠️  Client connected without token, disconnecting: ${client.id}`);
+        this.logger.warn(`⚠️  Client connected without token -> disconnecting: ${client.id}`);
         client.disconnect(true);
         return;
       }

@@ -139,12 +139,20 @@ export const API_ENDPOINTS = {
     LIST: '/api/totes',
   },
 
-  // 📡 IoT Sensors
+  // 📡 IoT Sensors (Zero-Trust PKI / X.509 mTLS)
   SENSORS: {
     LATEST: '/api/sensor/latest',
     HISTORY: '/api/sensor/history',
     STATIONS: '/api/sensor/stations',
     TELEMETRY: '/api/sensors/telemetry',
+    ADMIN_DEVICES: '/api/sensor/admin/devices',
+    ADMIN_DEVICE_DETAIL: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}`,
+    ADMIN_DEVICE_APPROVE_ENROLL: (deviceId: string) =>
+      `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/approve-enroll`,
+    ADMIN_DEVICE_REOPEN_ENROLL: (deviceId: string) =>
+      `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/reopen-enroll`,
+    ADMIN_DEVICE_REVOKE: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/revoke`,
+    ADMIN_DEVICE_OTA: (deviceId: string) => `/api/sensor/admin/devices/${encodeURIComponent(deviceId)}/ota`,
   },
 
   // 📦 Procurement & Suppliers

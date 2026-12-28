@@ -105,25 +105,24 @@ class SocketServiceClass {
     this.socket.on('dispatch_action_rejected', (data) => this.handleIncomingNotification('DISPATCH_ACTION_REJECTED', data));
     this.socket.on('transfer_shipped', (data) => this.handleIncomingNotification('TRANSFER_SHIPPED', data));
 
-    // Cảnh báo cảm biến IoT và Báo cháy kho tổng
+    // Cảnh báo cảm biến IoT và Báo cháy theo đúng cơ sở sở hữu
     this.socket.on('sensor:telemetry', (data) => this.handleIncomingNotification('SENSOR_TELEMETRY', data));
     this.socket.on('sensor:alert', (data) => {
+      // Cảnh báo quá nhiệt GSP thông thường chỉ đẩy vào luồng thông báo (không bật nhầm cuộc gọi báo cháy)
       this.handleIncomingNotification('SENSOR_ALERT', data);
-      FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-        title: data?.title || 'CẢNH BÁO QUÁ NHIỆT KHO GSP',
-        body: data?.body || `Nhiệt độ cảm biến: ${data?.temp || 'N/A'}°C`,
-        deviceId: data?.deviceId || 'ESP32',
-        temp: String(data?.temp || ''),
-      });
     });
     this.socket.on('fire:emergency', (data) => {
       this.handleIncomingNotification('FIRE_EMERGENCY', data);
       FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-        title: data?.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG',
+        title: data?.title || 'BÁO ĐỘNG HỎA HOẠN KHẨN CẤP',
         body: data?.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!',
         deviceId: data?.deviceId || 'ESP32',
-        temp: String(data?.temp || '65.0'),
+        stationName: data?.stationName,
+        facilityName: data?.facilityName,
+        threshold: data?.threshold ? String(data.threshold) : '50.0',
+        temp: String(data?.temp || '50.0'),
         isTest: data?.isTest ?? false,
+        alertId: data?.alertId ? String(data.alertId) : undefined,
       });
     });
   }

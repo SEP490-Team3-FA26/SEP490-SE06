@@ -53,6 +53,7 @@ import { APP_INTERCEPTOR } from "@nestjs/core";
 import { AuditLogInterceptor } from "./core/interceptors/audit-log.interceptor";
 import { RedactionService } from "./utils/security/redaction.service";
 import { AuditFallbackProcessor } from "./core/processors/audit-fallback.processor";
+import { IotMqttService } from "./modules/notification/iot-mqtt.service";
 import { RedisModule } from "./modules/redis/redis.module";
 import { MetricsModule } from "./modules/metrics/metrics.module";
 
@@ -237,6 +238,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
     ReportService,
     RedactionService,
     AuditFallbackProcessor,
+    IotMqttService,
     {
       provide: APP_INTERCEPTOR,
       useClass: AuditLogInterceptor,
@@ -339,7 +341,6 @@ export class AppGatewayModule implements OnModuleInit {
       "inventory.sale.report",
       "inventory.sensor.get_latest",
       "inventory.sensor.get_history",
-      "inventory.sensor.get_stations",
       "inventory.recommendation.for_you",
       "inventory.recommendation.recent_searches",
       // Kafka reply topics cho luồng Xuất Kho Tổng (Dispatch Orders & Totes)

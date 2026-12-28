@@ -8,6 +8,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  UnauthorizedException,
   HttpException,
   UseGuards,
 } from '@nestjs/common';

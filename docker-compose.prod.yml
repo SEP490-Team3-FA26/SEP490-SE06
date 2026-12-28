@@ -61,7 +61,8 @@ services:
     labels: *project-log-labels
     container_name: wdp301-redis
     restart: unless-stopped
-    command: redis-server --save 60 1 --loglevel warning --maxmemory 64mb --maxmemory-policy allkeys-lru
+    # Dùng volatile-lru + AOF everysec để khóa bảo mật không TTL (iot:revoked:*, iot:seq:*) không bị evict và không mất 60s khi Redis restart
+    command: redis-server --save 60 1 --appendonly yes --appendfsync everysec --loglevel warning --maxmemory 64mb --maxmemory-policy volatile-lru
     volumes:
       - redis_data:/data
     healthcheck:
@@ -168,6 +169,60 @@ services:
         aliases:
           - minio-svc
 
+  # One-shot PKI volume permission initializer (prevents root:root deadlock between non-root api-gateway uid 1000 & mosquitto gid 1883)
+  iot-pki-init:
+    image: alpine:3.20
+    labels: *project-log-labels
+    container_name: wdp301-iot-pki-init
+    restart: "no"
+    command: >
+      sh -c "mkdir -p /iot-pki /iot-pki-broker &&
+      chown -R 1000:1000 /iot-pki && chmod 700 /iot-pki &&
+      chown -R 1000:1883 /iot-pki-broker && chmod 750 /iot-pki-broker &&
+      if [ -f /iot-pki-broker/server.key ]; then chmod 640 /iot-pki-broker/server.key; fi"
+    volumes:
+      - iot_pki:/iot-pki:rw
+      - iot_pki_broker:/iot-pki-broker:rw
+    networks: [wdp301-network]
+
+  # MQTT Broker (Zero-Trust MQTTS + mTLS: 8883 external ESP32, 8884 internal gateway)
+  mosquitto:
+    image: eclipse-mosquitto:2
+    labels: *project-log-labels
+    container_name: wdp301-mosquitto
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mosquitto/entrypoint.sh"]
+    depends_on:
+      iot-pki-init:
+        condition: service_completed_successfully
+    ports:
+      - "8883:8883"
+    environment:
+      TZ: "Asia/Ho_Chi_Minh"
+    volumes:
+      - ./backend/docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./backend/docker/mosquitto/acl.external.conf:/mosquitto/config/acl.external.conf:ro
+      - ./backend/docker/mosquitto/acl.internal.conf:/mosquitto/config/acl.internal.conf:ro
+      - ./backend/docker/mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
+      - iot_pki_broker:/mosquitto/certs:ro
+      - mosquitto_data:/mosquitto/data
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pidof mosquitto > /dev/null && nc -z 127.0.0.1 8884 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    networks:
+      wdp301-network:
+        aliases:
+          - mosquitto-svc
+
   # ──────────────────────────────────────────────────────────
   # Bounded Context Services (NestJS Microservices)
   # ──────────────────────────────────────────────────────────
@@ -189,7 +244,24 @@ services:
       S3_IMAGES_BUCKET: ${S3_IMAGES_BUCKET_LOCAL:-wdp-report}
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-wdp301admin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
+      IOT_MQTT_URL: ${IOT_MQTT_URL:-mqtts://mosquitto:8884}
+      IOT_PKI_DIR: ${IOT_PKI_DIR:-/app/iot-pki}
+      IOT_PKI_BROKER_DIR: ${IOT_PKI_BROKER_DIR:-/app/iot-pki-broker}
+      IOT_MOSQUITTO_GID: "1883"
+      IOT_MQTT_PUBLIC_URI: ${IOT_MQTT_PUBLIC_URI:-mqtts://mqtt.abcpharmacy.store:8883}
+      IOT_OTA_ALLOWED_HOSTS: ${IOT_OTA_ALLOWED_HOSTS:-abcpharmacy.store,www.abcpharmacy.store}
+      # Lưu ý: KHÔNG gán IOT_OTA_SIGNING_PUBKEY_PEM mặc định rỗng ở đây để tránh ghi đè giá trị trong backend/.env (env_file)
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://abcpharmacy.store,https://www.abcpharmacy.store}
+    group_add:
+      - "1883"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+      - iot_pki:/app/iot-pki:rw
+      - iot_pki_broker:/app/iot-pki-broker:rw
     depends_on:
+      iot-pki-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       redis:
@@ -445,4 +517,7 @@ volumes:
   redis_data:
   qdrant_data:
   minio_data:
+  iot_pki:
+  iot_pki_broker:
+  mosquitto_data:
   prometheus_data:

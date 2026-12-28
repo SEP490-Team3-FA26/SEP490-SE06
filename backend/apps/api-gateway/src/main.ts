@@ -57,6 +57,7 @@ async function bootstrap() {
     try {
       const app = await NestFactory.create(AppGatewayModule, {
         logger: ['error', 'warn'], // Chỉ log error, warn
+        bodyParser: false, // Đăng ký express.json tập trung (kèm rawBody cho webhook + NoSQL sanitize)
       });
 
       // Connect Kafka microservice listener to consume broadcast events (like audit.persisted)
@@ -89,25 +90,37 @@ async function bootstrap() {
         }),
       );
 
-      // CORS — Chỉ cho phép các origin hợp lệ từ danh sách trắng (cấu hình thêm qua CORS_ALLOWED_ORIGINS)
+      // CORS chặt chẽ theo danh sách trắng (hỗ trợ cả CORS_ALLOWED_ORIGINS và CORS_ORIGINS) — chặn hoàn toàn wildcard ở Production
+      const isProd = process.env.NODE_ENV === 'production';
       const defaultAllowedOrigins = [
         'https://abcpharmacy.store',
         'https://www.abcpharmacy.store',
       ];
-      const envOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
-        .split(',')
+      const envOrigins = [
+        ...(process.env.CORS_ALLOWED_ORIGINS || '').split(','),
+        ...(process.env.CORS_ORIGINS || '').split(','),
+      ]
         .map((o) => o.trim())
         .filter(Boolean);
-      const allowedOrigins = new Set([...defaultAllowedOrigins, ...envOrigins]);
-      const isDevMode = process.env.NODE_ENV !== 'production';
+      const allowedOrigins = new Set<string>(
+        isProd
+          ? [...defaultAllowedOrigins, ...envOrigins]
+          : [
+              ...defaultAllowedOrigins,
+              ...envOrigins,
+              'http://localhost:3000',
+              'http://localhost:5173',
+              'http://127.0.0.1:3000',
+            ],
+      );
 
       app.enableCors({
         origin: (origin, callback) => {
-          // Cho phép request nội bộ / mobile app không có Origin header
+          // Cho phép request không có Origin (Mobile App, health probe, ESP32 HTTPS enroll)
           if (!origin) return callback(null, true);
           if (allowedOrigins.has(origin)) return callback(null, true);
           // Môi trường dev cho phép localhost / 127.0.0.1
-          if (isDevMode && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+          if (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
             return callback(null, true);
           }
           return callback(null, false);
@@ -121,16 +134,16 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      // Lưu rawBody phục vụ xác thực chữ ký HMAC cho webhook (Resend/Svix)
+      // Lưu rawBody phục vụ xác thực chữ ký HMAC cho webhook (Resend/Svix); giữ giới hạn 10mb khớp Nginx cho upload ảnh Base64 (AI chat, HR, GRN Vision)
       expressApp.use(
         express.json({
-          limit: '1mb',
+          limit: '10mb',
           verify: (req: any, _res: Response, buf: Buffer) => {
             req.rawBody = buf;
           },
         }),
       );
-      expressApp.use(express.urlencoded({ limit: '1mb', extended: true }));
+      expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
       // Bổ sung HTTP Security Headers cơ bản (không cần cài thêm package helmet)
       expressApp.use((_req: Request, res: Response, next: any) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');

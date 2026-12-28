@@ -24,9 +24,6 @@ export class PushNotificationService implements OnModuleInit {
   private firebaseApp: App | null = null;
   private messaging: Messaging | null = null;
 
-  // In-memory cache ngưỡng nhiệt độ từng trạm (TTL 30 giây) tránh query DB mỗi giây
-  private readonly thresholdCache = new Map<string, { tempMax: number; expireAt: number }>();
-
   constructor(
     @InjectModel(DeviceToken.name)
     private readonly deviceTokenModel: Model<DeviceTokenDocument>,
@@ -96,7 +93,7 @@ export class PushNotificationService implements OnModuleInit {
     }
   }
 
-  // Dang ky hoac cap nhat device token tu mobile
+  // Dang ky hoac cap nhat device token tu mobile (chong FCM Token Hijacking tu tai khoan khac)
   async registerToken(data: {
     userId: string;
     role: string;
@@ -110,14 +107,18 @@ export class PushNotificationService implements OnModuleInit {
       throw new Error('Push token khong duoc de trong');
     }
 
-    const tokenType = pushToken.startsWith('ExponentPushToken') ? 'EXPO' : 'FCM';
-
-    // Ngăn chặn người dùng khác chiếm đoạt hoặc ghi đè pushToken đã thuộc về tài khoản khác
+    // Chặn hành vi cướp token đang hoạt động của user khác (ví dụ role 'user' ghi đè token của Quản lý Kho/Chi nhánh)
     const existing = await this.deviceTokenModel.findOne({ pushToken }).lean();
-    const normalizedRole = String(role || '').toLowerCase();
-    if (existing && existing.userId && existing.userId !== userId && normalizedRole !== 'admin') {
-      throw new ForbiddenException('Push token này đã được đăng ký cho tài khoản khác');
+    if (existing && existing.isActive && existing.userId && String(existing.userId) !== String(userId)) {
+      this.logger.warn(
+        `[FCM-SEC] Chan ghi de pushToken dang hoat dong thuoc user ${existing.userId} (${existing.role}) boi user ${userId} (${role})`,
+      );
+      throw new ForbiddenException(
+        'Thiết bị đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản cũ trước.',
+      );
     }
+
+    const tokenType = pushToken.startsWith('ExponentPushToken') ? 'EXPO' : 'FCM';
 
     const updated = await this.deviceTokenModel.findOneAndUpdate(
       { pushToken },
@@ -140,7 +141,7 @@ export class PushNotificationService implements OnModuleInit {
     return updated;
   }
 
-  // Huy kich hoat token khi logout
+  // Huy kich hoat token khi logout (bat buoc dung chu so huu userId chong IDOR, tru admin)
   async unregisterToken(pushToken: string, userId?: string, role?: string): Promise<boolean> {
     if (!pushToken) return false;
     const normalizedRole = String(role || '').toLowerCase();
@@ -153,7 +154,7 @@ export class PushNotificationService implements OnModuleInit {
     const result = await this.deviceTokenModel.updateOne(filter, { $set: { isActive: false } });
     // Xử lý chính xác matchedCount === 0 là false (không coi số 0 là falsy rồi fallback về true)
     const modified = typeof result?.matchedCount === 'number' ? result.matchedCount > 0 : Boolean(result);
-    this.logger.log(`Da huy kich hoat token: ${pushToken.substring(0, 20)}...`);
+    this.logger.log(`Da huy kich hoat token: ${pushToken.substring(0, 20)}... (matched=${result?.matchedCount ?? 0})`);
     return modified;
   }
 
@@ -165,6 +166,33 @@ export class PushNotificationService implements OnModuleInit {
       return { sent: 0, failed: 0 };
     }
 
+    return this.dispatchPush(devices, payload);
+  }
+
+  // Gui push khan cap (cuoc goi bao chay) DUNG toi Quan ly cua co so so huu tram ESP32
+  // - WAREHOUSE -> role 'warehouse' (Quan ly Kho Tong)
+  // - BRANCH    -> role 'branch' va branchId === targetId (CHI Quan ly dung chi nhanh do)
+  async sendToFacilityManager(
+    targetType: 'WAREHOUSE' | 'BRANCH' | string,
+    targetId: string,
+    payload: PushPayload,
+  ): Promise<{ sent: number; failed: number }> {
+    const query =
+      targetType === 'BRANCH'
+        ? { role: 'branch', branchId: targetId, isActive: true }
+        : { role: { $in: ['warehouse', 'warehouse_manager'] }, isActive: true };
+
+    const devices = await this.deviceTokenModel.find(query).lean();
+    if (!devices || devices.length === 0) {
+      this.logger.warn(
+        `Khong tim thay thiet bi mobile nao cho quan ly co so ${targetType}:${targetId}`,
+      );
+      return { sent: 0, failed: 0 };
+    }
+
+    this.logger.log(
+      `[IOT-PUSH] Phat canh bao toi ${devices.length} thiet bi quan ly co so ${targetType}:${targetId}`,
+    );
     return this.dispatchPush(devices, payload);
   }
 
@@ -337,6 +365,7 @@ export class PushNotificationService implements OnModuleInit {
   async recordIotAlert(data: {
     deviceId: string;
     stationName: string;
+    targetType?: string;
     targetId: string;
     currentValue: number;
     thresholdValue: number;
@@ -348,6 +377,7 @@ export class PushNotificationService implements OnModuleInit {
         alertCode: code,
         deviceId: data.deviceId,
         stationName: data.stationName,
+        targetType: data.targetType || 'WAREHOUSE',
         targetId: data.targetId,
         currentValue: data.currentValue,
         thresholdValue: data.thresholdValue,
@@ -358,43 +388,6 @@ export class PushNotificationService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`Loi luu iot_alert: ${e?.message}`);
       return null;
-    }
-  }
-
-  /**
-   * Lấy ngưỡng nhiệt độ cảnh báo của trạm cảm biến từ MongoDB.
-   * Sử dụng In-memory cache TTL 30s để không làm chậm luồng telemetry 1s.
-   */
-  async getStationTempThreshold(deviceId: string): Promise<number> {
-    const DEFAULT_THRESHOLD = 40.0;
-    const now = Date.now();
-    const cached = this.thresholdCache.get(deviceId);
-    if (cached && now < cached.expireAt) {
-      return cached.tempMax;
-    }
-
-    try {
-      const station = await this.stationModel
-        .findOne({ deviceId }, { tempMax: 1 })
-        .lean()
-        .exec();
-
-      const threshold =
-        station?.tempMax !== undefined && !isNaN(Number(station.tempMax))
-          ? Number(station.tempMax)
-          : DEFAULT_THRESHOLD;
-
-      this.thresholdCache.set(deviceId, {
-        tempMax: threshold,
-        expireAt: now + 30000, // Cache 30 giây
-      });
-
-      return threshold;
-    } catch (err: any) {
-      this.logger.warn(
-        `Lỗi đọc ngưỡng tempMax từ DB cho trạm ${deviceId}: ${err?.message}`,
-      );
-      return DEFAULT_THRESHOLD;
     }
   }
 }

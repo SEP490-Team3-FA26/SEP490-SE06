@@ -36,4 +36,5 @@ export class DeviceToken extends Document {
 export const DeviceTokenSchema = SchemaFactory.createForClass(DeviceToken);
 
 DeviceTokenSchema.index({ role: 1, isActive: 1 });
+DeviceTokenSchema.index({ role: 1, branchId: 1, isActive: 1 });
 DeviceTokenSchema.index({ userId: 1, role: 1 });

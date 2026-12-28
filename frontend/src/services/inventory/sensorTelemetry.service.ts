@@ -38,22 +38,70 @@ export interface TelemetryRecord {
   status: TelemetryStatus;
 }
 
+export type IotDeviceStatus = 'AWAITING_ENROLL' | 'PENDING_APPROVAL' | 'ACTIVE' | 'REVOKED';
+
+export interface IotOtaTarget {
+  version: string;
+  url: string;
+  sha256: string;
+  signature: string;
+  issuedAt?: string;
+}
+
 export interface SensorStation {
+  _id?: string;
   deviceId: string;
   name: string;
-  targetType: string;
+  targetType: 'WAREHOUSE' | 'BRANCH';
   targetId: string;
+  facilityName?: string;
   tempMin: number;
   tempMax: number;
   humMax: number;
+  fireThreshold?: number;
+  status: IotDeviceStatus;
   isActive: boolean;
+  online?: boolean;
+  fwVersion?: string;
+  configVersion?: number;
+  enrollExpiresAt?: string;
+  pendingFingerprint?: string;
+  pendingCandidateFingerprints?: string[];
+  certSerial?: string;
+  certFingerprint?: string;
+  certExpiresAt?: string;
+  certDaysRemaining?: number | null;
+  certExpiringSoon?: boolean;
+  otaTarget?: IotOtaTarget;
+  provisionedBy?: string;
   lastSeenAt?: string;
   lastMetrics?: TelemetryMetrics;
 }
 
+export interface ProvisionIotDevicePayload {
+  deviceId: string;
+  name: string;
+  targetType: 'WAREHOUSE' | 'BRANCH';
+  targetId: string;
+  facilityName?: string;
+  tempMin?: number;
+  tempMax?: number;
+  humMax?: number;
+  fireThreshold?: number;
+}
+
+export type UpdateIotDevicePayload = Partial<Omit<ProvisionIotDevicePayload, 'deviceId'>>;
+
+export interface DispatchOtaPayload {
+  version: string;
+  url: string;
+  sha256: string;
+  signature: string;
+}
+
 export const sensorTelemetryService = {
   // Lấy chỉ số mới nhất của trạm
-  async getLatest(deviceId?: string): Promise<{ success: boolean; station: SensorStation; data: TelemetryRecord | null }> {
+  async getLatest(deviceId?: string): Promise<{ success: boolean; station: SensorStation | null; data: TelemetryRecord | null }> {
     const res = await api.get(API_ENDPOINTS.SENSORS.LATEST, {
       params: deviceId ? { deviceId } : {},
     });
@@ -85,9 +133,70 @@ export const sensorTelemetryService = {
     return res.data;
   },
 
-  // Lấy danh sách các trạm đo
+  // Lấy danh sách các trạm đo trong phạm vi quyền của người dùng
   async getStations(): Promise<{ success: boolean; data: SensorStation[] }> {
     const res = await api.get(API_ENDPOINTS.SENSORS.STATIONS);
+    return res.data;
+  },
+
+  // =========================================================================
+  // ADMIN IT: QUẢN TRỊ PKI X.509 mTLS & SIGNED OTA CHO ESP32-S3 ĐA CƠ SỞ
+  // =========================================================================
+  async adminListDevices(): Promise<{ success: boolean; data: SensorStation[] }> {
+    const res = await api.get(API_ENDPOINTS.SENSORS.ADMIN_DEVICES);
+    return res.data;
+  },
+
+  async adminProvisionDevice(
+    payload: ProvisionIotDevicePayload,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICES, payload);
+    return res.data;
+  },
+
+  async adminUpdateDevice(
+    deviceId: string,
+    payload: UpdateIotDevicePayload,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.patch(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_DETAIL(deviceId), payload);
+    return res.data;
+  },
+
+  async adminApproveEnroll(
+    deviceId: string,
+    fingerprint?: string,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(
+      API_ENDPOINTS.SENSORS.ADMIN_DEVICE_APPROVE_ENROLL(deviceId),
+      fingerprint ? { fingerprint } : {},
+    );
+    return res.data;
+  },
+
+  async adminReopenEnroll(
+    deviceId: string,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_REOPEN_ENROLL(deviceId));
+    return res.data;
+  },
+
+  async adminRevokeDevice(
+    deviceId: string,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_REVOKE(deviceId));
+    return res.data;
+  },
+
+  async adminDispatchOta(
+    deviceId: string,
+    payload: DispatchOtaPayload,
+  ): Promise<{ success: boolean; message: string; data: SensorStation }> {
+    const res = await api.post(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_OTA(deviceId), payload);
+    return res.data;
+  },
+
+  async adminDeleteDevice(deviceId: string): Promise<{ success: boolean; message: string }> {
+    const res = await api.delete(API_ENDPOINTS.SENSORS.ADMIN_DEVICE_DETAIL(deviceId));
     return res.data;
   },
 };

@@ -43,11 +43,13 @@ export class AuditLogInterceptor implements NestInterceptor {
     const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
     const recordRead = options?.recordRead === true;
 
-    // Skip audit logging for high-frequency IoT telemetry and health checks
+    // Bỏ qua log tần suất cao cho luồng ingest telemetry 1Hz & CSR enrollment retry từ thiết bị (chưa auth),
+    // VẪN ghi đầy đủ AuditLog cho toàn bộ API quản trị /api/sensor/admin/*
+    const cleanPath = String(url || '').split('?')[0];
     const isHighFrequencyEndpoint =
-      url.includes('/api/sensor') ||
-      url.includes('/health') ||
-      url.includes('/metrics');
+      (method === 'POST' && /^\/api\/sensors?(?:\/enroll\/request)?$/i.test(cleanPath)) ||
+      cleanPath.includes('/health') ||
+      cleanPath.includes('/metrics');
 
     if (isHighFrequencyEndpoint) {
       return next.handle();
@@ -228,7 +230,7 @@ export class AuditLogInterceptor implements NestInterceptor {
     }
     const diff = {};
     const allKeys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    const skipKeys = new Set(['password', 'passwordHash', 'token', 'apiKey', 'otp', 'updatedAt', 'createdAt', '__v']);
+    const skipKeys = new Set(['password', 'passwordHash', 'token', 'apiKey', 'deviceSecret', 'secretEncrypted', 'otp', 'updatedAt', 'createdAt', '__v']);
 
     for (const key of allKeys) {
       if (skipKeys.has(key)) continue;

@@ -2,9 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { TelemetryService } from '../../../apps/inventory-service/src/telemetry/telemetry.service';
 import { SensorTelemetry } from '../../../apps/inventory-service/src/telemetry/schemas/sensor-telemetry.schema';
-import { SensorStation } from '../../../apps/inventory-service/src/telemetry/schemas/sensor-station.schema';
 
-describe('TelemetryService', () => {
+describe('TelemetryService (Single Source of Truth Time-Series Storage)', () => {
   let service: TelemetryService;
 
   const mockTelemetryModel: any = {
@@ -13,13 +12,6 @@ describe('TelemetryService', () => {
     find: jest.fn(),
     create: jest.fn(),
     insertMany: jest.fn(),
-  };
-
-  const mockStationModel: any = {
-    syncIndexes: jest.fn().mockResolvedValue(true),
-    findOne: jest.fn(),
-    create: jest.fn(),
-    updateOne: jest.fn().mockReturnValue({ catch: jest.fn() }),
   };
 
   beforeEach(async () => {
@@ -32,10 +24,6 @@ describe('TelemetryService', () => {
           provide: getModelToken(SensorTelemetry.name),
           useValue: mockTelemetryModel,
         },
-        {
-          provide: getModelToken(SensorStation.name),
-          useValue: mockStationModel,
-        },
       ],
     }).compile();
 
@@ -46,9 +34,8 @@ describe('TelemetryService', () => {
     expect(service).toBeDefined();
   });
 
-  describe('getHistory', () => {
-    it('should query MongoDB with limit and preserve alert records during downsampling', async () => {
-      // Giả lập 600 bản ghi, trong đó bản ghi thứ 15 có alert: true
+  describe('getHistory & getLatest', () => {
+    it('should query MongoDB with limit and preserve alert records during downsampling when trustedByGateway=true', async () => {
       const fakeRecords = Array.from({ length: 600 }, (_, i) => ({
         timestamp: 1700000000 + i,
         seq: i,
@@ -65,19 +52,14 @@ describe('TelemetryService', () => {
       };
 
       mockTelemetryModel.find.mockReturnValue(mockQueryChain);
-      mockStationModel.findOne.mockReturnValue({
-        sort: jest.fn().mockReturnThis(),
-        lean: jest.fn().mockResolvedValue({ deviceId: 'ESP32S3_TEST123456' }),
-      });
 
-      const res = await service.getHistory('ESP32S3_TEST123456', '24h');
+      const res = await service.getHistory('ESP32S3_TEST123456', '24h', undefined, undefined, true);
 
       expect(res.success).toBe(true);
       expect(mockTelemetryModel.find).toHaveBeenCalled();
       expect(mockQueryChain.limit).toHaveBeenCalledWith(3000);
 
-      // Downsampling phải luôn bảo tồn bản ghi có alert = true
-      const alertFound = res.records.some((r) => r.status?.alert === true);
+      const alertFound = (res.records || []).some((r: any) => r.status?.alert === true);
       expect(alertFound).toBe(true);
     });
 
@@ -91,26 +73,76 @@ describe('TelemetryService', () => {
       mockTelemetryModel.find.mockReturnValue(mockQueryChain);
 
       const toSec = 1700000000;
-      const fromSec = toSec - 30 * 86400; // 30 ngày
+      const fromSec = toSec - 30 * 86400;
 
-      const res = await service.getHistory('ESP32S3_TEST', undefined, fromSec, toSec);
+      const res: any = await service.getHistory('ESP32S3_TEST', undefined, fromSec, toSec, true);
 
       expect(res.success).toBe(true);
-      // from phải bị cắt ngắn về tối đa 7 ngày trước to
       expect(res.to - res.from).toBeLessThanOrEqual(7 * 86400);
+    });
+
+    it('should fail-closed (forbidden) when trustedByGateway is missing or deviceId is empty', async () => {
+      const resNoTrust: any = await service.getHistory('ESP32S3_TEST', '1h');
+      expect(resNoTrust.success).toBe(false);
+      expect(resNoTrust.forbidden).toBe(true);
+
+      const resNoDevice: any = await service.getLatest('', true);
+      expect(resNoDevice.success).toBe(false);
+      expect(resNoDevice.forbidden).toBe(true);
     });
   });
 
   describe('handleIngestEvent', () => {
-    it('should ignore payload if deviceId is invalid or excessively long', async () => {
+    it('should persist telemetry directly using verified stationMeta from Gateway (zero split-brain)', async () => {
       await service.handleIngestEvent({
-        deviceId: 'A'.repeat(50), // Quá 40 ký tự
+        deviceId: 'ESP32S3_BRANCH_01',
         isBatch: false,
-        record: { timestamp: 1700000000 },
+        record: {
+          timestamp: 1766764800,
+          seq: 1,
+          metrics: { temperature: 32.5, humidity: 60 },
+        },
+        stationMeta: {
+          targetType: 'BRANCH',
+          targetId: 'BR-001',
+          tempMin: 15,
+          tempMax: 30,
+          humMax: 70,
+          fireThreshold: 50,
+        },
         receivedAt: new Date().toISOString(),
       });
 
-      expect(mockStationModel.findOne).not.toHaveBeenCalled();
+      expect(mockTelemetryModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deviceId: 'ESP32S3_BRANCH_01',
+          targetType: 'BRANCH',
+          targetId: 'BR-001',
+          status: expect.objectContaining({ alert: true }),
+        }),
+      );
+    });
+
+    it('should ignore payload if deviceId is invalid or excessively long', async () => {
+      await service.handleIngestEvent({
+        deviceId: 'A'.repeat(50),
+        isBatch: false,
+        record: { timestamp: 1700000000 },
+        stationMeta: { targetType: 'WAREHOUSE', targetId: 'CENTRAL_WH' },
+        receivedAt: new Date().toISOString(),
+      });
+
+      expect(mockTelemetryModel.create).not.toHaveBeenCalled();
+    });
+
+    it('should drop telemetry missing verified stationMeta (fail-closed)', async () => {
+      await service.handleIngestEvent({
+        deviceId: 'ROGUE_ESP32_999',
+        isBatch: false,
+        record: { timestamp: 1700000000, metrics: { temperature: 65, humidity: 50 } },
+        receivedAt: new Date().toISOString(),
+      });
+
       expect(mockTelemetryModel.create).not.toHaveBeenCalled();
     });
   });

@@ -2,643 +2,415 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Delete,
   Body,
-  Headers,
   Query,
+  Param,
   Inject,
   OnModuleInit,
-  HttpStatus,
-  Logger,
   Req,
-  Res,
   UseGuards,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Optional,
 } from '@nestjs/common';
-import { HttpAdapterHost } from '@nestjs/core';
-import { Request, Response } from 'express';
-import * as readline from 'readline';
-import * as crypto from 'crypto';
-import { Socket } from 'net';
 import { ClientKafka } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { sendKafkaMessage, subscribeToKafkaTopics } from '../../../utils/kafka/kafka.helper';
-import { AppWebsocketGateway } from '../../../modules/websocket/websocket.gateway';
-import { SensorIngestDto } from '../../../dto/warehouse/sensor-telemetry.dto';
-import { PushNotificationService } from '../../../modules/notification/push-notification.service';
-import { NotificationService } from '../../../modules/notification/notification.service';
+import {
+  ApproveEnrollDto,
+  EnrollRequestDto,
+  ProvisionIotDeviceDto,
+  TriggerOtaDto,
+  UpdateIotDeviceDto,
+} from '../../../dto/warehouse/sensor-telemetry.dto';
+import { IotDeviceService } from '../../../modules/notification/iot-device.service';
+import { RedisService } from '../../../modules/redis/redis.service';
 import { JwtAuthGuard } from '../../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../core/guards/roles.guard';
 import { Roles } from '../../../core/decorators/roles.decorator';
 
+const ENROLL_STATUS_IP_RATE_LIMIT_MAX = 30; // Tối đa 30 request / 60s mỗi IP cho poll status (5s/lần)
+const ENROLL_REQ_IP_RATE_LIMIT_MAX = 3; // Tối đa 3 lần gửi CSR / 60s mỗi IP (chống 1 IP spam lấp slot CSR)
+const ENROLL_DEVICE_RATE_LIMIT_MAX = 6; // Tối đa 6 lần gửi CSR / 60s cho mỗi deviceId
+const ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX = 30; // Tối đa 30 lần poll status / 60s mỗi deviceId
+const ENROLL_RATE_LIMIT_WINDOW_SEC = 60;
+const MAX_LOCAL_RATE_ENTRIES = 1000;
+
+// Lua script nguyên tử INCR + EXPIRE (tránh lỗi mạng giữa 2 lệnh làm khóa bị kẹt vĩnh viễn không có TTL)
+const ATOMIC_RATE_LIMIT_LUA = `
+local c = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if c == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return c
+`;
+
 @ApiTags('IoT Telemetry Sensor')
 @Controller(['api/sensor', 'api/sensors'])
 export class SensorController implements OnModuleInit {
-  private readonly logger = new Logger(SensorController.name);
-
-  // Bộ đệm đếm số mẫu vi phạm liên tiếp nhằm debounce cảnh báo
-  private readonly consecutiveViolations = new Map<string, number>();
-
-  // Cooldown tối thiểu 30s giữa các lần bắn push notification
-  private readonly lastPushTimeMap = new Map<string, number>();
-  private upgradeHookAttached = false;
+  private readonly localRateLimiter = new Map<string, { count: number; resetAt: number }>();
 
   constructor(
     @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientKafka,
-    private readonly wsGateway: AppWebsocketGateway,
-    private readonly pushService: PushNotificationService,
-    private readonly notificationService: NotificationService,
-    private readonly httpAdapterHost: HttpAdapterHost,
+    private readonly iotDeviceService: IotDeviceService,
+    @Optional() private readonly redisService?: RedisService,
   ) {}
 
   async onModuleInit() {
     await subscribeToKafkaTopics(this.inventoryClient, [
       'inventory.sensor.get_latest',
       'inventory.sensor.get_history',
-      'inventory.sensor.get_stations',
     ]);
-
-    // Trì hoãn 1s để HTTP server và Socket.IO khởi tạo hoàn tất trước khi bọc listener
-    setTimeout(() => this.attachRawWebSocketTunnel(), 1000);
   }
 
-  // =========================================================================
-  // ĐƯỜNG ỐNG WEBSOCKET TUNNEL (1 REQUEST DUY NHẤT SUỐT CẢ NGÀY CHO ESP32-S3)
-  // =========================================================================
-  private attachRawWebSocketTunnel() {
-    if (this.upgradeHookAttached) return;
-    const httpServer = this.httpAdapterHost?.httpAdapter?.getHttpServer();
-    if (!httpServer) return;
-
-    this.upgradeHookAttached = true;
-    const existingListeners = httpServer.listeners('upgrade');
-    httpServer.removeAllListeners('upgrade');
-
-    httpServer.on('upgrade', (req: any, socket: Socket, head: Buffer) => {
-      const url = String(req.url || '');
-      if (url.startsWith('/api/sensor')) {
-        this.handleEsp32WebSocketUpgrade(req, socket, head);
-      } else {
-        for (const listener of existingListeners) {
-          listener.call(httpServer, req, socket, head);
+  private async enforceRateBucket(key: string, maxRequests: number): Promise<void> {
+    const redisClient = this.redisService?.getClient?.();
+    if (redisClient && redisClient.status === 'ready') {
+      try {
+        let count: number;
+        if (typeof (redisClient as any).eval === 'function') {
+          count = Number(
+            await (redisClient as any).eval(
+              ATOMIC_RATE_LIMIT_LUA,
+              1,
+              key,
+              String(ENROLL_RATE_LIMIT_WINDOW_SEC),
+            ),
+          );
+        } else {
+          count = await redisClient.incr(key);
+          if (count === 1) {
+            await redisClient.expire(key, ENROLL_RATE_LIMIT_WINDOW_SEC);
+          }
         }
-      }
-    });
-
-    this.logger.log('[WS-Tunnel] Da kich hoat cong WebSocket 1-Request tai /api/sensor cho ESP32-S3');
-  }
-
-  private sendWsTextFrame(socket: Socket, text: string) {
-    if (socket.destroyed || !socket.writable) return;
-    const payload = Buffer.from(text, 'utf8');
-    const len = payload.length;
-    let header: Buffer;
-
-    if (len < 126) {
-      header = Buffer.from([0x81, len]);
-    } else if (len < 65536) {
-      header = Buffer.alloc(4);
-      header[0] = 0x81;
-      header[1] = 126;
-      header.writeUInt16BE(len, 2);
-    } else {
-      return;
-    }
-    socket.write(Buffer.concat([header, payload]));
-  }
-
-  private handleEsp32WebSocketUpgrade(req: any, socket: Socket, head: Buffer) {
-    // Xác thực X-Device-Key cho kết nối WebSocket ESP32 (fail-closed ở production)
-    const configuredSensorKey = process.env.SENSOR_INGEST_KEY?.trim();
-    if (!configuredSensorKey && process.env.NODE_ENV === 'production') {
-      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    if (configuredSensorKey) {
-      const providedKey = String(req.headers?.['x-device-key'] || '').trim();
-      const expectedBuf = Buffer.from(configuredSensorKey, 'utf8');
-      const providedBuf = Buffer.from(providedKey, 'utf8');
-      const isValidKey =
-        providedBuf.length === expectedBuf.length &&
-        crypto.timingSafeEqual(expectedBuf, providedBuf);
-      if (!isValidKey) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-        socket.destroy();
+        if (count > maxRequests) {
+          throw new HttpException(
+            'Quá nhiều yêu cầu đăng ký thiết bị, vui lòng thử lại sau ít phút',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
         return;
+      } catch (err) {
+        if (err instanceof HttpException) throw err;
       }
     }
 
-    const rawDeviceId = req.headers['x-device-id'] as string;
-    const deviceId = rawDeviceId ? String(rawDeviceId).trim() : '';
-    const DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
+    const now = Date.now();
+    if (this.localRateLimiter.size >= MAX_LOCAL_RATE_ENTRIES) {
+      for (const [k, entry] of this.localRateLimiter.entries()) {
+        if (now >= entry.resetAt) this.localRateLimiter.delete(k);
+      }
+      while (this.localRateLimiter.size >= MAX_LOCAL_RATE_ENTRIES) {
+        const oldest = this.localRateLimiter.keys().next().value;
+        if (!oldest) break;
+        this.localRateLimiter.delete(oldest);
+      }
+    }
 
-    if (!deviceId || !DEVICE_ID_REGEX.test(deviceId)) {
-      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-      socket.destroy();
+    const entry = this.localRateLimiter.get(key);
+    if (!entry || now >= entry.resetAt) {
+      this.localRateLimiter.set(key, {
+        count: 1,
+        resetAt: now + ENROLL_RATE_LIMIT_WINDOW_SEC * 1000,
+      });
       return;
     }
 
-    const wsKey = req.headers['sec-websocket-key'];
-    if (!wsKey) {
-      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      throw new HttpException(
+        'Quá nhiều yêu cầu đăng ký thiết bị, vui lòng thử lại sau ít phút',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
+  }
 
-    const acceptKey = crypto
-      .createHash('sha1')
-      .update(wsKey + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
-      .digest('base64');
+  private async enforceEnrollRateLimit(
+    req: any,
+    bucket: string,
+    deviceId?: string,
+    deviceMax: number = ENROLL_DEVICE_RATE_LIMIT_MAX,
+    ipMax: number = ENROLL_STATUS_IP_RATE_LIMIT_MAX,
+  ): Promise<string> {
+    // Chỉ tin cậy req.ip (đã chuẩn hóa qua Express trust proxy = 1) hoặc socket.remoteAddress; không đọc thô header x-forwarded-for client gửi lên
+    const ip = String(req?.ip || req?.socket?.remoteAddress || 'unknown').trim() || 'unknown';
+    await this.enforceRateBucket(`iot:rl:${bucket}:${ip}`, ipMax);
 
-    socket.setNoDelay(true);
-    socket.setKeepAlive(true, 15000);
+    if (deviceId) {
+      const cleanDev = String(deviceId).trim();
+      if (cleanDev) {
+        await this.enforceRateBucket(`iot:rl:${bucket}:dev:${cleanDev}`, deviceMax);
+      }
+    }
+    return ip;
+  }
 
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        `Sec-WebSocket-Accept: ${acceptKey}\r\n\r\n`,
+  // =========================================================================
+  // API ĐĂNG KÝ CHỨNG CHỈ X.509 CÔNG KHAI CHO ESP32-S3 (CHỈ MỞ TRONG CỬA SỔ 15 PHÚT)
+  // =========================================================================
+  @Post('enroll/request')
+  @ApiOperation({ summary: '[ESP32-S3] Gửi PKCS#10 CSR PEM để xin cấp chứng chỉ X.509 mTLS' })
+  async requestEnroll(@Body() dto: EnrollRequestDto, @Req() req: any) {
+    const clientIp = await this.enforceEnrollRateLimit(
+      req,
+      'enroll_req',
+      dto.deviceId,
+      ENROLL_DEVICE_RATE_LIMIT_MAX,
+      ENROLL_REQ_IP_RATE_LIMIT_MAX,
     );
-
-    this.logger.log(`[WS-Tunnel] Tram ${deviceId} da mo luong 1-Request WebSocket thanh cong`);
-
-    let rxBuffer = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
-
-    socket.on('data', async (chunk: Buffer) => {
-      rxBuffer = Buffer.concat([rxBuffer, chunk]);
-
-      // Gioi han bo dem toi da 1MB de chong flood/DoS
-      if (rxBuffer.length > 1024 * 1024) {
-        socket.destroy();
-        return;
-      }
-
-      while (rxBuffer.length >= 2) {
-        const opcode = rxBuffer[0] & 0x0f;
-        const isMasked = (rxBuffer[1] & 0x80) !== 0;
-        let payloadLen = rxBuffer[1] & 0x7f;
-        let offset = 2;
-
-        if (payloadLen === 126) {
-          if (rxBuffer.length < 4) return;
-          payloadLen = rxBuffer.readUInt16BE(2);
-          offset = 4;
-        } else if (payloadLen === 127) {
-          if (rxBuffer.length < 10) return;
-          payloadLen = Number(rxBuffer.readBigUInt64BE(2));
-          offset = 10;
-        }
-
-        const maskOffset = offset;
-        if (isMasked) offset += 4;
-
-        if (rxBuffer.length < offset + payloadLen) {
-          return;
-        }
-
-        const payloadBuf = Buffer.from(rxBuffer.subarray(offset, offset + payloadLen));
-        if (isMasked) {
-          const mask = rxBuffer.subarray(maskOffset, maskOffset + 4);
-          for (let i = 0; i < payloadLen; i++) {
-            payloadBuf[i] ^= mask[i & 3];
-          }
-        }
-
-        rxBuffer = rxBuffer.subarray(offset + payloadLen);
-
-        if (opcode === 0x08) {
-          socket.end();
-          return;
-        } else if (opcode === 0x09) {
-          if (!socket.destroyed && socket.writable) {
-            socket.write(Buffer.from([0x8a, 0x00]));
-          }
-          continue;
-        } else if (opcode === 0x01 || opcode === 0x02) {
-          const jsonStr = payloadBuf.toString('utf8').trim();
-          if (!jsonStr) continue;
-
-          try {
-            const item = JSON.parse(jsonStr);
-            if (item.batch === true && Array.isArray(item.records)) {
-              const ack = await this.processBatchRecords(deviceId, item.records);
-              this.sendWsTextFrame(socket, JSON.stringify(ack) + '\n');
-            } else {
-              const ack = await this.processSingleRecord(deviceId, item);
-              this.sendWsTextFrame(socket, JSON.stringify(ack) + '\n');
-            }
-          } catch (err: any) {
-            this.sendWsTextFrame(
-              socket,
-              JSON.stringify({ status: 'client_error', message: err?.message }) + '\n',
-            );
-          }
-        }
-      }
-    });
-
-    socket.on('close', () => {
-      this.logger.log(`[WS-Tunnel] Tram ${deviceId} da dong ket noi WebSocket`);
-    });
-
-    socket.on('error', (err: any) => {
-      this.logger.warn(`[WS-Tunnel] Loi socket tu tram ${deviceId}: ${err?.message}`);
-    });
+    return await this.iotDeviceService.submitEnrollCsr(
+      dto.deviceId,
+      dto.csrPem,
+      dto.fwVersion,
+      clientIp,
+    );
   }
 
-  // =========================================================================
-  // LOGIC ĐÁNH GIÁ CẢNH BÁO NHIỆT ĐỘ (HỎA HOẠN / QUÁ NHIỆT GSP)
-  // =========================================================================
-  private async evaluateTemperatureAlerts(deviceId: string, temp: number): Promise<void> {
-    if (this.lastPushTimeMap.size > 100) this.lastPushTimeMap.clear();
-    if (this.consecutiveViolations.size > 100) this.consecutiveViolations.clear();
-
-    const threshold = await this.pushService.getStationTempThreshold(deviceId);
-    const isFireEmergency = temp >= 60.0;
-    const isOverTemp = temp > threshold;
-
-    if (isFireEmergency) {
-      const nowMs = Date.now();
-      const lastPush = this.lastPushTimeMap.get(deviceId) || 0;
-      const isCooldownElapsed = nowMs - lastPush >= 30 * 1000;
-
-      if (isCooldownElapsed) {
-        this.lastPushTimeMap.set(deviceId, nowMs);
-        this.logger.error(
-          `[IOT FIRE EMERGENCY] Nhiet do kho ${temp}C vuot nguong hoa hoan (>= 60C) -> Ban chuong bao dong khan cap`,
-        );
-
-        this.pushService
-          .sendToRole('warehouse', {
-            title: 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG',
-            body: `NGUY CẤP: Nhiệt độ kho ${temp}°C đã vượt ngưỡng hỏa hoạn (>= 60°C)! Sơ tán và kiểm tra ngay lập tức!`,
-            channelId: 'fire_emergency_ring_v8',
-            sound: 'content://settings/system/ringtone',
-            severity: 'EMERGENCY',
-            data: {
-              type: 'FIRE_EMERGENCY',
-              deviceId,
-              temp: String(temp),
-              threshold: '60',
-            },
-          })
-          .catch((e) => this.logger.error(`Loi gui push fire emergency: ${e?.message}`));
-
-        this.notificationService
-          .create({
-            type: 'IOT_TEMPERATURE_ALERT',
-            targetRooms: ['warehouse', 'admin'],
-            message: `NGUY CẤP: Phát hiện hỏa hoạn tại Kho Tổng! Nhiệt độ ${temp}°C vượt ngưỡng 60°C.`,
-          })
-          .catch((e) => this.logger.warn(`Loi luu notification DB: ${e?.message}`));
-
-        this.pushService
-          .recordIotAlert({
-            deviceId,
-            stationName: 'Trạm Quan Trắc Kho Tổng GSP',
-            targetId: 'CENTRAL_WH',
-            currentValue: temp,
-            thresholdValue: 60,
-            severity: 'EMERGENCY',
-          })
-          .catch((e) => this.logger.warn(`Loi luu iot_alert DB: ${e?.message}`));
-      }
-    } else if (isOverTemp) {
-      const count = (this.consecutiveViolations.get(deviceId) || 0) + 1;
-      this.consecutiveViolations.set(deviceId, count);
-
-      const isDebounced = count >= 3;
-      const nowMs = Date.now();
-      const lastPush = this.lastPushTimeMap.get(deviceId) || 0;
-      const isCooldownElapsed = nowMs - lastPush >= 30 * 1000;
-
-      if (isDebounced && isCooldownElapsed) {
-        this.lastPushTimeMap.set(deviceId, nowMs);
-        this.logger.warn(
-          `[IOT PUSH TRIGGERED] Nhiet do kho ${temp}C vuot nguong ${threshold}C lien tuc ${count}s -> Ban push alert`,
-        );
-
-        this.pushService
-          .sendToRole('warehouse', {
-            title: 'CẢNH BÁO QUÁ NHIỆT KHO TỔNG',
-            body: `Nhiệt độ hiện tại ${temp}°C đã vượt ngưỡng ${threshold}°C! Vui lòng kiểm tra kho ngay lập tức.`,
-            channelId: 'iot_temperature_critical',
-            sound: 'default',
-            severity: 'WARNING',
-            data: {
-              type: 'IOT_TEMPERATURE_ALERT',
-              deviceId,
-              temp: String(temp),
-              threshold: String(threshold),
-            },
-          })
-          .catch((e) => this.logger.error(`Loi gui push alert: ${e?.message}`));
-
-        this.notificationService
-          .create({
-            type: 'IOT_TEMPERATURE_ALERT',
-            targetRooms: ['warehouse', 'admin'],
-            message: `Nhiệt độ Kho Tổng ${temp}°C đã vượt ngưỡng an toàn ${threshold}°C!`,
-          })
-          .catch((e) => this.logger.warn(`Loi luu notification DB: ${e?.message}`));
-
-        this.pushService
-          .recordIotAlert({
-            deviceId,
-            stationName: 'Trạm Quan Trắc Kho Tổng GSP',
-            targetId: 'CENTRAL_WH',
-            currentValue: temp,
-            thresholdValue: threshold,
-            severity: temp > threshold + 3.0 ? 'CRITICAL' : 'WARNING',
-          })
-          .catch((e) => this.logger.warn(`Loi luu iot_alert DB: ${e?.message}`));
-      }
-    } else {
-      this.consecutiveViolations.set(deviceId, 0);
-    }
-  }
-
-  // =========================================================================
-  // XỬ LÝ MỘT BẢN GHI TELEMETRY ĐƠN LẺ
-  // =========================================================================
-  private async processSingleRecord(deviceId: string, raw: any) {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const normalizedRecord = {
-      timestamp: raw.timestamp && raw.timestamp > 1700000000 ? raw.timestamp : nowSec,
-      seq: raw.seq || 0,
-      metrics: raw.metrics || {},
-      diagnostics: raw.diagnostics || {},
-      status: raw.status || { alert: false, sensor_valid: true },
-    };
-
-    const kafkaPayload = {
-      deviceId,
-      isBatch: false,
-      record: normalizedRecord,
-      receivedAt: new Date().toISOString(),
-    };
-
-    if (this.wsGateway?.server) {
-      this.wsGateway.server.emit('sensor:telemetry', {
-        deviceId,
-        ...normalizedRecord,
-      });
-
-      if (normalizedRecord.status?.alert) {
-        this.wsGateway.server.to('warehouse').emit('sensor:alert', {
-          deviceId,
-          title: 'CẢNH BÁO NHIỆT ĐỘ / ĐỘ ẨM KHO TỔNG',
-          metrics: normalizedRecord.metrics,
-          timestamp: normalizedRecord.timestamp,
-        });
-      }
-    }
-
-    const temp = Number(normalizedRecord.metrics?.temperature ?? 0);
-    await this.evaluateTemperatureAlerts(deviceId, temp);
-
-    this.inventoryClient.emit('sensor.telemetry.ingest', JSON.stringify(kafkaPayload));
-
-    return {
-      status: 'ok',
-      seq: normalizedRecord.seq,
-      server_time: nowSec,
-    };
-  }
-
-  // =========================================================================
-  // XỬ LÝ MỘT TẬP BẢN GHI TELEMETRY BATCH (FLASH RECOVERY)
-  // =========================================================================
-  private async processBatchRecords(deviceId: string, rawRecords: any[]) {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const normalizedRecords = rawRecords.map((r) => ({
-      timestamp: r.timestamp && r.timestamp > 1700000000 ? r.timestamp : nowSec,
-      seq: r.seq || 0,
-      metrics: r.metrics || {},
-      diagnostics: r.diagnostics || {},
-      status: r.status || { alert: false, sensor_valid: true },
-    }));
-
-    const kafkaPayload = {
-      deviceId,
-      isBatch: true,
-      records: normalizedRecords,
-      receivedAt: new Date().toISOString(),
-    };
-
-    this.logger.log(`[Batch-Ingest] Received ${normalizedRecords.length} records from ${deviceId}`);
-
-    if (normalizedRecords.length > 0 && this.wsGateway?.server) {
-      const latest = normalizedRecords[normalizedRecords.length - 1];
-      this.wsGateway.server.emit('sensor:telemetry', {
-        deviceId,
-        ...latest,
-      });
-      const temp = Number(latest.metrics?.temperature ?? 0);
-      await this.evaluateTemperatureAlerts(deviceId, temp);
-    }
-
-    this.inventoryClient.emit('sensor.telemetry.ingest', JSON.stringify(kafkaPayload));
-
-    return {
-      status: 'ok',
-      batch: true,
-      received_count: normalizedRecords.length,
-      server_time: nowSec,
-    };
-  }
-
-  // =========================================================================
-  // TIẾP NHẬN TELEMETRY TỪ ESP32-S3 (HỖ TRỢ PERSISTENT STREAM, REALTIME & BATCH)
-  // =========================================================================
-  @Post()
-  @ApiOperation({ summary: 'Tiếp nhận telemetry từ trạm cảm biến ESP32-S3' })
-  async ingestTelemetry(
-    @Req() req: Request,
-    @Res() res: Response,
-    @Headers('x-device-id') headerDeviceId?: string,
-    @Headers('x-batch-mode') headerBatchMode?: string,
-    @Headers('x-stream-mode') headerStreamMode?: string,
-    @Body() dto?: SensorIngestDto,
+  @Get('enroll/status')
+  @ApiOperation({ summary: '[ESP32-S3] Kiểm tra trạng thái duyệt CSR và nhận chứng chỉ X.509' })
+  async getEnrollStatus(
+    @Query('deviceId') deviceId: string,
+    @Query('fingerprint') fingerprint: string,
+    @Req() req: any,
   ) {
-    const rawDeviceId = headerDeviceId || dto?.device_id || (req.headers['x-device-id'] as string);
-    const deviceId = rawDeviceId ? String(rawDeviceId).trim() : '';
-
-    // Nếu đã cấu hình SENSOR_INGEST_KEY (hoặc ở production) thì bắt buộc thiết bị gửi đúng header x-device-key (so sánh hằng thời gian)
-    const configuredSensorKey = process.env.SENSOR_INGEST_KEY?.trim();
-    if (!configuredSensorKey && process.env.NODE_ENV === 'production') {
-      return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
-        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
-        message: 'Sensor ingest disabled: SENSOR_INGEST_KEY is not configured',
-      });
-    }
-    if (configuredSensorKey) {
-      const providedKey = String(req.headers?.['x-device-key'] || '').trim();
-      const expectedBuf = Buffer.from(configuredSensorKey, 'utf8');
-      const providedBuf = Buffer.from(providedKey, 'utf8');
-      const isValidKey =
-        providedBuf.length === expectedBuf.length &&
-        crypto.timingSafeEqual(expectedBuf, providedBuf);
-      if (!isValidKey) {
-        return res.status(HttpStatus.UNAUTHORIZED).json({
-          statusCode: HttpStatus.UNAUTHORIZED,
-          message: 'Invalid or missing X-Device-Key for sensor telemetry ingestion',
-        });
-      }
-    }
-
-    const DEVICE_ID_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
-    if (!deviceId || !DEVICE_ID_REGEX.test(deviceId)) {
-      return res.status(HttpStatus.BAD_REQUEST).json({
-        statusCode: HttpStatus.BAD_REQUEST,
-        message: 'Missing or invalid device identifier (X-Device-ID or device_id)',
-      });
-    }
-
-    const isStreamMode =
-      headerStreamMode === 'true' ||
-      req.headers['x-stream-mode'] === 'true' ||
-      String(req.headers['content-type'] || '').includes('x-ndjson');
-
-    // 1. Chế độ persistent stream (Transfer-Encoding: chunked)
-    if (isStreamMode) {
-      req.setTimeout(0);
-      res.setTimeout(0);
-      req.socket?.setKeepAlive(true);
-
-      res.status(HttpStatus.OK);
-      res.setHeader('Content-Type', 'application/x-ndjson');
-      res.setHeader('Transfer-Encoding', 'chunked');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof res.flushHeaders === 'function') {
-        res.flushHeaders();
-      }
-
-      this.logger.log(`[Stream-Ingest] Device ${deviceId} connected to persistent HTTP NDJSON stream`);
-
-      const rl = readline.createInterface({
-        input: req,
-        crlfDelay: Infinity,
-      });
-
-      const safeWriteStream = (data: string): boolean => {
-        if (!res.writableEnded && !res.destroyed && res.writable) {
-          try {
-            res.write(data);
-            return true;
-          } catch (e: any) {
-            this.logger.warn(`[Stream-Ingest] Write error to ${deviceId}: ${e?.message}`);
-            return false;
-          }
-        }
-        return false;
-      };
-
-      rl.on('line', async (line: string) => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        if (res.writableEnded || res.destroyed) {
-          rl.close();
-          return;
-        }
-        try {
-          const item = JSON.parse(trimmed);
-          let ack: any;
-          if (item.batch === true && Array.isArray(item.records)) {
-            ack = await this.processBatchRecords(deviceId, item.records);
-          } else {
-            ack = await this.processSingleRecord(deviceId, item);
-          }
-          safeWriteStream(JSON.stringify(ack) + '\n');
-        } catch (err: any) {
-          this.logger.error(`[Stream-Ingest] Parse error from ${deviceId}: ${err.message}`);
-          safeWriteStream(JSON.stringify({ status: 'error', message: err.message }) + '\n');
-        }
-      });
-
-      const cleanupStream = () => {
-        rl.close();
-      };
-
-      req.on('close', () => {
-        this.logger.log(`[Stream-Ingest] Device ${deviceId} request closed`);
-        cleanupStream();
-      });
-
-      res.on('close', () => {
-        this.logger.log(`[Stream-Ingest] Device ${deviceId} response closed`);
-        cleanupStream();
-      });
-
-      req.on('error', (err: any) => {
-        this.logger.error(`[Stream-Ingest] Request error from ${deviceId}: ${err?.message}`);
-        cleanupStream();
-      });
-
-      res.on('error', (err: any) => {
-        this.logger.error(`[Stream-Ingest] Response error from ${deviceId}: ${err?.message}`);
-        cleanupStream();
-      });
-
-      return;
-    }
-
-    // 2. Chế độ HTTP POST thường hoặc batch ingestion
-    const isBatch = dto?.batch === true || headerBatchMode === 'true' || req.headers['x-batch-mode'] === 'true';
-
-    if (isBatch) {
-      const result = await this.processBatchRecords(deviceId, dto?.records || []);
-      return res.status(HttpStatus.OK).json(result);
-    } else {
-      const result = await this.processSingleRecord(deviceId, dto || {});
-      return res.status(HttpStatus.OK).json({
-        ...result,
-        batch: false,
-        received_count: 1,
-      });
-    }
+    await this.enforceEnrollRateLimit(
+      req,
+      'enroll_status',
+      deviceId,
+      ENROLL_STATUS_DEVICE_RATE_LIMIT_MAX,
+      ENROLL_STATUS_IP_RATE_LIMIT_MAX,
+    );
+    return await this.iotDeviceService.getEnrollStatus(deviceId, fingerprint);
   }
 
   // =========================================================================
-  // API TRUY VẤN DÀNH CHO DASHBOARD FRONTEND (YÊU CẦU ĐĂNG NHẬP RBAC)
+  // API QUẢN TRỊ PKI & CẤP PHÁT THIẾT BỊ ESP32 DÀNH RIÊNG CHO ADMIN IT
   // =========================================================================
+  @Get('admin/devices')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Danh sách toàn bộ thiết bị ESP32-S3 và trạng thái chứng chỉ X.509' })
+  async adminListDevices() {
+    const data = await this.iotDeviceService.listDevices();
+    return { success: true, data };
+  }
+
+  @Post('admin/devices')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Khai báo thiết bị ESP32-S3 mới và mở cửa sổ đăng ký CSR 15 phút' })
+  async adminProvisionDevice(@Body() dto: ProvisionIotDeviceDto, @Req() req: any) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const device = await this.iotDeviceService.provisionDevice(dto, adminId);
+    return {
+      success: true,
+      message: `Đã mở cửa sổ đăng ký 15 phút cho thiết bị ${device.deviceId}`,
+      data: device,
+    };
+  }
+
+  @Patch('admin/devices/:deviceId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Cập nhật cơ sở sở hữu và ngưỡng nhiệt độ/cháy (tự đồng bộ MQTT xuống mạch)' })
+  async adminUpdateDevice(
+    @Param('deviceId') deviceId: string,
+    @Body() dto: UpdateIotDeviceDto,
+  ) {
+    const updated = await this.iotDeviceService.updateDevice(deviceId, dto);
+    return {
+      success: true,
+      message: `Đã cập nhật thiết bị ${deviceId}`,
+      data: updated,
+    };
+  }
+
+  @Post('admin/devices/:deviceId/approve-enroll')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Phê duyệt Fingerprint và ký cấp chứng chỉ X.509 Client Cert cho ESP32-S3' })
+  async adminApproveEnroll(
+    @Param('deviceId') deviceId: string,
+    @Req() req: any,
+    @Body() dto: ApproveEnrollDto,
+  ) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const approved = await this.iotDeviceService.approveEnroll(
+      deviceId,
+      adminId,
+      dto.fingerprint,
+    );
+    return {
+      success: true,
+      message: `Đã duyệt và ký chứng chỉ X.509 cho thiết bị ${deviceId}`,
+      data: approved,
+    };
+  }
+
+  @Post('admin/devices/:deviceId/reopen-enroll')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Thu hồi chứng chỉ cũ vào CRL và mở lại cửa sổ đăng ký 15 phút' })
+  async adminReopenEnroll(@Param('deviceId') deviceId: string, @Req() req: any) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const reopened = await this.iotDeviceService.reopenEnroll(deviceId, adminId);
+    return {
+      success: true,
+      message: `Đã mở lại cửa sổ đăng ký 15 phút cho thiết bị ${deviceId}`,
+      data: reopened,
+    };
+  }
+
+  @Post('admin/devices/:deviceId/revoke')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Thu hồi vĩnh viễn chứng chỉ thiết bị vào X.509 CRL và Redis 0ms' })
+  async adminRevokeDevice(@Param('deviceId') deviceId: string, @Req() req: any) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const revoked = await this.iotDeviceService.revokeDevice(deviceId, adminId);
+    return {
+      success: true,
+      message: `Đã thu hồi vĩnh viễn thiết bị ${deviceId}`,
+      data: revoked,
+    };
+  }
+
+  @Post('admin/devices/:deviceId/ota')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Phát lệnh cập nhật Firmware Signed HTTPS OTA qua MQTT' })
+  async adminTriggerOta(
+    @Param('deviceId') deviceId: string,
+    @Body() dto: TriggerOtaDto,
+    @Req() req: any,
+  ) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const result = await this.iotDeviceService.triggerOta(deviceId, dto, adminId);
+    return {
+      success: true,
+      message: `Đã phát lệnh Signed OTA v${result.ota.version} tới thiết bị ${deviceId}`,
+      data: result.device,
+      ota: result.ota,
+    };
+  }
+
+  @Delete('admin/devices/:deviceId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiOperation({ summary: '[Admin IT] Thu hồi chứng chỉ vào CRL và xóa thiết bị ESP32-S3' })
+  async adminDeleteDevice(@Param('deviceId') deviceId: string, @Req() req: any) {
+    const adminId = req.user?.email || req.user?.sub || 'admin';
+    const result = await this.iotDeviceService.deleteDevice(deviceId, adminId);
+    return {
+      success: true,
+      message: `Đã xóa thiết bị ${deviceId}`,
+      data: result,
+    };
+  }
+
+  // =========================================================================
+  // API TRUY VẤN DÀNH CHO DASHBOARD FRONTEND (GATEWAY SINGLE SOURCE OF TRUTH + RBAC)
+  // =========================================================================
+  @Get('stations')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
+  @ApiOperation({ summary: 'Danh sách các trạm quan trắc IoT trong phạm vi quyền của người dùng' })
+  async getStations(@Req() req: any) {
+    const data = await this.iotDeviceService.getAuthorizedStations(
+      req.user?.role,
+      req.user?.branchId,
+    );
+    return { success: true, data };
+  }
+
   @Get(['latest', 'telemetry'])
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
-  @ApiOperation({ summary: 'Lấy chỉ số quan trắc mới nhất của trạm cảm biến' })
-  async getLatest(@Query('deviceId') deviceId?: string) {
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_latest', {
+  @ApiOperation({ summary: 'Lấy chỉ số quan trắc mới nhất của trạm cảm biến (cô lập theo cơ sở)' })
+  async getLatest(@Query('deviceId') deviceId: string | undefined, @Req() req: any) {
+    const resolved = await this.iotDeviceService.resolveAuthorizedStation(
       deviceId,
+      req.user?.role,
+      req.user?.branchId,
+    );
+    if (resolved.forbidden) {
+      throw new ForbiddenException('Bạn không có quyền xem dữ liệu cảm biến của cơ sở khác');
+    }
+    if (!resolved.targetDeviceId) {
+      return { success: true, station: null, data: null };
+    }
+
+    const res = await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_latest', {
+      deviceId: resolved.targetDeviceId,
+      trustedByGateway: true,
     });
+    if (res?.forbidden) {
+      throw new ForbiddenException(res.message || 'Bạn không có quyền xem dữ liệu cảm biến của cơ sở khác');
+    }
+    return {
+      success: true,
+      station: resolved.station,
+      data: res?.data ?? null,
+    };
   }
 
   @Get('history')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
-  @ApiOperation({ summary: 'Lấy dữ liệu chuỗi thời gian lịch sử (5m, 1h, 24h, 7d hoặc theo khoảng thời gian quá khứ)' })
+  @ApiOperation({ summary: 'Lấy dữ liệu chuỗi thời gian lịch sử (cô lập theo cơ sở)' })
   async getHistory(
-    @Query('deviceId') deviceId?: string,
-    @Query('range') range?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
+    @Query('deviceId') deviceId: string | undefined,
+    @Query('range') range: string | undefined,
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Req() req: any,
   ) {
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_history', {
+    const resolved = await this.iotDeviceService.resolveAuthorizedStation(
       deviceId,
+      req.user?.role,
+      req.user?.branchId,
+    );
+    if (resolved.forbidden) {
+      throw new ForbiddenException('Bạn không có quyền truy cập lịch sử cảm biến của cơ sở khác');
+    }
+    if (!resolved.targetDeviceId) {
+      return {
+        success: true,
+        deviceId: '',
+        range: range || '1h',
+        from: 0,
+        to: 0,
+        count: 0,
+        totalRaw: 0,
+        records: [],
+      };
+    }
+
+    const res = await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_history', {
+      deviceId: resolved.targetDeviceId,
       range: range || '1h',
       from,
       to,
+      trustedByGateway: true,
     });
-  }
-
-  @Get('stations')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin', 'director', 'head_branch', 'warehouse', 'warehouse_manager', 'warehouse_staff', 'branch', 'pharmacist')
-  @ApiOperation({ summary: 'Danh sách các trạm quan trắc IoT trong hệ thống' })
-  async getStations() {
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.sensor.get_stations', {});
+    if (res?.forbidden) {
+      throw new ForbiddenException(res.message || 'Bạn không có quyền truy cập lịch sử cảm biến của cơ sở khác');
+    }
+    return res;
   }
 }

@@ -118,11 +118,13 @@ jobs:
               echo '/swapfile none swap sw 0 0' >> /etc/fstab
             fi
 
-            # 3. Mở cổng tường lửa cơ bản (nếu bật UFW) — chỉ mở SSH (24700), HTTP (80), HTTPS (443)
+            # 3. Mở cổng tường lửa cơ bản (nếu bật UFW) — chỉ mở SSH (24700), HTTP (80), HTTPS (443), MQTTS mTLS (8883)
             if command -v ufw &> /dev/null; then
               ufw allow 24700/tcp || true
               ufw allow 80/tcp || true
               ufw allow 443/tcp || true
+              ufw delete limit 8883/tcp || true
+              ufw allow 8883/tcp || true
             fi
 
             # 4. Quản lý source code qua Git

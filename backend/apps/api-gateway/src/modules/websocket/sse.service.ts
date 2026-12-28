@@ -41,14 +41,21 @@ export class SseService {
     ) {
       userRooms.add("admin");
     }
-    if (user.role === "warehouse") {
+    if (
+      user.role === "warehouse" ||
+      user.role === "warehouse_manager" ||
+      user.role === "warehouse_staff"
+    ) {
       userRooms.add("warehouse");
     }
     if (user.role === "pharmacist" && user.isBranchPIC) {
       userRooms.add("pic");
     }
-    if (user.branchId) {
+    if ((user.role === "branch" || user.role === "pharmacist") && user.branchId) {
       userRooms.add(`branch-${user.branchId}`);
+    }
+    if (user.role === "branch" && user.branchId) {
+      userRooms.add(`branch-manager-${user.branchId}`);
     }
     if (user.userId) {
       userRooms.add(`user-${user.userId}`);
