@@ -209,7 +209,8 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     healthcheck:
-      test: ["CMD-SHELL", "pidof mosquitto > /dev/null && nc -z 127.0.0.1 8884 || exit 1"]
+      # Kiểm tra tiến trình mosquitto + cổng 8884 (0x22B4) đang LISTEN (0A) qua /proc/net/tcp — tránh nc -z gây spam log TLS unexpected EOF mỗi 15s
+      test: ["CMD-SHELL", "pidof mosquitto > /dev/null && grep -qiE ':22B4 [0-9A-F:]+ 0A ' /proc/net/tcp /proc/net/tcp6 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
