@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -111,6 +112,20 @@ export class TranslationService {
 
   private enforceRateLimit(userId: string) {
     const now = Date.now();
+    // Dọn dẹp định kỳ các entry hết hạn để chống rò rỉ bộ nhớ RAM
+    if (this.rateLimits.size > 200) {
+      for (const [key, item] of this.rateLimits.entries()) {
+        if (now > item.resetAt) {
+          this.rateLimits.delete(key);
+        }
+      }
+      // Chặn tràn bộ nhớ tuyệt đối khi có lượng lớn userId đồng thời
+      while (this.rateLimits.size > 1000) {
+        const oldestKey = this.rateLimits.keys().next().value;
+        if (!oldestKey) break;
+        this.rateLimits.delete(oldestKey);
+      }
+    }
     const entry = this.rateLimits.get(userId);
     if (!entry || now > entry.resetAt) {
       this.rateLimits.set(userId, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
@@ -565,6 +580,13 @@ export class TranslationService {
       throw new NotFoundException(`Không tìm thấy phiên dịch ${sessionId}`);
     }
     this.assertSessionOwnership(session, user);
+
+    // Chặn ghi đè nếu phiên dịch đã được gắn với một đơn hàng khác
+    if (session.orderCode && Number(session.orderCode) !== Number(orderCode)) {
+      throw new ConflictException(
+        `Phiên dịch ${sessionId} đã được liên kết với đơn hàng #${session.orderCode}`,
+      );
+    }
 
     session.orderCode = orderCode;
     session.status = 'LINKED_TO_ORDER';

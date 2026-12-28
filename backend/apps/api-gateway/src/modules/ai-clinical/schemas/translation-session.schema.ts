@@ -3,7 +3,7 @@ import { Document } from 'mongoose';
 
 @Schema({ timestamps: true, collection: 'translation_sessions' })
 export class TranslationSession extends Document {
-  @Prop({ required: true, unique: true, index: true })
+  @Prop({ required: true, unique: true })
   sessionId: string;
 
   @Prop({ required: true, index: true })

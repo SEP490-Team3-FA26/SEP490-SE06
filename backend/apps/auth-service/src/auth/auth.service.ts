@@ -345,7 +345,8 @@ export class AuthService implements OnApplicationBootstrap {
     let userFromDb = await this.userModel.findOne({ email });
 
     if (!userFromDb) {
-      const passwordHash = await bcrypt.hash(Math.random().toString(36).slice(-10), 12);
+      // Sinh mật khẩu ngẫu nhiên chuẩn mật mã học CSPRNG cho tài khoản Google OAuth
+      const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12);
       userFromDb = new this.userModel({
         fullName,
         email,
@@ -417,7 +418,8 @@ export class AuthService implements OnApplicationBootstrap {
       throw new NotFoundException(`Không tìm thấy tài khoản với email ${email}`);
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Sinh mã OTP 6 chữ số an toàn bằng CSPRNG thay cho Math.random()
+    const otp = crypto.randomInt(100000, 1000000).toString();
 
     const expiresAt = new Date();
     expiresAt.setMinutes(expiresAt.getMinutes() + 5);
@@ -587,7 +589,8 @@ export class AuthService implements OnApplicationBootstrap {
       });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Sinh mã OTP 6 chữ số an toàn bằng CSPRNG thay cho Math.random()
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date();
     // Hạn dùng 24 giờ cho nhân sự mới kích hoạt
     expiresAt.setHours(expiresAt.getHours() + 24);
@@ -783,7 +786,8 @@ export class AuthService implements OnApplicationBootstrap {
   // 2FA - TẠO VÀ GỬI OTP QUA EMAIL
   // ============================================================
   async generateAndSendTwoFactorOtp(userId: string, email: string): Promise<any> {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Sinh mã OTP 6 chữ số an toàn bằng CSPRNG thay cho Math.random()
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date();
     expiresAt.setMinutes(expiresAt.getMinutes() + 5);
 
@@ -1012,7 +1016,8 @@ export class AuthService implements OnApplicationBootstrap {
   // ĐĂNG KÝ - SINH VÀ GỬI OTP KÍCH HOẠT QUA EMAIL
   // ============================================================
   async generateAndSendVerificationOtp(email: string): Promise<any> {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Sinh mã OTP 6 chữ số an toàn bằng CSPRNG thay cho Math.random()
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date();
     expiresAt.setMinutes(expiresAt.getMinutes() + 5);
 

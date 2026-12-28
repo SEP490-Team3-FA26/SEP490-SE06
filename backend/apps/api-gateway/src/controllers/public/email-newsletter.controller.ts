@@ -78,6 +78,11 @@ export class EmailNewsletterController {
       if (!svixId || !svixTimestamp || !svixSignature) {
         throw new UnauthorizedException('Missing webhook signature headers');
       }
+      // Chống replay attack: từ chối webhook có timestamp lệch quá 5 phút
+      const tsNum = Number(svixTimestamp);
+      if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+        throw new UnauthorizedException('Expired or invalid webhook timestamp');
+      }
       const rawBody =
         typeof req?.rawBody === 'string'
           ? req.rawBody

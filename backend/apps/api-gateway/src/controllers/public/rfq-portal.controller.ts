@@ -33,12 +33,14 @@ export class RfqPortalController implements OnModuleInit {
       quotation: body,
     });
 
-    // Phát sự kiện realtime cho ban quản trị / thu mua
+    // Chỉ phát sự kiện nội bộ tới room admin và warehouse, tuyệt đối KHÔNG phát kèm magic-link token
     try {
-      this.websocketGateway.server.emit('rfq_quote_submitted', {
-        token,
-        timestamp: new Date(),
-      });
+      const server = this.websocketGateway?.server;
+      if (typeof server?.to === 'function') {
+        const payload = { source: 'portal', timestamp: new Date() };
+        server.to('admin').emit('rfq_quote_submitted', payload);
+        server.to('warehouse').emit('rfq_quote_submitted', payload);
+      }
     } catch (err) {
       // Ignored if socket fails
     }

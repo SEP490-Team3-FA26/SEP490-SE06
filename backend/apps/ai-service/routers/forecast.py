@@ -162,9 +162,28 @@ def batch_forecast_demand(req: ForecastBatchRequest):
     # Nếu không có dataset từ Gateway, thử lấy từ MongoDB thực tế
     if not raw_dataset:
         try:
-            from services.db_service import db_service
-            # Tự động nạp danh mục thuốc đang hoạt động từ collection medicines
-            meds = list(db_service.db["medicines"].find({"status": {"$ne": "INACTIVE"}}, {"_id": 1, "name": 1, "category": 1, "unit": 1, "stock": 1, "price": 1, "reorderPoint": 1, "safetyStock": 1}))
+            from services.db_service import get_mongo_db
+            mongo_db = get_mongo_db()
+            meds = []
+            if mongo_db is not None:
+                # Tự động nạp danh mục thuốc đang hoạt động từ collection medicines (giới hạn trần 2500 bản ghi)
+                meds = list(
+                    mongo_db["medicines"]
+                    .find(
+                        {"status": {"$ne": "INACTIVE"}},
+                        {
+                            "_id": 1,
+                            "name": 1,
+                            "category": 1,
+                            "unit": 1,
+                            "stock": 1,
+                            "price": 1,
+                            "reorderPoint": 1,
+                            "safetyStock": 1,
+                        },
+                    )
+                    .limit(2500)
+                )
             raw_dataset = [
                 {
                     "medicineId": str(m.get("_id")),

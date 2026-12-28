@@ -169,7 +169,8 @@ export class MedicineController implements OnModuleInit {
       "inventory.medicine.warehouse_map",
       "inventory.medicine.warehouse_search",
       "inventory.medicine.infinite_scroll",
-      "inventory.medicine.safe_stock_chain", 
+      "inventory.medicine.safe_stock_chain",
+      "inventory.medicine.expiry_scan",
     ]);
   }
 
@@ -270,6 +271,35 @@ export class MedicineController implements OnModuleInit {
       } catch (e) {}
     }
 
+    return result;
+  }
+
+  @Post("expiry-scan/run")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager")
+  @AuditLogAction({
+    actionCode: "INVENTORY_EXPIRY_SCAN_RUN",
+    actionName: "Kích hoạt quét & tự động khóa lô thuốc hết hạn/cận hạn",
+    module: "Inventory",
+    eventType: "UPDATE",
+    entityType: "MedicineBatch",
+  })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "Kích hoạt thủ công cronjob quét hạn dùng (khóa EXPIRED & Đỏ < 3T QUARANTINED)",
+  })
+  async triggerExpiryScan(
+    @Body() body?: { lockNearExpiry?: boolean; branchId?: string },
+  ) {
+    const result = await sendKafkaMessage(
+      this.inventoryClient,
+      "inventory.medicine.expiry_scan",
+      {
+        lockNearExpiry: body?.lockNearExpiry !== false,
+        branchId: body?.branchId,
+      },
+    );
+    await this.invalidateMedicineCaches();
     return result;
   }
 

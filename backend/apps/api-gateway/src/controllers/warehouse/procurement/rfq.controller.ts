@@ -112,11 +112,13 @@ export class RfqController implements OnModuleInit {
       quotation: quotationDto,
     });
     if (this.websocketGateway?.server) {
-      this.websocketGateway.server.emit('rfq_quote_submitted', {
+      const payload = {
         rfqId: id,
         supplierId: quotationDto.supplierId,
         timestamp: new Date(),
-      });
+      };
+      this.websocketGateway.server.to('admin').emit('rfq_quote_submitted', payload);
+      this.websocketGateway.server.to('warehouse').emit('rfq_quote_submitted', payload);
     }
     return result;
   }

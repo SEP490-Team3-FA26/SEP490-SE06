@@ -117,6 +117,8 @@ async function bootstrap() {
 
       // ─── Health Check Endpoints (v5) ─────────────────────────────
       const expressApp = app.getHttpAdapter().getInstance();
+      // Ẩn header tiết lộ công nghệ backend (Express)
+      expressApp.disable('x-powered-by');
       // Tin cậy 1 lớp reverse proxy (Nginx) để req.ip phản ánh đúng IP người dùng thật
       expressApp.set('trust proxy', 1);
       const path = require('path');

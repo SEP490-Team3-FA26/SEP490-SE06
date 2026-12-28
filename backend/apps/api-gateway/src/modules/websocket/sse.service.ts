@@ -32,25 +32,46 @@ export class SseService {
     branchId?: string;
     isBranchPIC?: boolean;
   }): Observable<MessageEvent> {
-    const userRooms = new Set<string>(["all"]);
+    const role = String(user.role || "").toLowerCase();
+    // Chỉ cấp room cho người dùng đã xác thực; khách ẩn danh không được tham gia room nội bộ hay 'all'
+    const userRooms = new Set<string>();
+    const staffRoles = new Set([
+      "admin",
+      "head_branch",
+      "director",
+      "warehouse",
+      "warehouse_manager",
+      "warehouse_staff",
+      "branch",
+      "pharmacist",
+      "accountant",
+      "marketing",
+    ]);
 
-    if (
-      user.role === "admin" ||
-      user.role === "head_branch" ||
-      user.role === "director"
-    ) {
-      userRooms.add("admin");
+    if (role && role !== "guest") {
+      userRooms.add("all");
     }
-    if (user.role === "warehouse") {
+    if (staffRoles.has(role)) {
+      userRooms.add("staff");
+    }
+    if (role === "admin" || role === "head_branch" || role === "director") {
+      userRooms.add("admin");
       userRooms.add("warehouse");
     }
-    if (user.role === "pharmacist" && user.isBranchPIC) {
+    if (
+      role === "warehouse" ||
+      role === "warehouse_manager" ||
+      role === "warehouse_staff"
+    ) {
+      userRooms.add("warehouse");
+    }
+    if (role === "pharmacist" && user.isBranchPIC) {
       userRooms.add("pic");
     }
     if (user.branchId) {
       userRooms.add(`branch-${user.branchId}`);
     }
-    if (user.userId) {
+    if (user.userId && user.userId !== "anonymous") {
       userRooms.add(`user-${user.userId}`);
     }
 
@@ -61,8 +82,9 @@ export class SseService {
 
     return this.eventSubject.asObservable().pipe(
       filter((msg: SseEventMessage) => {
-        if (!msg.targetRoom || msg.targetRoom === "all") return true;
-        return userRooms.has(msg.targetRoom);
+        // Bắt buộc kiểm tra quyền room (kể cả 'all') để khách ẩn danh không nhận broadcast nội bộ
+        const room = msg.targetRoom || "all";
+        return userRooms.has(room);
       }),
       map((msg: SseEventMessage) => {
         return {

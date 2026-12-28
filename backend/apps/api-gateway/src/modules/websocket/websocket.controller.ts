@@ -40,6 +40,62 @@ export class WebsocketController {
     }
   }
 
+  @EventPattern('notification.expiry_scan_alert')
+  async handleExpiryScanAlert(@Payload() data: any) {
+    const expiredCount = Number(data?.expiredCount || 0);
+    const redLockedCount = Number(data?.redLockedCount || 0);
+    const yellowAlertCount = Number(data?.yellowAlertCount || 0);
+    const message = `Quét hạn dùng tự động: khóa ${expiredCount} lô hết hạn (EXPIRED), khóa ${redLockedCount} lô cận hạn đỏ <3 tháng (QUARANTINED), ${yellowAlertCount} lô cảnh báo vàng <6 tháng.`;
+    this.logger.warn(`⏰ [ExpiryScan] ${message}`);
+
+    const rooms = new Set<string>(['admin', 'warehouse']);
+    if (Array.isArray(data?.affectedBranchIds)) {
+      for (const bId of data.affectedBranchIds) {
+        if (bId && bId !== 'CENTRAL_WH') {
+          rooms.add(`branch-${bId}`);
+        }
+      }
+    }
+    const targetRooms = Array.from(rooms);
+    const payload = {
+      type: 'EXPIRY_SCAN_ALERT',
+      message,
+      expiredCount,
+      redLockedCount,
+      yellowAlertCount,
+      sampleExpiredBatches: data?.sampleExpiredBatches || [],
+      sampleRedBatches: data?.sampleRedBatches || [],
+      sampleYellowBatches: data?.sampleYellowBatches || [],
+      scannedAt: data?.scannedAt || new Date().toISOString(),
+    };
+
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      for (const room of targetRooms) {
+        server.to(room).emit('expiry_scan_alert', payload);
+      }
+    }
+
+    if (this.notificationService) {
+      await this.notificationService
+        .create({
+          type: 'EXPIRY_SCAN_ALERT',
+          targetRooms,
+          message,
+        })
+        .catch((err) => this.logger.warn(`Không lưu được thông báo expiry_scan_alert: ${err?.message}`));
+    }
+
+    if (this.cacheManager && (expiredCount > 0 || redLockedCount > 0)) {
+      await Promise.all([
+        this.cacheManager.del('medicines:expiration_report:all').catch(() => undefined),
+        this.cacheManager.del('medicines:expiration_report:CENTRAL_WH').catch(() => undefined),
+        this.cacheManager.del('medicines:stats:all').catch(() => undefined),
+        this.cacheManager.del('medicines:stats:CENTRAL_WH').catch(() => undefined),
+      ]);
+    }
+  }
+
   @EventPattern('broadcast.inventory_updated')
   async handleInventoryUpdated(@Payload() data: any) {
     this.logger.log('📦 Forwarding broadcast.inventory_updated to Socket.IO clients');

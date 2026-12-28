@@ -193,7 +193,11 @@ async def transcribe_audio_multilingual(
     - Hỗ trợ tự động phát hiện ngôn ngữ khi `language` là None hoặc 'auto'.
     - Chiến lược đa tầng: Groq Whisper Large V3 (verbose_json) -> Dự phòng Google Gemini Audio.
     """
-    content = await audio_file.read()
+    # Giới hạn cứng dung lượng audio tối đa 25MB chống tấn công DoS cạn RAM
+    max_audio_bytes = 25 * 1024 * 1024
+    content = await audio_file.read(max_audio_bytes + 1)
+    if len(content) > max_audio_bytes:
+        raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
     # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
     if len(content) < 500:
         return {"text": "", "detected_language": ""}

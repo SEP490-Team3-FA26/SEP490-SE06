@@ -40,6 +40,9 @@ import { getInventoryStatsWithCache } from "../../utils/cache/inventory-stats-ca
 @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager", "branch", "pharmacist")
 @Controller("api/reports")
 export class ReportController implements OnModuleInit {
+  // Gom các truy vấn Kafka nặng đang chạy song song (Single-Flight) chống storm làm nghẽn inventory-service
+  private readonly inFlightKafkaRequests = new Map<string, Promise<any>>();
+
   constructor(
     @Inject("INVENTORY_SERVICE") private readonly inventoryClient: ClientKafka,
     @Inject("USER_SERVICE") private readonly userClient: ClientKafka,
@@ -47,6 +50,67 @@ export class ReportController implements OnModuleInit {
     private readonly reportService: ReportService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
+
+  /**
+   * Kiểm tra service hiện có đang chạy bên trong mạng Docker Compose hay không
+   */
+  private isDockerRuntime(): boolean {
+    return Boolean(
+      process.env.KAFKA_BROKERS?.includes("kafka:") ||
+        process.env.REDIS_HOST === "redis" ||
+        process.env.NODE_ENV === "production",
+    );
+  }
+
+  /**
+   * Trả về URL gốc chuẩn của AI Service (tránh fallback nhầm sang localhost:8000 trong Docker)
+   */
+  private getAiServiceBaseUrl(): string {
+    const configured = (process.env.AI_SERVICE_URL || "").trim().replace(/\/+$/, "");
+    if (this.isDockerRuntime()) {
+      if (configured && !configured.includes("localhost") && !configured.includes("127.0.0.1")) {
+        return configured;
+      }
+      return "http://ai-service:8000";
+    }
+    return configured || "http://localhost:8000";
+  }
+
+  /**
+   * Đọc Redis Cache kèm cơ chế Single-Flight: N request đồng thời cùng key chỉ bắn đúng 1 Kafka RPC
+   */
+  private async getCachedOrSingleFlightKafka<T = any>(
+    cacheKey: string,
+    ttlMs: number,
+    topic: string,
+    payload: Record<string, any>,
+  ): Promise<T | null> {
+    try {
+      const cached = await this.cacheManager.get<T>(cacheKey);
+      if (Array.isArray(cached) ? cached.length > 0 : cached !== undefined && cached !== null) {
+        return cached;
+      }
+    } catch (_) {}
+
+    const existingPromise = this.inFlightKafkaRequests.get(cacheKey);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const requestPromise = sendKafkaMessage(this.inventoryClient, topic, payload)
+      .then(async (data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          await this.cacheManager.set(cacheKey, data, ttlMs).catch(() => {});
+        }
+        return data;
+      })
+      .finally(() => {
+        this.inFlightKafkaRequests.delete(cacheKey);
+      });
+
+    this.inFlightKafkaRequests.set(cacheKey, requestPromise);
+    return requestPromise;
+  }
 
   async onModuleInit() {
     // Topics are already subscribed globally in AppGatewayModule
@@ -618,39 +682,26 @@ export class ReportController implements OnModuleInit {
     const days = periodDays ? Number(periodDays) : 30;
 
     try {
-      // Cache Redis ngắn hạn (5 phút) cho forecast dataset nhằm giảm tải inventory-service
+      // Cache Redis 5 phút + Single-Flight để tránh storm nhiều request inventory.reports.forecast_dataset đồng thời
       const forecastCacheKey = `forecast:dataset:${targetBranchId || "all"}:${days}`;
       let rawDataset: any = [];
-      let loadedFromCache = false;
       try {
-        const cachedDataset = await this.cacheManager.get<any[]>(forecastCacheKey);
-        if (Array.isArray(cachedDataset) && cachedDataset.length > 0) {
-          rawDataset = cachedDataset;
-          loadedFromCache = true;
-        }
-      } catch (_) {}
-
-      if (!loadedFromCache) {
-        try {
-          rawDataset = await sendKafkaMessage(
-            this.inventoryClient,
-            "inventory.reports.forecast_dataset",
-            {
-              periodDays: days,
-              branchId: targetBranchId,
-            },
-          );
-          // Chỉ lưu cache khi dữ liệu hợp lệ và không rỗng
-          if (Array.isArray(rawDataset) && rawDataset.length > 0) {
-            await this.cacheManager.set(forecastCacheKey, rawDataset, 300000).catch(() => {});
-          }
-        } catch (kafkaErr) {
-          console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
-        }
+        const fetchedDataset = await this.getCachedOrSingleFlightKafka<any[]>(
+          forecastCacheKey,
+          300000,
+          "inventory.reports.forecast_dataset",
+          {
+            periodDays: days,
+            branchId: targetBranchId,
+          },
+        );
+        rawDataset = Array.isArray(fetchedDataset) ? fetchedDataset : [];
+      } catch (kafkaErr) {
+        console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
       }
 
       const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || "";
-      const baseUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
+      const baseUrl = this.getAiServiceBaseUrl();
       let aiUrl = `${baseUrl}/api/ai/forecast`;
       try {
         const response = await fetch(aiUrl, {
@@ -725,24 +776,31 @@ export class ReportController implements OnModuleInit {
           return aiResult;
         }
       } catch (err) {
-        try {
-          aiUrl = "http://localhost:8000/api/ai/forecast";
-          const response = await fetch(aiUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              dataset: rawDataset || [],
-              periodDays: days,
-            }),
-          });
+        // Chỉ thử fallback localhost:8000 khi chạy ngoài môi trường Docker, luôn đính kèm X-Internal-Token
+        if (!this.isDockerRuntime() && !baseUrl.includes("localhost")) {
+          try {
+            aiUrl = "http://localhost:8000/api/ai/forecast";
+            const response = await fetch(aiUrl, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Internal-Token": internalToken,
+              },
+              signal: AbortSignal.timeout(4000),
+              body: JSON.stringify({
+                dataset: rawDataset || [],
+                periodDays: days,
+              }),
+            });
 
-          if (response.ok) {
-            const resData = await response.json();
-            if (Array.isArray(resData.recommendations) && resData.recommendations.length > 0) {
-              return resData;
+            if (response.ok) {
+              const resData = await response.json();
+              if (Array.isArray(resData.recommendations) && resData.recommendations.length > 0) {
+                return resData;
+              }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
       }
 
       // Fallback response if AI service is unreachable or dataset fails
@@ -936,17 +994,20 @@ export class ReportController implements OnModuleInit {
         `❌ [Cache Miss] Chạy phân tích xu hướng mùa cho chi nhánh ${target}`,
       );
 
-      // 2. Lấy dữ liệu bán hàng 12 tháng từ inventory service
+      // 2. Lấy dữ liệu bán hàng 12 tháng từ inventory service (Cache Redis 5 phút + Single-Flight)
+      const seasonalDatasetKey = `reports:seasonal-dataset:${target}:${currentMonth}`;
       let rawDataset: any = [];
       try {
-        rawDataset = await sendKafkaMessage(
-          this.inventoryClient,
+        const fetchedDataset = await this.getCachedOrSingleFlightKafka<any[]>(
+          seasonalDatasetKey,
+          300000,
           "inventory.reports.seasonal_trends",
           {
             branchId: targetBranchId,
             monthsCount: 12,
           },
         );
+        rawDataset = Array.isArray(fetchedDataset) ? fetchedDataset : [];
       } catch (kafkaErr) {
         console.warn("Kafka seasonal trends query failed:", kafkaErr);
       }
@@ -1012,7 +1073,7 @@ export class ReportController implements OnModuleInit {
       let aiResult: any = null;
       try {
         const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || "";
-        const baseUrl = process.env.AI_SERVICE_URL || "http://ai-service:8000";
+        const baseUrl = this.getAiServiceBaseUrl();
         let aiUrl = `${baseUrl}/api/ai/seasonal-analysis`;
         let aiResponse;
         try {
@@ -1031,21 +1092,25 @@ export class ReportController implements OnModuleInit {
             }),
           });
         } catch (err) {
-          aiUrl = "http://localhost:8000/api/ai/seasonal-analysis";
-          aiResponse = await fetch(aiUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Internal-Token": internalToken,
-            },
-            signal: AbortSignal.timeout(3000),
-            body: JSON.stringify({
-              dataset: rawDataset || [],
-              weatherRegion,
-              currentSeason,
-              currentMonth,
-            }),
-          });
+          if (!this.isDockerRuntime() && !baseUrl.includes("localhost")) {
+            aiUrl = "http://localhost:8000/api/ai/seasonal-analysis";
+            aiResponse = await fetch(aiUrl, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Internal-Token": internalToken,
+              },
+              signal: AbortSignal.timeout(3000),
+              body: JSON.stringify({
+                dataset: rawDataset || [],
+                weatherRegion,
+                currentSeason,
+                currentMonth,
+              }),
+            });
+          } else {
+            throw err;
+          }
         }
 
         if (aiResponse && aiResponse.ok) {
