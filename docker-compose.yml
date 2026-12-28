@@ -111,7 +111,7 @@ services:
       deploy:
         resources:
           limits:
-            memory: 512M
+            memory: 768M
       networks:
         - wdp301-network
 

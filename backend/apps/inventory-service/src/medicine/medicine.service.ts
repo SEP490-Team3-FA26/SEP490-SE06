@@ -2494,10 +2494,11 @@ export class MedicineService implements OnModuleInit {
   }) {
     try {
       const serviceLevel = query.serviceLevel ? Number(query.serviceLevel) : 0.95;
-      const periodDays = query.periodDays ? Number(query.periodDays) : 30;
+      // Giới hạn tham số đầu vào để tránh truy vấn quá tải MongoDB và Kafka payload 1MB
+      const periodDays = Math.min(Math.max(1, Number(query.periodDays) || 30), 365);
       const branchId = query.branchId;
-      const page = query.page ? Number(query.page) : 1;
-      const limit = query.limit ? Number(query.limit) : 20;
+      const page = Math.max(1, Number(query.page) || 1);
+      const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
       const skip = (page - 1) * limit;
 
       const endDate = new Date();
@@ -2513,10 +2514,14 @@ export class MedicineService implements OnModuleInit {
       const medIds = medicines.map(med => med._id.toString());
 
       // Bulk queries:
-      // 1. Get all active batches for these medicines
+      // 1. Lấy các lô hàng đang hoạt động (chỉ chọn các trường cần thiết)
       const batchQuery: any = { medicineId: { $in: medIds } };
       if (branchId) batchQuery.branchId = branchId;
-      const allActiveBatches = await this.batchModel.find(batchQuery).lean().exec();
+      const allActiveBatches = await this.batchModel
+        .find(batchQuery)
+        .select('medicineId branchId batchNo stock expDate')
+        .lean()
+        .exec();
 
       // Group batches by medicineId
       const batchesByMedMap = new Map<string, any[]>();
@@ -2541,7 +2546,12 @@ export class MedicineService implements OnModuleInit {
         txnQuery.batchNo = { $in: batchNos };
       }
 
-      const allExportTxns = await this.txnModel.find(txnQuery).sort({ createdAt: 1 }).lean().exec();
+      const allExportTxns = await this.txnModel
+        .find(txnQuery)
+        .select('medicineId batchNo quantityChange createdAt stockBefore stockAfter')
+        .sort({ createdAt: 1 })
+        .lean()
+        .exec();
 
       // Group transactions by medicineId
       const txnsByMedMap = new Map<string, any[]>();
@@ -2552,22 +2562,32 @@ export class MedicineService implements OnModuleInit {
         txnsByMedMap.set(mId, list);
       }
 
-      // 3. Lead Time: Query POs & GRNs in bulk
+      // 3. Lead Time: Giới hạn khoảng thời gian, projection và trần bản ghi khi query POs & GRNs
       let purchaseOrders = [];
       let grns = [];
       try {
         const db = this.medicineModel.db;
-        purchaseOrders = await db.collection('purchaseorders').find({
-          status: 'COMPLETED',
-          'items.medicineId': { $in: medIds }
-        }).toArray();
+        const lookbackDate = new Date();
+        lookbackDate.setDate(lookbackDate.getDate() - Math.max(periodDays, 90));
+
+        purchaseOrders = await db.collection('purchaseorders').find(
+          {
+            status: 'COMPLETED',
+            'items.medicineId': { $in: medIds },
+            createdAt: { $gte: lookbackDate },
+          },
+          { projection: { _id: 1, items: 1, createdAt: 1 } },
+        ).sort({ createdAt: -1 }).limit(500).toArray();
 
         const poIds = purchaseOrders.map(po => po._id.toString());
         if (poIds.length > 0) {
-          grns = await db.collection('goodsreceiptnotes').find({
-            poId: { $in: poIds },
-            status: 'COMPLETED'
-          }).toArray();
+          grns = await db.collection('goodsreceiptnotes').find(
+            {
+              poId: { $in: poIds },
+              status: 'COMPLETED',
+            },
+            { projection: { _id: 1, poId: 1, createdAt: 1 } },
+          ).limit(500).toArray();
         }
       } catch (err) {
         this.logger.error('Failed to query purchase orders and grns in bulk', err);

@@ -124,24 +124,42 @@ export async function subscribeToKafkaTopics(client: ClientKafka, topics: string
 }
 
 /**
- * Sends a message via Kafka and standardizes the error handling.
- * Throws a standard NestJS HttpException if the microservice returns an error payload.
- * @param client The ClientKafka instance
- * @param topic The topic to send to
- * @param data The payload data
- * @returns The successful response payload
+ * Gửi message qua Kafka theo cơ chế Request-Response và chuẩn hóa xử lý lỗi.
+ * Ném NestJS HttpException chuẩn nếu microservice trả về payload lỗi hoặc quá thời gian chờ.
+ *
+ * @param client Đối tượng ClientKafka dùng để gửi message
+ * @param topic Tên topic Kafka đích (ví dụ: "orders.pharmacist.kpi_report")
+ * @param data Dữ liệu payload gửi kèm request
+ * @param options Cấu hình tuỳ chọn cho riêng lời gọi này:
+ *  - `timeoutMs`: thời gian chờ phản hồi tối đa mỗi lần gửi (mặc định 15000ms).
+ *    Với các lời gọi nội bộ giữa microservice (nằm trong consumer handler như user-service -> orders-service),
+ *    nên đặt thấp hơn `sessionTimeout` của Kafka (ví dụ 8000ms) để tránh block gây mất heartbeat và vòng lặp rebalance.
+ *  - `retries`: số lần tự động gửi lại khi lỗi/timeout (mặc định 1 lần).
+ *    Tổng thời gian chờ tối đa xấp xỉ `timeoutMs * (retries + 1)`.
+ *    Nên truyền `retries: 0` cho lời gọi RPC nối tiếp để fail-fast thay vì treo 30s (15s x 2).
+ * @returns Payload phản hồi thành công từ microservice
  */
-export async function sendKafkaMessage(client: ClientKafka, topic: string, data: any) {
+export async function sendKafkaMessage(
+  client: ClientKafka,
+  topic: string,
+  data: any,
+  options?: { timeoutMs?: number; retries?: number },
+) {
   try {
     const rawClient = client as any;
     const replyPattern = getReplyPattern(client, topic);
+    // Dùng giá trị mặc định 15s và retry 1 lần để tương thích ngược toàn bộ caller cũ
+    const timeoutMs = options?.timeoutMs ?? 15000;
+    const retries = options?.retries ?? 1;
 
+    // Đảm bảo reply pattern đã nằm trong danh sách theo dõi nội bộ của ClientKafka
     if (rawClient && Array.isArray(rawClient.responsePatterns)) {
       if (!rawClient.responsePatterns.includes(replyPattern)) {
         rawClient.responsePatterns.push(replyPattern);
       }
     }
 
+    // Gán partition mặc định 0 nếu chưa có assignment để KafkaJS nhận diện được reply topic
     if (rawClient && rawClient.consumerAssignments) {
       if (rawClient.consumerAssignments[replyPattern] === undefined) {
         rawClient.consumerAssignments[replyPattern] = 0;
@@ -153,13 +171,15 @@ export async function sendKafkaMessage(client: ClientKafka, topic: string, data:
       console.log(`[API-Gateway][sendKafkaMessage] Sending to topic "${topic}"`);
     }
 
+    // Chuẩn hóa payload sang JSON thuần (loại bỏ ObjectId/method đặc biệt trước khi đẩy qua Kafka)
     const payload = (data && typeof data === 'object') ? JSON.parse(JSON.stringify(data)) : data;
-    const result: any = await lastValueFrom(
-      client.send(topic, payload).pipe(
-        require('rxjs').timeout(15000),
-        require('rxjs').retry(1)
-      )
-    );
+    const rxjs = require('rxjs');
+    const source$ = client.send(topic, payload);
+    // Tách nhánh rõ ràng thay vì spread mảng vào pipe(...) để đảm bảo an toàn kiểu TypeScript (tránh lỗi TS2556)
+    const piped$ = retries > 0
+      ? source$.pipe(rxjs.timeout(timeoutMs), rxjs.retry(retries))
+      : source$.pipe(rxjs.timeout(timeoutMs));
+    const result: any = await lastValueFrom(piped$);
 
     if (process.env.DEBUG_KAFKA === 'true') {
       console.log(`[API-Gateway][sendKafkaMessage] Received response from topic "${topic}"`);

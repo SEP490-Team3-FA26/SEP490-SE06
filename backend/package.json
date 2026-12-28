@@ -22,7 +22,7 @@
     "test:all": "npm run test:rules && npm test",
     "test:ci": "jest --runInBand --forceExit --passWithNoTests --reporters=\"<rootDir>/scripts/tap-reporter.js\"",
     "// --- MICROSERVICES COMMANDS ---": "",
-    "start:gateway": "nest start api-gateway --watch",
+    "start:gateway": "nest start api-gateway -b swc --watch",
     "start:auth": "nest start auth-service -b swc --watch",
     "start:user": "nest start user-service -b swc --watch",
     "start:inventory": "nest start inventory-service -b swc --watch",

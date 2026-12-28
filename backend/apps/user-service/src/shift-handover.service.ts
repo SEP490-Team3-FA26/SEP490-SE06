@@ -484,16 +484,31 @@ export class ShiftHandoverService {
       throw new RpcException({ statusCode: 503, message: 'ORDER_SERVICE Kafka client chưa được kết nối' });
     }
 
-    const report: any = await sendKafkaMessage(this.orderClient, 'orders.pharmacist.kpi_report', {
-      branchId: params.branchId,
-      month: params.month ? Number(params.month) : undefined,
-      year: params.year ? Number(params.year) : undefined,
-      startDate: params.startDate,
-      endDate: params.endDate,
-      pharmacistId: params.pharmacistId,
-      pharmacistName: params.pharmacistName,
-      quota: params.quota ? Number(params.quota) : undefined,
-    });
+    // Giới hạn timeout 8s và không retry để tránh block quá sessionTimeout Kafka (30s) gây vòng lặp rebalance đá consumer group
+    let report: any;
+    try {
+      report = await sendKafkaMessage(
+        this.orderClient,
+        'orders.pharmacist.kpi_report',
+        {
+          branchId: params.branchId,
+          month: params.month ? Number(params.month) : undefined,
+          year: params.year ? Number(params.year) : undefined,
+          startDate: params.startDate,
+          endDate: params.endDate,
+          pharmacistId: params.pharmacistId,
+          pharmacistName: params.pharmacistName,
+          quota: params.quota ? Number(params.quota) : undefined,
+        },
+        { timeoutMs: 8000, retries: 0 },
+      );
+    } catch (err: any) {
+      const statusCode = typeof err?.getStatus === 'function' ? err.getStatus() : 504;
+      throw new RpcException({
+        statusCode,
+        message: err?.message || 'Lỗi timeout khi lấy báo cáo KPI Dược sĩ từ orders-service',
+      });
+    }
 
     try {
       const handoversRes: any = await this.getHandoverHistory({

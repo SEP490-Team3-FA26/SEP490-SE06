@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import {
   ShoppingCart, Minus, Plus, SearchIcon, Sparkles, XCircle, AlertTriangle, ShieldAlert,
   Banknote, QrCode, Printer, CheckCircle2, Mic, Square, Check, Loader2, X, Filter, ScanBarcode, Tag, Zap, Wifi,
-  Crown, HeartPulse, Gift, ShieldCheck, FileCheck2, BadgeCheck, UserCheck, UserPlus, AlertCircle, Camera, Trash2
+  Crown, HeartPulse, Gift, ShieldCheck, FileCheck2, BadgeCheck, UserCheck, UserPlus, AlertCircle, Camera, Trash2, Globe
 } from "lucide-react";
 import { medicineService } from "../../../services/inventory/medicine.service";
 import { orderService } from "../../../services/sales/order.service";
@@ -20,6 +20,7 @@ import { WifiScannerModal } from "./WifiScannerModal";
 import { LiveBarcodeScannerModal } from "./LiveBarcodeScannerModal";
 import CustomerClinicalModal from "./CustomerClinicalModal";
 import QuickRegisterCustomerModal from "./QuickRegisterCustomerModal";
+import { QuickTranslateModal } from "./QuickTranslateModal";
 import { customerService, AllergyCheckResult, QuickRegisterCustomerDto } from "../../../services/sales/customer.service";
 import {
   buildRetailDosageInstruction,
@@ -426,6 +427,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
   // AI Voice Recording States for Counter Sales
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [translateModalOpen, setTranslateModalOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [timer, setTimer] = useState(0);
   const [aiLoading, setAiLoading] = useState(false);
@@ -631,7 +633,10 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
     }, 250);
   };
 
-  const handleSendVoiceToAI = async () => {
+  const handleSendVoiceToAI = async (overrideSymptomText?: string) => {
+    const manualSymptom =
+      typeof overrideSymptomText === "string" ? overrideSymptomText.trim() : symptomText.trim();
+
     // Tự động dừng ghi âm nếu người dùng chưa bấm dừng
     if (recording && mediaRecorderRef.current) {
       try {
@@ -640,14 +645,19 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
       } catch (e) { }
     }
 
-    // Lấy blob hiện tại hoặc tái tạo từ các audio chunks đã thu thập
-    let currentBlob = voiceBlob;
-    if (!currentBlob && audioChunksRef.current && audioChunksRef.current.length > 0) {
+    // Nếu được chuyển thẳng từ modal phiên dịch thì bỏ qua file ghi âm cũ để ưu tiên triệu chứng vừa dịch
+    let currentBlob = typeof overrideSymptomText === "string" ? null : voiceBlob;
+    if (
+      typeof overrideSymptomText !== "string" &&
+      !currentBlob &&
+      audioChunksRef.current &&
+      audioChunksRef.current.length > 0
+    ) {
       currentBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
       setVoiceBlob(currentBlob);
     }
 
-    if (!currentBlob && !symptomText.trim()) {
+    if (!currentBlob && !manualSymptom) {
       showToast("Vui lòng ghi âm hoặc nhập triệu chứng bệnh nhân vào ô bên dưới!", "warning");
       return;
     }
@@ -687,7 +697,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
       // 2. Nếu voice không có kết quả mà ô triệu chứng có chữ (do Web Speech hoặc nhập tay) -> Gọi symptom-consult
       const drugsList = data?.prescription?.recommended_drugs || data?.aiSuggestion?.recommended_drugs || [];
       const hasVoiceDrugs = Array.isArray(drugsList) && drugsList.length > 0;
-      const textToConsult = symptomText.trim() || data?.transcribed_text?.trim();
+      const textToConsult = manualSymptom || data?.transcribed_text?.trim();
 
       if (!hasVoiceDrugs && textToConsult) {
         const res = await prescriptionService.consultBySymptoms(textToConsult, activeBranch);
@@ -703,7 +713,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
       }
 
       const finalDrugs = data?.prescription?.recommended_drugs || data?.aiSuggestion?.recommended_drugs || [];
-      const finalTranscribed = data?.transcribed_text || symptomText.trim();
+      const finalTranscribed = data?.transcribed_text || manualSymptom;
 
       if (!data || (!finalTranscribed && !finalDrugs.length)) {
         showToast("Chưa nhận diện được triệu chứng. Vui lòng nói vào mic rõ hơn hoặc gõ trực tiếp vào ô triệu chứng!", "warning");
@@ -2096,6 +2106,13 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
               title="Dùng điện thoại di động quét mã vạch sản phẩm không dây"
             >
               <Wifi size={15} /> Quét bằng điện thoại
+            </button>
+            <button
+              onClick={() => setTranslateModalOpen(true)}
+              className="px-4 py-3.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
+              title="Phiên dịch trực tiếp hai chiều với khách nước ngoài"
+            >
+              <Globe size={15} /> Dịch cho khách nước ngoài
             </button>
             <button
               onClick={() => setVoiceModalOpen(true)}
@@ -3587,7 +3604,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
                 {(voiceBlob || symptomText.trim()) && !recording && (
                   <button
-                    onClick={handleSendVoiceToAI}
+                    onClick={() => handleSendVoiceToAI()}
                     disabled={aiLoading || isTranscribing}
                     className="w-full py-3 bg-[#0057cd] hover:bg-[#00419e] text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
                   >
@@ -3916,6 +3933,19 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
           setSearchCustomerNotFound(false);
           setIsRegisterCustomerModalOpen(false);
           showToast(`Đã lưu & liên kết thành công hồ sơ dị ứng cho ${fullProfile.loyalty.fullName}!`, "success");
+        }}
+      />
+
+      <QuickTranslateModal
+        open={translateModalOpen}
+        onClose={() => setTranslateModalOpen(false)}
+        onTransferSymptoms={(symptomTextVi) => {
+          setSymptomText(symptomTextVi);
+          setVoiceBlob(null);
+          setAiResult(null);
+          setVoiceModalOpen(true);
+          // Chạy thẳng sang phân tích triệu chứng & gợi ý thuốc tương đương còn hàng tại chi nhánh
+          void handleSendVoiceToAI(symptomTextVi);
         }}
       />
     </div>

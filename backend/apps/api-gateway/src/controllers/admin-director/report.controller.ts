@@ -618,18 +618,35 @@ export class ReportController implements OnModuleInit {
     const days = periodDays ? Number(periodDays) : 30;
 
     try {
+      // Cache Redis ngắn hạn (5 phút) cho forecast dataset nhằm giảm tải inventory-service
+      const forecastCacheKey = `forecast:dataset:${targetBranchId || "all"}:${days}`;
       let rawDataset: any = [];
+      let loadedFromCache = false;
       try {
-        rawDataset = await sendKafkaMessage(
-          this.inventoryClient,
-          "inventory.reports.forecast_dataset",
-          {
-            periodDays: days,
-            branchId: targetBranchId,
-          },
-        );
-      } catch (kafkaErr) {
-        console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
+        const cachedDataset = await this.cacheManager.get<any[]>(forecastCacheKey);
+        if (Array.isArray(cachedDataset) && cachedDataset.length > 0) {
+          rawDataset = cachedDataset;
+          loadedFromCache = true;
+        }
+      } catch (_) {}
+
+      if (!loadedFromCache) {
+        try {
+          rawDataset = await sendKafkaMessage(
+            this.inventoryClient,
+            "inventory.reports.forecast_dataset",
+            {
+              periodDays: days,
+              branchId: targetBranchId,
+            },
+          );
+          // Chỉ lưu cache khi dữ liệu hợp lệ và không rỗng
+          if (Array.isArray(rawDataset) && rawDataset.length > 0) {
+            await this.cacheManager.set(forecastCacheKey, rawDataset, 300000).catch(() => {});
+          }
+        } catch (kafkaErr) {
+          console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
+        }
       }
 
       const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || "";
@@ -835,7 +852,8 @@ export class ReportController implements OnModuleInit {
   @Post("ai-forecast/train")
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin", "warehouse_manager")
+  // Cho phép director kích hoạt huấn luyện lại dự báo tại trang /director/ai-forecast
+  @Roles("admin", "director", "warehouse_manager")
   @ApiOperation({ summary: "Kích hoạt huấn luyện lại mô hình AI Forecast trên GPU/CPU (Async Kafka Event - Playbook v2.0)" })
   async triggerTrainAIForecast(@Req() req?: any) {
     // 🛡️ Tuân thủ Playbook v2.0: Không gọi HTTP trực tiếp giữa microservices, phát sự kiện một chiều qua Kafka

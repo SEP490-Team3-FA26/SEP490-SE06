@@ -30,6 +30,9 @@ async function bootstrap() {
             },
             consumer: {
               groupId: (process.env.KAFKA_GROUP_ID || 'wdp301-consumers') + '-user',
+              // Tăng sessionTimeout tránh Kafka đá consumer group khi RPC liên service bị chậm cục bộ
+              sessionTimeout: 60000,
+              heartbeatInterval: 5000,
             },
             subscribe: {
               allowAutoTopicCreation: true,

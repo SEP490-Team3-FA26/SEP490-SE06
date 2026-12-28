@@ -102,6 +102,7 @@ import { PharmacistLeaveRequest } from "./pages/pharmacist/PharmacistLeaveReques
 import PrescriptionManagement from "./pages/pharmacist/PrescriptionManagement";
 import OcrHistoryPage from "./pages/pharmacist/OcrHistoryPage";
 import VoiceConsultHistoryPage from "./pages/pharmacist/VoiceConsultHistoryPage";
+import LiveTranslatorPage from "./pages/pharmacist/LiveTranslatorPage";
 import GppSyncPage from "./pages/pharmacist/GppSyncPage";
 import { InspectorDashboard } from "./pages/inspector/InspectorDashboard";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -337,6 +338,7 @@ export default function App() {
               <Route path="prescriptions" element={<PrescriptionManagement />} />
               <Route path="ocr-history" element={<OcrHistoryPage />} />
               <Route path="ai-consultation" element={<VoiceConsultHistoryPage />} />
+              <Route path="live-translator" element={<LiveTranslatorPage />} />
               <Route path="gpp-sync" element={<GppSyncPage />} />
               <Route path="dispatch-approvals" element={<DispatchOrdersPage mode="PIC_APPROVAL" />} />
               <Route path="reports" element={<Reports />} />

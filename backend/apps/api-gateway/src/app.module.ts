@@ -443,6 +443,8 @@ export class AppGatewayModule implements OnModuleInit {
       "hr.shift_handover.accept",
       "hr.shift_handover.history",
       "hr.shift_handover.detail",
+      // Đăng ký sẵn reply topic báo cáo KPI dược sĩ tránh lỗi 504 do subscribe trễ
+      "hr.pharmacist.kpi_report",
       "hr.leave.balance",
       "hr.leave.my_list",
       "hr.leave.branch_list",
