@@ -11,6 +11,7 @@ comment code bằng tiếng việt
 
 - **Quy tắc Kẹp Bài Test Bắt Buộc Khi Viết Code Mới (Test-Coupled Mandate):**
   + Khi viết bất kỳ hàm, Service (`*.service.ts`) hoặc Controller (`*.controller.ts`) mới nào, **BẮT BUỘC PHẢI VIẾT KÈM FILE TEST (`*.spec.ts`) TƯƠNG ỨNG NGAY TRONG CÙNG LƯỢT PHÁT TRIỂN / COMMIT**.
+  + **Vị trí đặt file test Backend (Bắt buộc):** Toàn bộ file test backend (`*.spec.ts`, `*.test.ts`) **BẮT BUỘC đặt trong `backend/test/<service>/...`** (tương ứng cấu trúc service/module). Tuyệt đối **CẤM** viết hoặc đặt file kiểm thử bên trong `backend/apps/` (`backend/apps/*/src/**`).
   + Tuyệt đối không commit mã nguồn nghiệp vụ mới mà thiếu bài test (Chính sách Zero Untested Code).
   + Mọi bài test kẹp vào phải phân chia rõ ràng đủ 3 nhóm giá trị chuẩn Guideline:
     1. `[Normal Values]`: Luồng nghiệp vụ chuẩn, thành công.
