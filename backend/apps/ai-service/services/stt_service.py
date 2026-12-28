@@ -182,3 +182,142 @@ async def _transcribe_with_gemini(content: bytes, mime_type: str, google_key: st
             except Exception as e:
                 print(f"[STT Service] Google Direct {model} loi: {e}")
     return ""
+
+
+async def transcribe_audio_multilingual(
+    audio_file: UploadFile,
+    language: str | None = None,
+) -> dict:
+    """
+    Chuyển đổi âm thanh đa ngôn ngữ sang văn bản phục vụ phiên dịch quầy thuốc thời gian thực.
+    - Hỗ trợ tự động phát hiện ngôn ngữ khi `language` là None hoặc 'auto'.
+    - Chiến lược đa tầng: Groq Whisper Large V3 (verbose_json) -> Dự phòng Google Gemini Audio.
+    """
+    content = await audio_file.read()
+    # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
+    if len(content) < 500:
+        return {"text": "", "detected_language": ""}
+
+    filename = audio_file.filename or "audio.webm"
+    content_type = audio_file.content_type or "audio/webm"
+    normalized_lang = (language or "").strip().lower()
+    use_explicit_lang = bool(normalized_lang and normalized_lang != "auto")
+
+    # Bước 1: Ưu tiên Groq Whisper Large V3 hỗ trợ nhận diện đa ngôn ngữ & auto-detect
+    groq_key = os.getenv("GROQ_API_KEY") or os.getenv("EXPO_PUBLIC_GROQ_API_KEY")
+    if groq_key:
+        try:
+            # Dùng prompt đúng theo ngôn ngữ nói để tránh Whisper ảo giác/lẫn ngôn ngữ
+            if normalized_lang == "vi":
+                stt_prompt = (
+                    "Ngữ cảnh tư vấn tại nhà thuốc ở Việt Nam. Dược sĩ hỏi thăm triệu chứng "
+                    "và tư vấn liều dùng bằng tiếng Việt: sốt, đau đầu, đau nửa đầu, đau họng, "
+                    "sổ mũi, nghẹt mũi, ho khan, ho đờm, đau bụng, tiêu chảy, buồn nôn, dị ứng, "
+                    "uống sau ăn, ngày hai lần, paracetamol, panadol, hapacol, ibuprofen, smecta, oresol."
+                )
+            else:
+                stt_prompt = (
+                    "Pharmacy counter conversation in English. Recognize pain descriptions, symptoms, "
+                    "allergies, and medicine names accurately: headache, headaches, migraine, fever, "
+                    "cough, sore throat, runny nose, stomach pain, diarrhea, nausea, rash, allergy, "
+                    "allergic to, paracetamol, panadol, ibuprofen, aspirin, amoxicillin, vitamin C."
+                )
+
+            form_data = {
+                "model": "whisper-large-v3",
+                "response_format": "verbose_json",
+                "temperature": "0",
+                "prompt": stt_prompt,
+            }
+            if use_explicit_lang:
+                form_data["language"] = normalized_lang
+
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_key}"},
+                    files={"file": (filename, content, content_type)},
+                    data=form_data,
+                )
+
+                if response.status_code == 200:
+                    res_json = response.json()
+                    raw_text = re.sub(r"\s+", " ", (res_json.get("text") or "").strip())
+                    alpha_check = re.sub(r"[^0-9a-zA-ZÀ-ỹ\u00C0-\u024F\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\s]", "", raw_text).strip().lower()
+                    if alpha_check and alpha_check not in WHISPER_HALLUCINATION_PHRASES:
+                        detected = (res_json.get("language") or normalized_lang or "").strip().lower()
+                        from services.token_usage_service import record_token_usage
+                        usage = res_json.get("usage") or {}
+                        record_token_usage(
+                            provider="groq",
+                            model="whisper-large-v3",
+                            prompt_tokens=usage.get("prompt_tokens", 0),
+                            completion_tokens=usage.get("completion_tokens", 0),
+                            total_tokens=usage.get("total_tokens"),
+                            operation="stt_translate_audio",
+                            allow_zero_tokens=True,
+                        )
+                        return {
+                            "text": post_process_stt_text(raw_text) if detected in ("vi", "vietnamese") else raw_text,
+                            "detected_language": detected,
+                        }
+                else:
+                    print(f"Groq Whisper Multilingual cảnh báo ({response.status_code}): {response.text[:200]}")
+        except Exception as e:
+            print(f"Lỗi khi gọi Groq Whisper Multilingual: {e}")
+
+    # Bước 2: Dự phòng nhận diện đa ngôn ngữ qua Google Gemini Audio
+    google_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if google_key and len(google_key) > 10:
+        try:
+            lang_hint = f" (ngôn ngữ gợi ý: {normalized_lang})" if use_explicit_lang else ""
+            b64 = base64.b64encode(content).decode("utf-8")
+            m_type = content_type if content_type and "audio" in content_type else "audio/webm"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {
+                            "text": (
+                                f"Transcribe the following pharmacy counter speech verbatim in its original language{lang_hint}. "
+                                "Return ONLY a valid JSON object: {\"text\": \"...\", \"detected_language\": \"iso_639_1_code\"}. "
+                                "If there is only silence or noise, return {\"text\": \"\", \"detected_language\": \"\"}."
+                            )
+                        },
+                        {"inline_data": {"mime_type": m_type, "data": b64}},
+                    ]
+                }],
+                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+            }
+            models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                for model in models_to_try:
+                    try:
+                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={google_key}"
+                        res = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+                        if res.status_code == 200:
+                            import json as _json
+                            res_json = res.json()
+                            candidates = res_json.get("candidates", [])
+                            if candidates:
+                                raw = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                                parsed = _json.loads(raw)
+                                text = re.sub(r"\s+", " ", (parsed.get("text") or "").strip())
+                                detected = (parsed.get("detected_language") or normalized_lang or "").strip().lower()
+                                from services.token_usage_service import record_token_usage
+                                meta = res_json.get("usageMetadata") or {}
+                                record_token_usage(
+                                    provider="gemini",
+                                    model=model,
+                                    prompt_tokens=meta.get("promptTokenCount", 0),
+                                    completion_tokens=meta.get("candidatesTokenCount", 0),
+                                    total_tokens=meta.get("totalTokenCount"),
+                                    operation="stt_translate_audio",
+                                    allow_zero_tokens=True,
+                                )
+                                return {"text": text, "detected_language": detected}
+                    except Exception as e:
+                        print(f"[STT Multilingual] Gemini {model} loi: {e}")
+        except Exception as e:
+            print(f"Lỗi dự phòng Gemini Multilingual STT: {e}")
+
+    return {"text": "", "detected_language": ""}
