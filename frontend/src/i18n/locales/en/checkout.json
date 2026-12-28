@@ -1,0 +1,128 @@
+{
+  "qr": {
+    "generating": "Generating QR code..."
+  },
+  "alert": {
+    "defaultTitle": "Notice",
+    "ok": "OK",
+    "rxBlockedTitle": "Prescription checkout blocked",
+    "rxBlockedMessage": "Your order contains prescription-only medicines ({{names}}). Per Ministry of Health regulations, prescription medicines cannot be sold online. Please return to your cart to remove them or purchase in-store!",
+    "missingShipping": "Please fill in all required shipping details!",
+    "nameTooShort": "Recipient name is too short. Please check again!",
+    "invalidPhone": "Invalid phone number. Please enter a 10-digit Vietnamese phone number!",
+    "addressTooShort": "Delivery address is too short (minimum 5 characters)!",
+    "submitError": "System error while placing your order!",
+    "voucherEmpty": "Please enter a promo code",
+    "voucherError": "Failed to validate promo code",
+    "defaultGiftName": "Promotional gift",
+    "defaultUnit": "Box",
+    "qrExpiredTitle": "Payment expired",
+    "qrExpiredMessage": "The QR code has expired. Please place a new order.",
+    "paymentUnpaid": "Order #{{orderCode}} has not been paid or was cancelled.",
+    "paymentVerifyError": "Connection error while verifying order payment.",
+    "paymentNotRecorded": "Payment has not been recorded yet. Please try again or wait a few seconds.",
+    "paymentCheckError": "Failed to check payment status."
+  },
+  "hero": {
+    "eyebrow": "ABC Pharmacy GSP-Verified Secure Checkout",
+    "titleLine1": "Confirm Your Order",
+    "titleLine2": "Payment & Delivery",
+    "subtitle": "Enter your delivery address, apply loyalty points or promo vouchers, and choose a secure payment method.",
+    "itemCountLabel": "Items",
+    "itemCountValue": "{{count}} Items",
+    "pointsAvailableLabel": "Available Points",
+    "pointsValue": "{{points}} pts",
+    "totalLabel": "Order Total"
+  },
+  "verifying": {
+    "title": "Verifying PayOS transaction...",
+    "desc": "We are confirming your payment with PayOS. Please keep this tab open."
+  },
+  "rxWarning": {
+    "title": "Order contains prescription-only (Rx) items - Online checkout disabled",
+    "prefix": "Per Ministry of Health regulations, prescription medicines may only be dispensed in-store with a valid prescription. Please",
+    "backLink": "return to your cart",
+    "suffix": "to remove prescription items before checking out."
+  },
+  "shipping": {
+    "sectionTitle": "1. Shipping Information",
+    "nameLabel": "Recipient Name *",
+    "namePlaceholder": "John Doe",
+    "phoneLabel": "Phone Number *",
+    "addressLabel": "Delivery Address *",
+    "addressPlaceholder": "Street address, building, ward, district, city..."
+  },
+  "payment": {
+    "sectionTitle": "2. Payment Method",
+    "cod": "Cash on Delivery (COD)",
+    "card": "Credit Card",
+    "qr": "QR Code / VNPay",
+    "submitRxBlocked": "Order contains Rx items - Cannot check out",
+    "submitting": "Processing order...",
+    "submitBtn": "Place Order & Pay"
+  },
+  "summary": {
+    "title": "Order Summary",
+    "giftBadge": "🎁 Free Gift",
+    "itemMeta": "{{qty}} {{unit}} x {{price}}",
+    "voucherLabel": "Promo Code / Voucher",
+    "appliedCode": "Applied code:",
+    "discountAmount": "Discount -{{amount}}",
+    "voucherPlaceholder": "Enter voucher code...",
+    "apply": "Apply",
+    "usePoints": "Redeem loyalty points ({{tier}})",
+    "pointsLimit": "/ {{points}} pts (Save {{amount}})",
+    "pointsMaxNote": "* Up to 50% of order value (max {{points}} pts)",
+    "subtotal": "Subtotal",
+    "vipDiscount": "VIP Silver discount (5%)",
+    "voucherDiscount": "Promo voucher ({{code}})",
+    "redeemedPoints": "Loyalty points redeemed",
+    "vat": "Value-added tax (VAT 8%)",
+    "earnedPoints": "Points earned",
+    "earnedPointsValue": "+{{points}} pts",
+    "total": "Total"
+  },
+  "empty": {
+    "title": "No items to check out",
+    "desc": "You have no items ready for checkout. Return to the shop to add products!",
+    "cta": "Browse Shop"
+  },
+  "success": {
+    "title": "Order placed successfully!",
+    "orderCodePrefix": "Your order code is",
+    "orderCodeSuffix": ". Our pharmacy is packing your items and will hand them over to our courier shortly.",
+    "pharmacyName": "WDP PHARMACY CHAIN",
+    "pharmacyAddress": "3/2 Street, Hai Chau District, Da Nang",
+    "pharmacyPhone": "Support: 0236 123 456",
+    "orderIdLabel": "Order ID:",
+    "dateLabel": "Date:",
+    "receiverLabel": "Recipient:",
+    "phoneLabel": "Phone:",
+    "addressLabel": "Address:",
+    "paymentLabel": "Payment:",
+    "itemsHeading": "Order Items (FIFO Pricing)",
+    "subtotalLabel": "Subtotal:",
+    "memberDiscountLabel": "Member discount (5%):",
+    "voucherDiscountLabel": "Promo voucher ({{code}}):",
+    "redeemedPointsLabel": "Loyalty points redeemed:",
+    "vatLabel": "VAT (8%):",
+    "earnedPointsLabel": "Points earned:",
+    "totalLabel": "GRAND TOTAL:",
+    "rewardTitle": "⭐ RATE OUR SERVICE - EARN REWARDS ⭐",
+    "rewardDescPrefix": "Earn",
+    "rewardDescHighlight": "+1,000 - 2,000 pts",
+    "rewardDescSuffix": "and discount vouchers!",
+    "reviewBtn": "⭐ Review & Earn",
+    "printBtn": "Print Receipt",
+    "viewOrdersBtn": "View Orders",
+    "backToShopBtn": "Back to Shop"
+  },
+  "qrModal": {
+    "title": "Scan VietQR to Pay",
+    "descPrefix": "Scan the VietQR code below with your Mobile Banking app to pay",
+    "waiting": "Waiting for your bank transfer (Auto-updating...)",
+    "expiresIn": "QR code expires in: {{time}}",
+    "checkBtn": "Check Payment",
+    "closeBtn": "Close"
+  }
+}

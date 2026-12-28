@@ -90,7 +90,13 @@ export class SupplierServiceService implements OnModuleInit {
   }
 
   async update(id: string, data: any) {
-    return await this.supplierModel.findByIdAndUpdate(id, data, { new: true }).exec();
+    // Lọc bỏ khóa bắt đầu bằng "$", chứa "." hoặc "_id" để chống operator injection qua Kafka payload
+    const safeUpdate: Record<string, any> = {};
+    for (const [k, v] of Object.entries(data || {})) {
+      if (k === '_id' || k.startsWith('$') || k.includes('.')) continue;
+      safeUpdate[k] = v;
+    }
+    return await this.supplierModel.findByIdAndUpdate(id, { $set: safeUpdate }, { new: true }).exec();
   }
 
   async delete(id: string) {

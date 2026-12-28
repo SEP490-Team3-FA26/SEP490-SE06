@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { customerService, CustomerClinicalSafety } from '../services/sales/customer.service';
 import { authService } from '../services/auth/auth.service';
+import { getLocalizedErrorMessage } from '../i18n/errorMessage';
 
 /**
  * Custom Hook quản lý toàn bộ trạng thái & nghiệp vụ Hồ sơ Y khoa & Dị ứng cá nhân
  * Tuân thủ nghiêm ngặt chuẩn kiến trúc FE-ARCH 3 tầng (Playbook v2.0 & abc-frontend-skill)
  */
 export function useCustomerMedicalRecord(options?: { autoEditIfIncomplete?: boolean }) {
+  const { t } = useTranslation('medical');
   const [profile, setProfile] = useState<CustomerClinicalSafety>({
     allergies: [],
     allergicMedicines: [],
@@ -79,7 +82,7 @@ export function useCustomerMedicalRecord(options?: { autoEditIfIncomplete?: bool
       if (err.message === 'UNAUTHORIZED') {
         setIsLoggedIn(false);
       } else {
-        setErrorMsg(err.response?.data?.message || err.message || 'Lỗi khi tải hồ sơ bệnh án');
+        setErrorMsg(getLocalizedErrorMessage(err, 'medical:record.hook.loadError'));
       }
     } finally {
       setLoading(false);
@@ -108,14 +111,14 @@ export function useCustomerMedicalRecord(options?: { autoEditIfIncomplete?: bool
       };
 
       await customerService.updateMyClinicalProfile(payload);
-      setSuccessMsg('Đã cập nhật hồ sơ bệnh án thành công!');
+      setSuccessMsg(t('record.hook.saveSuccess'));
       setIsEditing(false);
       // Áp dụng Delayed Re-fetch (800ms) chuẩn Event-Driven Kafka Playbook v2.0
       setTimeout(() => {
         loadData();
       }, 800);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || err.message || 'Lỗi khi cập nhật hồ sơ bệnh án');
+      setErrorMsg(getLocalizedErrorMessage(err, 'medical:record.hook.saveError'));
     } finally {
       setSaving(false);
     }

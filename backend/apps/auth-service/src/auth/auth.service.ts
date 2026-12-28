@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   UnauthorizedException,
+  ForbiddenException,
   ConflictException,
   NotFoundException,
   BadRequestException,
@@ -125,7 +126,8 @@ export class AuthService implements OnApplicationBootstrap {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    const role = dto.role ?? UserRole.USER;
+    // Luôn ép quyền thấp nhất (user) cho mọi yêu cầu đăng ký công khai, chống leo thang đặc quyền
+    const role = UserRole.USER;
 
     const newUser = new this.userModel({
       fullName: dto.fullName,
@@ -475,7 +477,8 @@ export class AuthService implements OnApplicationBootstrap {
         console.warn(`⚠️ [MOCK EMAIL] Gửi email đến ${email}. Mã OTP: ${otp}`);
       }
     } catch (error: any) {
-      console.error(`❌ [Email Error] Lỗi enqueue mail: ${error.message}`);
+      console.error(`❌ [Email Error] Lỗi gửi mail OTP: ${error.message}`);
+      throw new InternalServerErrorException('Không thể gửi email mã xác nhận lúc này. Vui lòng thử lại sau.');
     }
 
     return { message: 'Mã xác nhận đã được gửi đến email của bạn!' };
@@ -501,7 +504,19 @@ export class AuthService implements OnApplicationBootstrap {
 
     let user: any = await this.userModel.findOne({ email });
 
+    // Danh sách vai trò đặc quyền bị cấm tạo/ghi đè qua event đồng bộ Kafka chung
+    const PROTECTED_ROLES = new Set([UserRole.ADMIN, UserRole.DIRECTOR, 'admin', 'director']);
+    const incomingRole = String(payload.role || '').toLowerCase();
+
     if (user) {
+      const existingRole = String(user.role || '').toLowerCase();
+      // Không cho phép event đồng bộ ghi đè tài khoản admin/director hiện hữu hoặc nâng quyền lên admin/director
+      if (PROTECTED_ROLES.has(existingRole)) {
+        throw new ForbiddenException('Không được phép ghi đè tài khoản admin/director qua sự kiện đồng bộ');
+      }
+      if (incomingRole && PROTECTED_ROLES.has(incomingRole)) {
+        throw new ForbiddenException('Không được phép nâng quyền lên admin/director qua sự kiện đồng bộ');
+      }
       // Cập nhật thông tin nhân sự (chỉ hash mật khẩu khi có truyền password mới)
       if (payload.fullName) user.fullName = payload.fullName;
       if (payload.role) user.role = payload.role as any;
@@ -516,6 +531,10 @@ export class AuthService implements OnApplicationBootstrap {
       user.isApproved = 'approved';
       await user.save();
     } else {
+      // Không cho phép tạo mới tài khoản đặc quyền admin/director qua sự kiện đồng bộ Kafka
+      if (incomingRole && PROTECTED_ROLES.has(incomingRole)) {
+        throw new ForbiddenException('Không được phép tạo tài khoản admin/director qua sự kiện đồng bộ');
+      }
       // Chỉ hash mật khẩu khi tạo mới tài khoản trong Auth Service (sinh ngẫu nhiên nếu không truyền)
       const passwordHash =
         payload.passwordHash ||

@@ -173,6 +173,7 @@ describe('UserServiceController', () => {
       expect(mockUserService.updateEmployee).toHaveBeenCalledWith('existing-manager-id', {
         branchId: 'BR-009',
         role: 'branch',
+        requesterRole: 'admin',
       });
       expect(res.branchCode).toBe('BR-009');
     });

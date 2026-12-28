@@ -1,5 +1,8 @@
 // ProductReviewModal.tsx - Modal Đánh Giá & Xem Tất Cả Review Sản Phẩm Thuốc Trên Web (UC-77)
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatDate as formatIntlDate, formatVND } from '../../i18n/format';
+import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 import {
   Star,
   X,
@@ -38,12 +41,26 @@ const POSITIVE_TAGS = ['Hiệu quả tốt', 'Đóng gói cẩn thận', 'Giao h
 const NEUTRAL_TAGS = ['Dùng được', 'Bình thường'];
 const NEGATIVE_TAGS = ['Kém hiệu quả', 'Bao bì xấu', 'Giao trễ', 'Khác hàng mô tả'];
 
-const RATING_DESC: Record<number, { label: string; color: string }> = {
-  5: { label: 'Tuyệt vời & Rất khuyến nghị', color: 'text-amber-500' },
-  4: { label: 'Hài lòng', color: 'text-emerald-600' },
-  3: { label: 'Bình thường', color: 'text-amber-600' },
-  2: { label: 'Không hài lòng', color: 'text-orange-600' },
-  1: { label: 'Rất thất vọng', color: 'text-rose-600' },
+const RATING_DESC: Record<number, { key: string; color: string }> = {
+  5: { key: 'reviewModal.rating5', color: 'text-amber-500' },
+  4: { key: 'reviewModal.rating4', color: 'text-emerald-600' },
+  3: { key: 'reviewModal.rating3', color: 'text-amber-600' },
+  2: { key: 'reviewModal.rating2', color: 'text-orange-600' },
+  1: { key: 'reviewModal.rating1', color: 'text-rose-600' },
+};
+
+const REVIEW_TAG_KEYS: Record<string, string> = {
+  'Hiệu quả tốt': 'reviewModal.tags.effective',
+  'Đóng gói cẩn thận': 'reviewModal.tags.goodPackaging',
+  'Giao hàng nhanh': 'reviewModal.tags.fastDelivery',
+  'Hàng chính hãng': 'reviewModal.tags.authentic',
+  'Giá hợp lý': 'reviewModal.tags.fairPrice',
+  'Dùng được': 'reviewModal.tags.usable',
+  'Bình thường': 'reviewModal.tags.average',
+  'Kém hiệu quả': 'reviewModal.tags.ineffective',
+  'Bao bì xấu': 'reviewModal.tags.badPackaging',
+  'Giao trễ': 'reviewModal.tags.lateDelivery',
+  'Khác hàng mô tả': 'reviewModal.tags.notAsDescribed',
 };
 
 export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
@@ -54,6 +71,9 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
   initialMode = 'WRITE',
   onSuccess,
 }) => {
+  const { t, i18n } = useTranslation('product');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
+  const trTag = (tag: string) => (REVIEW_TAG_KEYS[tag] ? t(REVIEW_TAG_KEYS[tag]) : tag);
   const [mode, setMode] = useState<'WRITE' | 'VIEW_ALL'>(initialMode);
 
   // Form State
@@ -90,7 +110,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
   const [medicineDetail, setMedicineDetail] = useState<any>(null);
 
   const medicineId = medicine?.id || medicine?._id || medicine?.medicineId || '';
-  const medicineName = medicine?.name || medicine?.medicineName || 'Sản phẩm thuốc';
+  const medicineName = medicine?.name || medicine?.medicineName || t('reviewModal.defaultMedicine');
   const orderId = order?.id || order?._id || (order ? 'ORD-GUEST' : 'ORD-ONLINE');
   const orderCode = String(order?.orderCode || orderId);
 
@@ -117,7 +137,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
     (Array.isArray(medicine?.images) && medicine?.images[0]) ||
     'https://images.unsplash.com/photo-1584017911766-d451b3d0e843?w=500&auto=format&fit=crop&q=60';
   const displayPrice = medicineDetail?.price || medicine?.price;
-  const displayUnit = medicineDetail?.unit || medicine?.unit || 'Hộp';
+  const displayUnit = medicineDetail?.unit || medicine?.unit || t('reviewModal.defaultUnit');
   const displayCategory = medicineDetail?.category || medicine?.category;
 
   // Điền trước thông tin người dùng từ localStorage hoặc đơn hàng
@@ -191,13 +211,13 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
     if (!files || files.length === 0) return;
 
     if (images.length >= 3) {
-      showToast('Bạn chỉ có thể tải lên tối đa 3 ảnh đánh giá.', 'warning');
+      showToast(t('reviewModal.maxImagesError'), 'warning');
       return;
     }
 
     const file = files[0];
     if (file.size > 5 * 1024 * 1024) {
-      showToast('Dung lượng ảnh tối đa là 5MB.', 'warning');
+      showToast(t('reviewModal.maxSizeError'), 'warning');
       return;
     }
 
@@ -209,7 +229,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
         setImages((prev) => [...prev, res.url]);
       }
     } catch (err: any) {
-      setErrorMessage(err?.response?.data?.message || err.message || 'Lỗi khi tải ảnh lên Cloudinary');
+      setErrorMessage(getLocalizedErrorMessage(err, 'product:reviewModal.uploadError'));
     } finally {
       setIsUploadingImage(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -224,15 +244,15 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!medicineId) {
-      setErrorMessage('Không tìm thấy thông tin sản phẩm để đánh giá');
+      setErrorMessage(t('reviewModal.missingProductError'));
       return;
     }
     if (!reviewerName.trim()) {
-      setErrorMessage('Vui lòng nhập họ và tên của bạn');
+      setErrorMessage(t('reviewModal.missingNameError'));
       return;
     }
     if (!reviewerPhone.trim()) {
-      setErrorMessage('Vui lòng nhập số điện thoại');
+      setErrorMessage(t('reviewModal.missingPhoneError'));
       return;
     }
 
@@ -256,7 +276,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
 
       await productReviewService.submitReview(medicineId, payload);
 
-      setSuccessMessage('🎉 Đã gửi đánh giá thành công! Cảm ơn bạn đã phản hồi.');
+      setSuccessMessage(t('reviewModal.submitSuccess'));
       
       // Tự động làm mới danh sách bài đánh giá ngay lập tức
       await fetchReviews();
@@ -270,7 +290,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
         setSuccessMessage(null);
       }, 1200);
     } catch (err: any) {
-      setErrorMessage(err?.response?.data?.message || err.message || 'Lỗi khi gửi đánh giá');
+      setErrorMessage(getLocalizedErrorMessage(err, 'product:reviewModal.submitError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -322,10 +342,10 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black text-slate-800">
-                Đánh Giá & Review Sản Phẩm
+                {t('reviewModal.title')}
               </h3>
               <p className="text-xs text-slate-500 font-medium">
-                {medicineName} {summary?.averageRating ? `• ⭐ ${summary.averageRating}/5 (${summary.totalReviews} đánh giá)` : ''}
+                {medicineName} {summary?.averageRating ? t('reviewModal.summarySuffix', { avg: summary.averageRating, count: summary.totalReviews }) : ''}
               </p>
             </div>
           </div>
@@ -334,7 +354,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 rounded-full transition-all cursor-pointer"
-            title="Đóng modal"
+            title={t('reviewModal.closeTitle')}
           >
             <X size={20} />
           </button>
@@ -350,7 +370,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             }`}
           >
             <Sparkles size={14} />
-            <span>Viết Đánh Giá Mới</span>
+            <span>{t('reviewModal.tabWrite')}</span>
           </button>
 
           <button
@@ -364,7 +384,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             }`}
           >
             <MessageSquare size={14} />
-            <span>Xem Tất Cả Đánh Giá ({summary?.totalReviews || totalCount})</span>
+            <span>{t('reviewModal.tabViewAll', { count: summary?.totalReviews || totalCount })}</span>
           </button>
         </div>
 
@@ -417,10 +437,10 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   <div className="flex items-center gap-2.5 mt-1 text-xs text-slate-500">
                     {displayPrice && (
                       <strong className="text-blue-600 font-bold">
-                        {displayPrice.toLocaleString()} đ / {displayUnit}
+                        {formatVND(displayPrice, currentLng)} / {displayUnit}
                       </strong>
                     )}
-                    {orderCode && <span>• Đơn hàng #{orderCode}</span>}
+                    {orderCode && <span>{t('reviewModal.orderCodeLabel', { code: orderCode })}</span>}
                   </div>
                 </div>
               </div>
@@ -428,7 +448,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
               {/* Bộ chọn số sao tương tác */}
               <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-center space-y-2">
                 <label className="text-xs font-bold text-slate-700 block">
-                  Chất lượng sản phẩm thuốc thế nào?
+                  {t('reviewModal.ratingQuestion')}
                 </label>
                 <div className="flex items-center justify-center gap-2 py-1">
                   {[1, 2, 3, 4, 5].map((starIndex) => {
@@ -441,7 +461,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                         onMouseEnter={() => setHoverRating(starIndex)}
                         onMouseLeave={() => setHoverRating(0)}
                         className="p-1 hover:scale-125 transition-transform cursor-pointer"
-                        title={`${starIndex} sao`}
+                        title={t('reviewModal.starCount', { count: starIndex })}
                       >
                         <Star
                           size={32}
@@ -457,7 +477,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                 </div>
                 <div className="text-xs font-bold">
                   <span className={RATING_DESC[rating]?.color || 'text-slate-700'}>
-                    {rating} sao — {RATING_DESC[rating]?.label}
+                    {t('reviewModal.starRatingLabel', { count: rating, label: RATING_DESC[rating] ? t(RATING_DESC[rating].key) : '' })}
                   </span>
                 </div>
               </div>
@@ -465,7 +485,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
               {/* Tags cảm nhận nhanh */}
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-2">
-                  Cảm nhận nhanh của bạn:
+                  {t('reviewModal.quickFeelLabel')}
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {currentTags.map((tag, idx) => {
@@ -482,7 +502,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                         }`}
                       >
                         <Tag size={12} />
-                        <span>{tag}</span>
+                        <span>{trTag(tag)}</span>
                       </button>
                     );
                   })}
@@ -492,25 +512,25 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
               {/* Nhận xét chi tiết */}
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                  Chia sẻ thêm về trải nghiệm sử dụng (Tùy chọn):
+                  {t('reviewModal.commentLabel')}
                 </label>
                 <textarea
                   rows={3}
                   maxLength={1000}
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
-                  placeholder="Hãy chia sẻ thêm về tác dụng hạ sốt/giảm đau, hạn sử dụng, bao bì bảo quản GSP hoặc tư vấn của dược sĩ..."
+                  placeholder={t('reviewModal.commentPlaceholder')}
                   className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                 />
                 <div className="text-[11px] text-slate-400 text-right mt-1">
-                  {comment.length} / 1000 ký tự
+                  {t('reviewModal.charCount', { count: comment.length })}
                 </div>
               </div>
 
               {/* Tải ảnh thực tế lên Cloudinary */}
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                  Hình ảnh thực tế sản phẩm (Tối đa 3 ảnh):
+                  {t('reviewModal.imagesLabel')}
                 </label>
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -521,14 +541,14 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                     >
                       <img
                         src={imgUrl}
-                        alt={`Ảnh ${idx + 1}`}
+                        alt={t('reviewModal.imageAlt', { index: idx + 1 })}
                         className="w-full h-full object-cover"
                       />
                       <button
                         type="button"
                         onClick={() => removeImage(idx)}
                         className="absolute top-1 right-1 p-1 bg-slate-900/70 text-white rounded-full hover:bg-rose-600 transition-colors cursor-pointer"
-                        title="Xóa ảnh"
+                        title={t('reviewModal.removeImageTitle')}
                       >
                         <X size={12} />
                       </button>
@@ -545,12 +565,12 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                       {isUploadingImage ? (
                         <>
                           <Loader2 size={18} className="animate-spin text-emerald-600" />
-                          <span className="text-[10px] font-bold">Đang tải...</span>
+                          <span className="text-[10px] font-bold">{t('reviewModal.uploading')}</span>
                         </>
                       ) : (
                         <>
                           <Upload size={18} />
-                          <span className="text-[10px] font-bold">Thêm ảnh</span>
+                          <span className="text-[10px] font-bold">{t('reviewModal.addImage')}</span>
                         </>
                       )}
                     </button>
@@ -564,7 +584,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   />
                 </div>
                 <span className="text-[11px] text-slate-400 block mt-1.5">
-                  Ảnh được lưu trữ an toàn trên máy chủ Cloudinary CDN.
+                  {t('reviewModal.cdnNote')}
                 </span>
               </div>
 
@@ -572,20 +592,20 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Họ và tên của bạn:
+                    {t('reviewModal.nameLabel')}
                   </label>
                   <input
                     type="text"
                     required
                     value={reviewerName}
                     onChange={(e) => setReviewerName(e.target.value)}
-                    placeholder="Nguyễn Văn A"
+                    placeholder={t('reviewModal.namePlaceholder')}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-sky-500"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Số điện thoại xác thực:
+                    {t('reviewModal.phoneLabel')}
                   </label>
                   <input
                     type="tel"
@@ -598,7 +618,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                 </div>
               </div>
               <p className="text-[11px] text-slate-400 italic">
-                🔒 Số điện thoại của bạn sẽ được bảo mật và ẩn 4 số giữa khi hiển thị công khai.
+                {t('reviewModal.phonePrivacyNote')}
               </p>
 
               {/* Nút Submit */}
@@ -608,7 +628,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   onClick={onClose}
                   className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
-                  Để sau
+                  {t('reviewModal.later')}
                 </button>
                 <button
                   type="submit"
@@ -618,12 +638,12 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   {isSubmitting ? (
                     <>
                       <Loader2 size={16} className="animate-spin" />
-                      <span>Đang gửi đánh giá...</span>
+                      <span>{t('reviewModal.submitting')}</span>
                     </>
                   ) : (
                     <>
                       <Star size={15} className="fill-white" />
-                      <span>GỬI ĐÁNH GIÁ SẢN PHẨM</span>
+                      <span>{t('reviewModal.submit')}</span>
                     </>
                   )}
                 </button>
@@ -660,10 +680,10 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
                     {displayPrice && (
                       <span className="text-blue-600 font-bold">
-                        {displayPrice.toLocaleString()} đ / {displayUnit}
+                        {formatVND(displayPrice, currentLng)} / {displayUnit}
                       </span>
                     )}
-                    <span>• {summary?.totalReviews || totalCount} đánh giá từ khách hàng</span>
+                    <span>{t('reviewModal.reviewCountSuffix', { count: summary?.totalReviews || totalCount })}</span>
                   </div>
                 </div>
                 <button
@@ -672,7 +692,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                   className="hidden sm:inline-flex px-3.5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-bold items-center gap-1.5 transition-all shrink-0 cursor-pointer shadow-sm"
                 >
                   <Sparkles size={13} />
-                  <span>Viết đánh giá</span>
+                  <span>{t('reviewModal.writeReviewShort')}</span>
                 </button>
               </div>
 
@@ -697,7 +717,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                       ))}
                     </div>
                     <span className="text-xs font-bold text-slate-500">
-                      {summary.totalReviews} bài đánh giá
+                      {t('reviewModal.totalReviews', { count: summary.totalReviews })}
                     </span>
                   </div>
 
@@ -739,7 +759,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                       : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  Tất cả ({summary?.totalReviews || totalCount})
+                  {t('reviews.filterAll', { count: summary?.totalReviews || totalCount })}
                 </button>
                 {[5, 4, 3, 2, 1].map((s) => (
                   <button
@@ -755,7 +775,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {s} sao ({summary?.ratingBreakdown[s] || 0})
+                    {t('reviewModal.starCount', { count: s })} ({summary?.ratingBreakdown[s] || 0})
                   </button>
                 ))}
               </div>
@@ -764,15 +784,15 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
               {loadingReviews ? (
                 <div className="py-8 flex flex-col items-center justify-center text-slate-400 gap-2">
                   <Loader2 size={24} className="animate-spin text-emerald-600" />
-                  <span className="text-xs font-semibold text-slate-500">Đang tải danh sách đánh giá...</span>
+                  <span className="text-xs font-semibold text-slate-500">{t('reviewModal.loadingList')}</span>
                 </div>
               ) : reviews.length === 0 ? (
                 <div className="py-12 border border-dashed border-slate-200 rounded-2xl text-center space-y-3 bg-slate-50/50">
                   <MessageSquare size={36} className="text-slate-300 mx-auto" />
                   <div>
-                    <h5 className="text-sm font-bold text-slate-700">Chưa có đánh giá nào</h5>
+                    <h5 className="text-sm font-bold text-slate-700">{t('reviewModal.emptyTitle')}</h5>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Hãy là người đầu tiên chia sẻ cảm nhận về sản phẩm này!
+                      {t('reviewModal.emptyDesc')}
                     </p>
                   </div>
                   <button
@@ -781,7 +801,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                     className="px-4 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Sparkles size={14} />
-                    <span>Viết Đánh Giá Ngay</span>
+                    <span>{t('reviewModal.writeNow')}</span>
                   </button>
                 </div>
               ) : (
@@ -810,13 +830,13 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                                   {rev.isVerifiedPurchase && (
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-bold">
                                       <ShieldCheck size={10} />
-                                      <span>Đã mua tại nhà thuốc</span>
+                                      <span>{t('reviewModal.boughtAtPharmacy')}</span>
                                     </span>
                                   )}
                                 </div>
                                 <span className="text-[10px] text-slate-400">
                                   {cleanPhone ? cleanPhone + ' • ' : ''}
-                                  {new Date(rev.createdAt).toLocaleDateString('vi-VN')}
+                                  {formatIntlDate(rev.createdAt, currentLng)}
                                 </span>
                               </div>
                             </div>
@@ -840,12 +860,12 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                       {/* Tags */}
                       {rev.tags && rev.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
-                          {rev.tags.map((t, tidx) => (
+                          {rev.tags.map((tag, tidx) => (
                             <span
                               key={tidx}
                               className="px-2 py-0.5 bg-sky-50 text-sky-700 rounded-md text-[10px] font-semibold"
                             >
-                              {t}
+                              {trTag(tag)}
                             </span>
                           ))}
                         </div>
@@ -862,7 +882,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                       {rev.images && rev.images.length > 0 && (
                         <div className="pt-1 space-y-1.5">
                           <span className="text-[10px] font-bold text-slate-400 block">
-                            📷 Hình ảnh thực tế từ người mua ({rev.images.length}):
+                            {t('reviewModal.buyerImages', { count: rev.images.length })}
                           </span>
                           <div className="flex gap-2.5 flex-wrap">
                             {rev.images.map((img, iidx) => (
@@ -871,11 +891,11 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                                 type="button"
                                 onClick={() => setLightboxImage(img)}
                                 className="group relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-slate-200 overflow-hidden hover:border-sky-500 transition-all cursor-pointer bg-slate-50 shadow-xs"
-                                title="Bấm để xem ảnh phóng to"
+                                title={t('reviewModal.zoomTitle')}
                               >
                                 <img
                                   src={img}
-                                  alt="Ảnh đánh giá thực tế"
+                                  alt={t('reviewModal.reviewImageAlt')}
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                                 />
@@ -900,7 +920,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                           }`}
                         >
                           <ThumbsUp size={12} className={votedReviews[rev._id] ? 'fill-sky-600' : ''} />
-                          <span>Hữu ích ({rev.helpfulCount || 0})</span>
+                          <span>{t('reviewModal.helpfulBtn', { count: rev.helpfulCount || 0 })}</span>
                         </button>
                       </div>
                     </div>
@@ -916,10 +936,10 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                         className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40 transition-colors cursor-pointer flex items-center gap-1"
                       >
                         <ChevronLeft size={14} />
-                        <span>Trang trước</span>
+                        <span>{t('reviewModal.prevPage')}</span>
                       </button>
                       <span>
-                        Trang {page} / {totalPages}
+                        {t('reviewModal.pageOf', { page, total: totalPages })}
                       </span>
                       <button
                         type="button"
@@ -927,7 +947,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                         onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                         className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40 transition-colors cursor-pointer flex items-center gap-1"
                       >
-                        <span>Trang sau</span>
+                        <span>{t('reviewModal.nextPage')}</span>
                         <ChevronRight size={14} />
                       </button>
                     </div>
@@ -947,7 +967,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             <div className="relative max-w-2xl max-h-[85vh] p-2" onClick={(e) => e.stopPropagation()}>
               <img
                 src={lightboxImage}
-                alt="Phóng to ảnh"
+                alt={t('reviewModal.zoomAlt')}
                 className="max-h-[80vh] max-w-full rounded-2xl object-contain shadow-2xl"
               />
               <button

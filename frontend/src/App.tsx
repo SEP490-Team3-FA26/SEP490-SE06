@@ -25,7 +25,6 @@ import { VerifyEmail } from "./pages/auth/VerifyEmail";
 // Common Pages
 import { DashboardHome } from "./components/common/Dashboard";
 import { Profile } from "./components/common/Profile";
-import { Settings } from "./components/common/Settings";
 import { AIInsights } from "./components/common/AIInsights";
 import { AIForecast } from "./components/common/AIForecast";
 import { LotTracking } from "./components/common/LotTracking";
@@ -190,7 +189,6 @@ export default function App() {
               <Route path="lot-tracking" element={<LotTracking />} />
               <Route path="feedbacks" element={<BranchFeedbackPage />} />
               <Route path="profile" element={<Profile />} />
-              <Route path="settings" element={<Settings />} />
 
               <Route path="master-data/products" element={<Products />} />
               <Route path="master-data/suppliers" element={<Suppliers />} />
@@ -253,7 +251,6 @@ export default function App() {
               <Route path="lot-tracking" element={<LotTracking />} />
               <Route path="feedbacks" element={<BranchFeedbackPage />} />
               <Route path="profile" element={<Profile />} />
-              <Route path="settings" element={<Settings />} />
 
               <Route path="inventory" element={<Inventory />} />
               <Route path="inventory/checks" element={<InventoryCheck />} />

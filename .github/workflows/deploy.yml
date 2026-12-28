@@ -1,19 +1,9 @@
 name: CI/CD — Test (dev + main + feature branches) · Deploy EC2 (main only)
 
-# ──────────────────────────────────────────────────────────────
-#  push dev/feat/* → job "build-and-test" (lint + test + verify build)
-#  push main       → job "build-and-test" + job "deploy" (build prod → ECR → EC2)
-#
-# Dockerfiles:
-#   backend/docker/backend.Dockerfile      ← PRODUCTION (build TS → JS, ít RAM)
-#   backend/docker/backend.Dockerfile.dev  ← DEV LOCAL (ts-node hot-reload)
-#
-# Required GitHub repo secrets (chỉ cần cho job deploy / main):
-#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY   (CI user push ECR)
-#   EC2_HOST                                   (IP/DNS EC2)
-#   EC2_SSH_KEY                                (private key .pem)
-# Repo variable: AWS_REGION (mặc định ap-southeast-1)
-# ──────────────────────────────────────────────────────────────
+# Giới hạn quyền mặc định tối thiểu cho GitHub Actions token
+permissions:
+  contents: read
+
 
 on:
   push:
@@ -73,16 +63,6 @@ jobs:
         with:
           context: backend
           file: backend/docker/backend.Dockerfile
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build bot-simulator image (verify, no push)
-        if: github.ref != 'refs/heads/main'
-        uses: docker/build-push-action@v6
-        with:
-          context: bot-simulator
-          file: bot-simulator/Dockerfile
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max

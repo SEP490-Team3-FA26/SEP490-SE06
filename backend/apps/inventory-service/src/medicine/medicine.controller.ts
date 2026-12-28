@@ -2,12 +2,14 @@ import { Controller } from '@nestjs/common';
 import { MessagePattern, EventPattern, Payload, RpcException } from '@nestjs/microservices';
 import { MedicineService } from './medicine.service';
 import { RecommendationService } from './recommendation.service';
+import { AllergyCheckService } from './allergy-check.service';
 
 @Controller()
 export class MedicineController {
   constructor(
     private readonly medicineService: MedicineService,
     private readonly recommendationService: RecommendationService,
+    private readonly allergyCheckService: AllergyCheckService,
   ) { }
 
   @MessagePattern('inventory.medicine.list')
@@ -483,6 +485,20 @@ export class MedicineController {
       if (error instanceof RpcException) throw error;
       throw new RpcException(error.message || 'Lỗi hệ thống khi lấy thống kê lô thuốc chi nhánh');
     }
+  }
+
+  // =========================================================================
+  // KIỂM TRA CHÉO DỊ ỨNG & CHỐNG CHỈ ĐỊNH LÂM SÀNG (UC-107)
+  // =========================================================================
+  @MessagePattern('inventory.medicine.allergy_check')
+  checkCartAllergyAndContraindications(@Payload() data: any) {
+    let payload: any;
+    try {
+      payload = typeof data === 'string' ? JSON.parse(data) : (data || {});
+    } catch {
+      throw new RpcException({ statusCode: 400, message: 'Dữ liệu JSON không hợp lệ' });
+    }
+    return this.allergyCheckService.checkCart(payload);
   }
 }
 

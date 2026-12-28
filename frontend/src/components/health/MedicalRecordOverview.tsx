@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { CustomerClinicalSafety } from '../../services/sales/customer.service';
 import { ClinicalHistorySection } from './ClinicalHistorySection';
 
@@ -65,6 +66,7 @@ export const MedicalRecordOverview: React.FC<MedicalRecordOverviewProps> = ({
   tierName,
   medicalCode,
 }) => {
+  const { t } = useTranslation('medical');
   const allergyGroups = profile.allergies || [];
   const allergicMeds = profile.allergicMedicines || [];
   const allergicIngredients = profile.allergicIngredients || [];
@@ -75,62 +77,62 @@ export const MedicalRecordOverview: React.FC<MedicalRecordOverviewProps> = ({
       {/* ================= I. HÀNH CHÍNH ================= */}
       <section className="space-y-2.5">
         <h2 className="text-sm font-bold uppercase tracking-wide text-slate-950">
-          I. HÀNH CHÍNH:
+          {t('overview.section1Title')}
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-x-6 gap-y-2.5">
           <DottedField
-            label="1. Họ và tên (In hoa):"
+            label={t('overview.fullNameLabel')}
             value={displayName.toUpperCase()}
             className="sm:col-span-7"
             valueClassName="font-bold tracking-wide"
           />
           <DottedField
-            label="2. Nhóm máu:"
+            label={t('overview.bloodTypeLabel')}
             value={displayBloodType}
             className="sm:col-span-5"
             valueClassName="font-bold"
           />
 
           <DottedField
-            label="3. Điện thoại:"
+            label={t('overview.phoneLabel')}
             value={displayPhone}
             className="sm:col-span-6"
           />
           <DottedField
-            label="4. Email:"
-            value={displayEmail || 'Chưa cập nhật'}
+            label={t('overview.emailLabel')}
+            value={displayEmail || t('overview.notUpdated')}
             className="sm:col-span-6"
           />
 
           <DottedField
-            label="5. Địa chỉ:"
-            value={displayAddress || 'Chưa cập nhật'}
+            label={t('overview.addressLabel')}
+            value={displayAddress || t('overview.notUpdated')}
             className="sm:col-span-12"
           />
 
           <DottedField
-            label="6. Mã hồ sơ:"
+            label={t('overview.medicalCodeLabel')}
             value={medicalCode}
             className="sm:col-span-5"
             valueClassName="font-mono font-bold text-xs"
           />
           <div className="sm:col-span-7 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="text-[13px] text-slate-900">7. Hạng thành viên:</span>
+            <span className="text-[13px] text-slate-900">{t('overview.tierLabel')}</span>
             <span className="text-[13px] font-bold border-b border-dotted border-slate-500 px-1.5">
               {tierName || 'Bronze'}
             </span>
           </div>
 
           <div className="sm:col-span-12 flex flex-wrap items-center gap-x-6 gap-y-1.5 pt-0.5">
-            <span className="text-[13px] text-slate-900">8. Trạng thái khai báo y tế:</span>
+            <span className="text-[13px] text-slate-900">{t('overview.statusLabel')}</span>
             <FormCheckBox
               checked={Boolean(profile.hasCompletedHealthOnboarding)}
-              label="1. Đã hoàn tất"
+              label={t('overview.statusCompleted')}
             />
             <FormCheckBox
               checked={!profile.hasCompletedHealthOnboarding}
-              label="2. Chưa hoàn tất"
+              label={t('overview.statusIncomplete')}
             />
           </div>
         </div>
@@ -139,7 +141,7 @@ export const MedicalRecordOverview: React.FC<MedicalRecordOverviewProps> = ({
       {/* ================= II. TIỀN SỬ DỊ ỨNG & BỆNH LÝ NỀN (KHUNG Ô VUÔNG) ================= */}
       <section className="space-y-2">
         <h2 className="text-sm font-bold uppercase tracking-wide text-slate-950">
-          II. THÔNG TIN Y KHOA &amp; AN TOÀN DÙNG THUỐC:
+          {t('overview.section2Title')}
         </h2>
 
         <div className="border border-slate-900 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-900">
@@ -147,29 +149,29 @@ export const MedicalRecordOverview: React.FC<MedicalRecordOverviewProps> = ({
           <div className="divide-y divide-slate-900">
             <div className="p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[13px] font-bold">9. Tiền sử dị ứng thuốc:</span>
+                <span className="text-[13px] font-bold">{t('overview.allergyHistoryLabel')}</span>
                 <div className="flex items-center gap-3">
-                  <FormCheckBox checked={!hasAllergies} label="Không" />
-                  <FormCheckBox checked={hasAllergies} label="Có" />
+                  <FormCheckBox checked={!hasAllergies} label={t('overview.no')} />
+                  <FormCheckBox checked={hasAllergies} label={t('overview.yes')} />
                 </div>
               </div>
               <DottedField
-                label="- Nhóm thuốc / Dị nguyên:"
-                value={allergyGroups.length > 0 ? allergyGroups.join(', ') : 'Không ghi nhận'}
+                label={t('overview.allergyGroupLabel')}
+                value={allergyGroups.length > 0 ? allergyGroups.join(', ') : t('overview.noneRecorded')}
               />
             </div>
 
             <div className="p-3 space-y-2">
-              <span className="text-[13px] font-bold block">10. Biệt dược từng dị ứng:</span>
+              <span className="text-[13px] font-bold block">{t('overview.allergicMedsLabel')}</span>
               <div className="min-h-[28px] border-b border-dotted border-slate-500 text-[13px] leading-relaxed pb-1">
-                {allergicMeds.length > 0 ? allergicMeds.join(', ') : 'Không ghi nhận'}
+                {allergicMeds.length > 0 ? allergicMeds.join(', ') : t('overview.noneRecorded')}
               </div>
             </div>
 
             <div className="p-3 space-y-2">
-              <span className="text-[13px] font-bold block">11. Hoạt chất dị ứng:</span>
+              <span className="text-[13px] font-bold block">{t('overview.allergicIngredientsLabel')}</span>
               <div className="min-h-[28px] border-b border-dotted border-slate-500 text-[13px] leading-relaxed pb-1">
-                {allergicIngredients.length > 0 ? allergicIngredients.join(', ') : 'Chưa có ghi nhận'}
+                {allergicIngredients.length > 0 ? allergicIngredients.join(', ') : t('overview.noRecordYet')}
               </div>
             </div>
           </div>
@@ -178,31 +180,31 @@ export const MedicalRecordOverview: React.FC<MedicalRecordOverviewProps> = ({
           <div className="divide-y divide-slate-900 flex flex-col">
             <div className="p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[13px] font-bold">12. Bệnh lý nền / Mãn tính:</span>
+                <span className="text-[13px] font-bold">{t('overview.conditionsLabel')}</span>
                 <div className="flex items-center gap-3">
-                  <FormCheckBox checked={!hasConditions} label="Không" />
-                  <FormCheckBox checked={hasConditions} label="Có" />
+                  <FormCheckBox checked={!hasConditions} label={t('overview.no')} />
+                  <FormCheckBox checked={hasConditions} label={t('overview.yes')} />
                 </div>
               </div>
               <div className="min-h-[52px] border-b border-dotted border-slate-500 text-[13px] leading-relaxed pb-1">
-                {conditions.length > 0 ? conditions.join(', ') : 'Không ghi nhận bệnh lý mãn tính'}
+                {conditions.length > 0 ? conditions.join(', ') : t('overview.noChronicConditions')}
               </div>
             </div>
 
             <div className="p-3 space-y-2 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-bold">13. Ghi chú điều trị đặc biệt:</span>
+                <span className="text-[13px] font-bold">{t('overview.notesLabel')}</span>
               </div>
               <div className="min-h-[72px] text-[13px] leading-relaxed whitespace-pre-line">
-                {profile.medicalNotes || 'Không có ghi chú y khoa bổ sung.'}
+                {profile.medicalNotes || t('overview.noNotes')}
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ================= III. LỊCH SỬ CẬP NHẬT HỒ SƠ ================= */}
-      <ClinicalHistorySection history={profile.clinicalProfileHistory} />
+      {/* ================= III. LỊCH SỬ CẬP NHẬT HỒ SƠ (Bật song ngữ cho giao diện khách hàng) ================= */}
+      <ClinicalHistorySection history={profile.clinicalProfileHistory} enableI18n={true} />
     </div>
   );
 };

@@ -18,7 +18,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Build tất cả services (nest build sẽ output vào ./dist) — fail-fast nếu có lỗi biên dịch
+# Build tất cả services (fail-fast nếu lỗi compile TypeScript)
 RUN npm run build:all
 
 # ============================================================
@@ -32,12 +32,11 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --legacy-peer-deps
 
-# Copy source để ts-node không cần thiết – chỉ dùng dist
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/apps ./apps
-COPY --from=builder /app/tsconfig*.json ./
+# Copy compiled JS và cấu hình tối thiểu (không copy source TS apps/ vào image production)
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/tsconfig*.json ./
 
-# Chạy bằng user non-root (node) kèm group mosquitto (gid 1883) để ghi server.key quyền 0640
+# Chạy container bằng user non-root (node) kèm group mosquitto (gid 1883) để ghi server.key quyền 0640
 RUN addgroup -g 1883 mosquitto && addgroup node mosquitto \
     && mkdir -p /app/iot-pki /app/iot-pki-broker \
     && chown -R node:node /app /app/iot-pki \

@@ -6,5 +6,5 @@
 - Avoid hanging interactive shell sessions or unbuffered long-running loops without timeouts.
 
 ## Workspace & Monorepo Guidance
-- This project is a monorepo containing `backend`, `frontend`, `mobile`, `infra`, and `bot-simulator`.
+- This project is a monorepo containing `backend`, `frontend`, `mobile`, and `infra`.
 - Refer to `package.json` and dependency manifests for packages; do not scan or index files inside `node_modules` or build directories.

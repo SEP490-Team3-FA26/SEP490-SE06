@@ -13,6 +13,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { customerService } from '../../services/sales/customer.service';
+import { useTranslation } from 'react-i18next';
+import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 
 interface FirstTimeHealthOnboardingModalProps {
   isOpen: boolean;
@@ -23,7 +25,7 @@ interface FirstTimeHealthOnboardingModalProps {
   isRequired?: boolean;
 }
 
-// Danh sách các nhóm dị ứng thuốc phổ biến
+// Danh sách giá trị gốc lưu DB & ánh xạ khóa i18n để chỉ dịch nhãn hiển thị
 const POPULAR_ALLERGIES = [
   'Penicillin / Beta-lactam',
   'Cephalosporin',
@@ -35,7 +37,18 @@ const POPULAR_ALLERGIES = [
   'Hải sản / Thực phẩm',
 ];
 
-// Danh sách bệnh nền / bệnh lý mãn tính thường gặp
+const ALLERGY_LABEL_KEYS: Record<string, string> = {
+  'Penicillin / Beta-lactam': 'onboarding.allergies.penicillin',
+  Cephalosporin: 'onboarding.allergies.cephalosporin',
+  'Aspirin & NSAIDs (Ibuprofen, Diclofenac)': 'onboarding.allergies.nsaids',
+  'Sulfonamide (Sulfa / Bactrim)': 'onboarding.allergies.sulfonamide',
+  Paracetamol: 'onboarding.allergies.paracetamol',
+  'Kháng sinh Macrolid': 'onboarding.allergies.macrolide',
+  'Phấn hoa / Bụi mịn': 'onboarding.allergies.pollen',
+  'Hải sản / Thực phẩm': 'onboarding.allergies.seafood',
+};
+
+// Danh sách bệnh nền / bệnh lý mãn tính thường gặp (giữ nguyên giá trị lưu DB)
 const POPULAR_CONDITIONS = [
   'Viêm loét dạ dày - tá tràng',
   'Tăng huyết áp',
@@ -49,13 +62,28 @@ const POPULAR_CONDITIONS = [
   'Gút (Gout)',
 ];
 
+const CONDITION_LABEL_KEYS: Record<string, string> = {
+  'Viêm loét dạ dày - tá tràng': 'onboarding.conditions.pepticUlcer',
+  'Tăng huyết áp': 'onboarding.conditions.hypertension',
+  'Đái tháo đường (Tiểu đường)': 'onboarding.conditions.diabetes',
+  'Hen suyễn (Hen phế quản)': 'onboarding.conditions.asthma',
+  'Suy gan / Men gan cao': 'onboarding.conditions.liverDisease',
+  'Suy thận / Bệnh thận mạn': 'onboarding.conditions.kidneyDisease',
+  'Bệnh mạch vành / Tim mạch': 'onboarding.conditions.cardiovascular',
+  'Phụ nữ đang mang thai': 'onboarding.conditions.pregnant',
+  'Phụ nữ đang cho con bú': 'onboarding.conditions.breastfeeding',
+  'Gút (Gout)': 'onboarding.conditions.gout',
+};
+
 export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
-  userFullName = 'Quý khách',
+  userFullName,
   isRequired = true, // Mặc định là bắt buộc hoàn thành khai báo khi đăng nhập lần đầu
 }) => {
+  const { t } = useTranslation('medical');
+  const displayName = userFullName || t('onboarding.guestFallback');
   // Trạng thái tick chọn "Hoàn toàn khỏe mạnh"
   const [isHealthyNoAllergy, setIsHealthyNoAllergy] = useState(false);
 
@@ -156,7 +184,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
       onClose();
     } catch (err: any) {
       console.error('Lỗi khi lưu hồ sơ y khoa:', err);
-      setErrorMsg(err.response?.data?.message || err.message || 'Không thể lưu hồ sơ y tế. Vui lòng thử lại.');
+      setErrorMsg(getLocalizedErrorMessage(err, 'medical:onboarding.saveError'));
     } finally {
       setSaving(false);
     }
@@ -165,7 +193,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
   const handleSkip = () => {
     // Nếu là form bắt buộc (Hard Gate), không cho phép bỏ qua
     if (isRequired) {
-      setErrorMsg('⚠️ Để đảm bảo an toàn tính mạng và tránh sốc phản vệ khi mua thuốc, bạn bắt buộc phải hoàn thành khai báo y tế (hoặc tick chọn "Tôi hoàn toàn khỏe mạnh")!');
+      setErrorMsg(t('onboarding.requiredError'));
       return;
     }
     // Tạm thời bỏ qua trong phiên hiện tại
@@ -183,19 +211,19 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
           <div className="flex items-center justify-between">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-xs font-bold uppercase tracking-wider text-teal-50">
               <Sparkles size={13} className="text-amber-300" />
-              <span>Bảo vệ an toàn dùng thuốc</span>
+              <span>{t('onboarding.badge')}</span>
             </div>
             <div className="flex items-center gap-2">
               {isRequired ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-amber-950 uppercase tracking-wide">
-                  Bắt buộc
+                  {t('onboarding.requiredBadge')}
                 </span>
               ) : (
                 <button
                   type="button"
                   onClick={handleSkip}
                   className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
-                  title="Để sau"
+                  title={t('onboarding.skipTitle')}
                 >
                   <X size={20} />
                 </button>
@@ -203,10 +231,10 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             </div>
           </div>
           <h2 className="text-2xl font-black mt-3 tracking-tight">
-            Khai báo Hồ sơ Y tế & Tiền sử Dị ứng
+            {t('onboarding.title')}
           </h2>
           <p className="text-xs text-teal-100 mt-1 max-w-lg leading-relaxed">
-            Xin chào <strong>{userFullName}</strong>! Để tránh nguy cơ sốc phản vệ và tương tác thuốc nguy hiểm, hệ thống AI & Dược sĩ ABC Pharmacy sẽ tự động đối soát mỗi khi bạn mua thuốc.
+            {t('onboarding.subtitlePrefix')} <strong>{displayName}</strong>{t('onboarding.subtitleSuffix')}
           </p>
         </div>
 
@@ -230,10 +258,10 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             <div>
               <div className="font-extrabold text-sky-900 text-sm flex items-center gap-1.5">
                 <UserCheck size={16} className="text-sky-700" />
-                <span>Tôi hoàn toàn khỏe mạnh, không có tiền sử dị ứng và không có bệnh lý nền</span>
+                <span>{t('onboarding.healthyTitle')}</span>
               </div>
               <p className="text-xs text-sky-700 mt-0.5">
-                Chọn mục này nếu bạn chưa từng bị dị ứng bất kỳ loại thuốc/thực phẩm nào và không mắc các bệnh mạn tính.
+                {t('onboarding.healthyDesc')}
               </p>
             </div>
           </label>
@@ -243,9 +271,9 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-800">
                 <ShieldAlert size={18} className="text-rose-600" />
-                <span>1. Tiền sử dị ứng thuốc & hoạt chất</span>
+                <span>{t('onboarding.section1Title')}</span>
               </div>
-              <span className="text-[11px] text-slate-400 font-medium">Chọn các nhóm bạn từng bị dị ứng</span>
+              <span className="text-[11px] text-slate-400 font-medium">{t('onboarding.section1Hint')}</span>
             </div>
 
             {/* Danh sách nhóm dị ứng phổ biến */}
@@ -263,7 +291,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
                         : 'bg-white text-slate-700 border-slate-200 hover:border-rose-300 hover:bg-rose-50/50'
                     }`}
                   >
-                    {allergy}
+                    {ALLERGY_LABEL_KEYS[allergy] ? t(ALLERGY_LABEL_KEYS[allergy]) : allergy}
                   </button>
                 );
               })}
@@ -272,12 +300,12 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             {/* Ô thêm thuốc dị ứng cụ thể */}
             <div className="pt-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                Tên thuốc / biệt dược cụ thể bạn từng bị dị ứng (nếu nhớ):
+                {t('onboarding.medInputLabel')}
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="VD: Augmentin, Klamentin, Panadol Extra, Aspirin..."
+                  placeholder={t('onboarding.medInputPlaceholder')}
                   value={newMedInput}
                   onChange={(e) => setNewMedInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addAllergicMed())}
@@ -288,7 +316,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
                   onClick={addAllergicMed}
                   className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Plus size={14} /> Thêm thuốc
+                  <Plus size={14} /> {t('onboarding.addMedBtn')}
                 </button>
               </div>
 
@@ -317,12 +345,12 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             {/* Ô thêm thành phần hoạt chất dị ứng */}
             <div className="pt-1">
               <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                Thành phần hoạt chất dị ứng (nếu có xét nghiệm dị nguyên):
+                {t('onboarding.ingredientInputLabel')}
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="VD: Amoxicillin, Ibuprofen, Sulfamethoxazole..."
+                  placeholder={t('onboarding.ingredientInputPlaceholder')}
                   value={newIngredientInput}
                   onChange={(e) => setNewIngredientInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addAllergicIngredient())}
@@ -333,7 +361,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
                   onClick={addAllergicIngredient}
                   className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Plus size={14} /> Thêm hoạt chất
+                  <Plus size={14} /> {t('onboarding.addIngredientBtn')}
                 </button>
               </div>
 
@@ -366,9 +394,9 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-800">
                 <HeartPulse size={18} className="text-teal-600" />
-                <span>2. Bệnh nền & Thể trạng đặc biệt</span>
+                <span>{t('onboarding.section2Title')}</span>
               </div>
-              <span className="text-[11px] text-slate-400 font-medium">Dùng để kiểm tra chống chỉ định thuốc</span>
+              <span className="text-[11px] text-slate-400 font-medium">{t('onboarding.section2Hint')}</span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-2 gap-2">
@@ -385,7 +413,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
                         : 'bg-white border-slate-200 text-slate-700 hover:border-teal-200 hover:bg-slate-50'
                     }`}
                   >
-                    <span>{cond}</span>
+                    <span>{CONDITION_LABEL_KEYS[cond] ? t(CONDITION_LABEL_KEYS[cond]) : cond}</span>
                     {isSelected && <CheckCircle2 size={15} className="text-teal-600 shrink-0 ml-1" />}
                   </button>
                 );
@@ -399,32 +427,32 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Nhóm máu (tùy chọn)
+                {t('onboarding.bloodTypeLabel')}
               </label>
               <select
                 value={bloodType}
                 onChange={(e) => setBloodType(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:bg-white focus:outline-none focus:border-blue-500"
               >
-                <option value="Chưa rõ">Chưa rõ / Chưa xét nghiệm</option>
-                <option value="A+">Nhóm máu A (Rh+)</option>
-                <option value="A-">Nhóm máu A (Rh-)</option>
-                <option value="B+">Nhóm máu B (Rh+)</option>
-                <option value="B-">Nhóm máu B (Rh-)</option>
-                <option value="AB+">Nhóm máu AB (Rh+)</option>
-                <option value="AB-">Nhóm máu AB (Rh-)</option>
-                <option value="O+">Nhóm máu O (Rh+)</option>
-                <option value="O-">Nhóm máu O (Rh-)</option>
+                <option value="Chưa rõ">{t('onboarding.bloodUnknownOption')}</option>
+                <option value="A+">{t('onboarding.bloodOptionLabel', { type: 'A (Rh+)' })}</option>
+                <option value="A-">{t('onboarding.bloodOptionLabel', { type: 'A (Rh-)' })}</option>
+                <option value="B+">{t('onboarding.bloodOptionLabel', { type: 'B (Rh+)' })}</option>
+                <option value="B-">{t('onboarding.bloodOptionLabel', { type: 'B (Rh-)' })}</option>
+                <option value="AB+">{t('onboarding.bloodOptionLabel', { type: 'AB (Rh+)' })}</option>
+                <option value="AB-">{t('onboarding.bloodOptionLabel', { type: 'AB (Rh-)' })}</option>
+                <option value="O+">{t('onboarding.bloodOptionLabel', { type: 'O (Rh+)' })}</option>
+                <option value="O-">{t('onboarding.bloodOptionLabel', { type: 'O (Rh-)' })}</option>
               </select>
             </div>
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Ghi chú y tế đặc biệt / Chỉ định của bác sĩ
+                {t('onboarding.notesLabel')}
               </label>
               <input
                 type="text"
-                placeholder="VD: Tiền sử sốt co giật, phẫu thuật stent tim mạch..."
+                placeholder={t('onboarding.notesPlaceholder')}
                 value={medicalNotes}
                 onChange={(e) => setMedicalNotes(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:border-blue-500"
@@ -438,7 +466,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
           {isRequired ? (
             <div className="flex items-center gap-1.5 text-xs text-amber-800 font-semibold">
               <AlertCircle size={15} className="text-amber-600 shrink-0" />
-              <span>Bắt buộc hoàn thành (hoặc tick "Hoàn toàn khỏe mạnh")</span>
+              <span>{t('onboarding.requiredFooter')}</span>
             </div>
           ) : (
             <button
@@ -447,7 +475,7 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
               disabled={saving}
               className="px-4 py-2.5 text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-xl transition-colors cursor-pointer"
             >
-              Để sau (Nhắc tôi lần sau)
+              {t('onboarding.skipBtn')}
             </button>
           )}
 
@@ -460,11 +488,11 @@ export const FirstTimeHealthOnboardingModal: React.FC<FirstTimeHealthOnboardingM
             {saving ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Đang lưu hồ sơ...</span>
+                <span>{t('onboarding.savingBtn')}</span>
               </>
             ) : (
               <>
-                <span>Lưu hồ sơ & Kích hoạt bảo vệ</span>
+                <span>{t('onboarding.saveBtn')}</span>
                 <ArrowRight size={16} />
               </>
             )}

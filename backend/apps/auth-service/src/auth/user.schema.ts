@@ -78,7 +78,7 @@ export class User extends Document {
   fullName: string;
 
   /** Phân quyền truy cập theo hệ thống RBAC (Admin, Dược sĩ, Kho, Giám đốc, Khách hàng...) */
-  @Prop({ type: String, enum: UserRole, default: UserRole.PHARMACIST })
+  @Prop({ type: String, enum: UserRole, default: UserRole.USER })
   role: UserRole;
 
   /** Trạng thái kích hoạt tài khoản (true: đang hoạt động, false: đã bị khóa/ban) */

@@ -39,6 +39,9 @@ import {
   AI_TERMS_VERSION,
 } from "../../constants/aiTerms";
 import api from "../../services/core/api";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
+import { resolveIntlLocale } from "../../i18n/format";
 
 interface ChatWindowProps {
   isOpen: boolean;
@@ -67,19 +70,27 @@ const STORAGE_FULLSCREEN_KEY = "abc_pharmacy_chat_is_fullscreen";
 const INITIAL_WELCOME_MESSAGE: MessageItem = {
   id: "welcome-1",
   sender: "bot",
-  text: "Xin chào! Tôi là Trợ lý Dược sĩ Bồ Câu AI của ABC Pharmacy. Bạn đang gặp triệu chứng gì hoặc cần tư vấn sử dụng thuốc nào hôm nay?",
-  timestamp: "Vừa xong",
-  disclaimer: "Tư vấn AI mang tính chất tham khảo y khoa, không thay thế chẩn đoán của bác sĩ.",
+  text: i18n.t("widget.welcomeText", { ns: "ai" }),
+  timestamp: i18n.t("widget.welcomeTimestamp", { ns: "ai" }),
+  disclaimer: i18n.t("widget.welcomeDisclaimer", { ns: "ai" }),
 };
 
 const createNewSession = (): ChatSession => {
   const now = Date.now();
   return {
     id: `session_${now}`,
-    title: "Cuộc trò chuyện mới",
+    title: i18n.t("widget.defaultSessionTitle", { ns: "ai" }),
     createdAt: now,
     updatedAt: now,
-    messages: [{ ...INITIAL_WELCOME_MESSAGE, id: `welcome_${now}` }],
+    messages: [
+      {
+        id: `welcome_${now}`,
+        sender: "bot",
+        text: i18n.t("widget.welcomeText", { ns: "ai" }),
+        timestamp: i18n.t("widget.welcomeTimestamp", { ns: "ai" }),
+        disclaimer: i18n.t("widget.welcomeDisclaimer", { ns: "ai" }),
+      },
+    ],
   };
 };
 
@@ -89,6 +100,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onMinimize,
   defaultFullscreen = false,
 }) => {
+  const { t, i18n: i18nHook } = useTranslation("ai");
+  const intlLocale = resolveIntlLocale(i18nHook.resolvedLanguage);
   // Fullscreen state with persistent storage
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
     if (defaultFullscreen) return true;
@@ -276,7 +289,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
       const mapped: ChatSession[] = rawList.map((cs) => ({
         id: cs.id,
-        title: cs.title || "Cuộc trò chuyện",
+        title: cs.title || t("widget.fallbackSessionTitle"),
         createdAt: cs.createdAt || Date.now(),
         updatedAt: cs.updatedAt || Date.now(),
         messages: [],
@@ -477,9 +490,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   ) => {
     const now = Date.now();
     const targetSession = (sessionsRef.current || []).find((s) => s.id === currentSessionId);
-    let nextTitle = targetSession?.title || "Cuộc trò chuyện mới";
+    let nextTitle = targetSession?.title || t("widget.defaultSessionTitle");
     if (
-      (!nextTitle || nextTitle === "Cuộc trò chuyện mới") &&
+      (!nextTitle ||
+        nextTitle === "Cuộc trò chuyện mới" ||
+        nextTitle === "New conversation") &&
       autoTitleQuery &&
       autoTitleQuery.trim().length > 0
     ) {
@@ -567,7 +582,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     try {
       const added = await addToCartItem(drug);
       if (added) {
-        showToast(`Đã thêm "${drug.name}" vào giỏ hàng`);
+        showToast(t("widget.toasts.addedOne", { name: drug.name }));
         return true;
       }
       return false;
@@ -587,10 +602,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         }
       }
       if (count > 0) {
-        showToast(`Đã thêm ${count} sản phẩm vào giỏ hàng!`);
+        showToast(t("widget.toasts.addedMany", { count }));
       }
     } catch {
-      showToast("Lỗi khi thêm danh sách thuốc");
+      showToast(t("widget.toasts.addError"));
     }
   };
 
@@ -607,7 +622,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       updateCurrentSessionMessages([...messages, msg]);
     },
     onEmptyCart: () => {
-      showToast("Giỏ hàng của bạn đang trống!");
+      showToast(t("widget.toasts.emptyCart"));
     },
     onError: (errMsg) => {
       showToast(errMsg);
@@ -629,8 +644,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const userPromptMsg: MessageItem = {
       id: `user-buy-${Date.now()}`,
       sender: "user",
-      text: `Mua ngay sản phẩm "${drug.name}"`,
-      timestamp: new Date().toLocaleTimeString("vi-VN", {
+      text: t("widget.buyNowPrompt", { name: drug.name }),
+      timestamp: new Date().toLocaleTimeString(intlLocale, {
         hour: "2-digit",
         minute: "2-digit",
       }),
@@ -645,14 +660,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const successMsg: MessageItem = {
       id: `bot-paid-${Date.now()}`,
       sender: "bot",
-      text: `🎉 Đã nhận thanh toán thành công qua PayOS cho đơn hàng #${orderCode}! Hệ thống đã lên đơn giao hàng — anh/chị chờ vài phút tài xế mang tới ngay nhé, dự kiến giao trong 30-35 phút nữa ạ. Cảm ơn anh/chị! ❤️`,
-      timestamp: new Date().toLocaleTimeString("vi-VN", {
+      text: t("widget.payosSuccessBotMsg", { orderCode }),
+      timestamp: new Date().toLocaleTimeString(intlLocale, {
         hour: "2-digit",
         minute: "2-digit",
       }),
     };
     updateCurrentSessionMessages([...messages, successMsg]);
-    showToast("Thanh toán PayOS thành công!");
+    showToast(t("widget.toasts.payosSuccess"));
   };
 
   const handleSendMessage = async (text: string, imageBase64?: string) => {
@@ -662,7 +677,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     // Nguyên tắc Fail-closed: Bắt buộc đã xác nhận nội quy mới được gửi tin nhắn
     if (!hasAcceptedTerms) {
       setShowTermsModal(true);
-      showToast("Vui lòng đọc và xác nhận nội quy AI trước khi tiếp tục!");
+      showToast(t("widget.toasts.mustAcceptTerms"));
       return;
     }
 
@@ -671,7 +686,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       sender: "user",
       text: trimmedText,
       imageUrl: imageBase64,
-      timestamp: new Date().toLocaleTimeString("vi-VN", {
+      timestamp: new Date().toLocaleTimeString(intlLocale, {
         hour: "2-digit",
         minute: "2-digit",
       }),
@@ -760,12 +775,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         const botMsg: MessageItem = {
           id: `bot-${Date.now()}`,
           sender: "bot",
-          text: res.message || res.reply || "Cảm ơn bạn đã chia sẻ, dưới đây là thông tin y khoa từ Dược sĩ.",
+          text: res.message || res.reply || t("widget.defaultBotReply"),
           drugs: res.drugs || [],
           warnings: res.warnings || "",
           follow_up_question: res.follow_up_question || "",
-          disclaimer: res.disclaimer || "Tư vấn AI mang tính chất tham khảo, không thay thế khám trực tiếp tại cơ sở y tế.",
-          timestamp: new Date().toLocaleTimeString("vi-VN", {
+          disclaimer: res.disclaimer || t("widget.defaultDisclaimer"),
+          timestamp: new Date().toLocaleTimeString(intlLocale, {
             hour: "2-digit",
             minute: "2-digit",
           }),
@@ -776,8 +791,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         const errorMsg: MessageItem = {
           id: `bot-err-${Date.now()}`,
           sender: "bot",
-          text: res?.message || res?.reply || "Xin lỗi, hiện tại hệ thống AI đang quá tải. Bạn vui lòng thử lại sau giây lát nhé!",
-          timestamp: new Date().toLocaleTimeString("vi-VN", {
+          text: res?.message || res?.reply || t("widget.overloadReply"),
+          timestamp: new Date().toLocaleTimeString(intlLocale, {
             hour: "2-digit",
             minute: "2-digit",
           }),
@@ -788,8 +803,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const fallbackMsg: MessageItem = {
         id: `bot-err-${Date.now()}`,
         sender: "bot",
-        text: "Không thể kết nối đến máy chủ Dược sĩ AI. Vui lòng kiểm tra lại kết nối mạng.",
-        timestamp: new Date().toLocaleTimeString("vi-VN", {
+        text: t("widget.connectErrorReply"),
+        timestamp: new Date().toLocaleTimeString(intlLocale, {
           hour: "2-digit",
           minute: "2-digit",
         }),
@@ -807,7 +822,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setCurrentSessionId(newSess.id);
     localStorage.setItem(STORAGE_ACTIVE_ID_KEY, newSess.id);
     setShowHistory(false);
-    showToast("Đã tạo cuộc trò chuyện mới");
+    showToast(t("widget.toasts.newChat"));
 
     const token = localStorage.getItem("token");
     if (token) {
@@ -840,7 +855,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         localStorage.setItem(STORAGE_ACTIVE_ID_KEY, updated[0].id);
       }
     }
-    showToast("Đã xóa cuộc trò chuyện");
+    showToast(t("widget.toasts.deletedChat"));
 
     const token = localStorage.getItem("token");
     if (token) {
@@ -864,7 +879,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       (prev || []).map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s))
     );
     setEditingSessionId(null);
-    showToast("Đã cập nhật tên cuộc trò chuyện");
+    showToast(t("widget.toasts.renamedChat"));
 
     const token = localStorage.getItem("token");
     if (token) {
@@ -877,6 +892,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {
         ...INITIAL_WELCOME_MESSAGE,
         id: `welcome_${Date.now()}`,
+        text: t("widget.welcomeText"),
+        timestamp: t("widget.welcomeTimestamp"),
+        disclaimer: t("widget.welcomeDisclaimer"),
       },
     ];
     updateCurrentSessionMessages(resetMessages, undefined, true);
@@ -891,7 +909,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         })
         .catch(() => {});
     }
-    showToast("Đã làm mới cuộc trò chuyện");
+    showToast(t("widget.toasts.clearedChat"));
   };
 
   // Group chat sessions by date for organized sidebar listing
@@ -920,10 +938,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     });
 
     return [
-      { title: "Hôm nay", items: today },
-      { title: "Hôm qua", items: yesterday },
-      { title: "7 ngày trước", items: previous7Days },
-      { title: "Cũ hơn", items: older },
+      { title: t("widget.groupToday"), items: today },
+      { title: t("widget.groupYesterday"), items: yesterday },
+      { title: t("widget.groupLast7Days"), items: previous7Days },
+      { title: t("widget.groupOlder"), items: older },
     ].filter((group) => group.items.length > 0);
   };
 
@@ -933,7 +951,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const renderSessionItem = (sess: ChatSession) => {
     const isActive = sess.id === currentSessionId;
     const isEditing = editingSessionId === sess.id;
-    const formattedTime = new Date(sess.updatedAt || sess.createdAt).toLocaleTimeString("vi-VN", {
+    const formattedTime = new Date(sess.updatedAt || sess.createdAt).toLocaleTimeString(intlLocale, {
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -966,7 +984,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 className="flex items-center gap-1"
                 onClick={(e) => e.stopPropagation()}
               >
-                <input id={`rename-input-${sess.id}`} aria-label="Tên cuộc trò chuyện"
+                <input id={`rename-input-${sess.id}`} aria-label={t("widget.renameInputAria")}
                   type="text"
                   value={editingTitle}
                   onChange={(e) => setEditingTitle(e.target.value)}
@@ -980,9 +998,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSaveRename(sess.id)}
-                  aria-label="Lưu tên cuộc trò chuyện"
+                  aria-label={t("widget.saveRenameAria")}
                   className="p-1 rounded text-sky-600 hover:bg-sky-50 cursor-pointer"
-                  title="Lưu tên"
+                  title={t("widget.saveRenameTitle")}
                 >
                   <Check size={13} />
                 </button>
@@ -995,12 +1013,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   }`}
                   title={sess.title}
                 >
-                  {sess.title || "Cuộc trò chuyện"}
+                  {sess.title === "Cuộc trò chuyện mới" || sess.title === "New conversation"
+                    ? t("widget.defaultSessionTitle")
+                    : sess.title || t("widget.fallbackSessionTitle")}
                 </h4>
                 <div className="flex items-center gap-1 mt-0.5 text-[10px] text-slate-400">
                   <span>{formattedTime}</span>
                   <span>•</span>
-                  <span>{userMessagesCount} tin</span>
+                  <span>{t("widget.msgCount", { count: userMessagesCount })}</span>
                 </div>
               </>
             )}
@@ -1013,18 +1033,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={(e) => handleStartRename(sess, e)}
-              aria-label="Đổi tên cuộc trò chuyện"
+              aria-label={t("widget.renameAria")}
               className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
-              title="Đổi tên"
+              title={t("widget.renameTitle")}
             >
               <Edit2 size={12} />
             </button>
             <button
               type="button"
               onClick={(e) => handleDeleteSession(sess.id, e)}
-              aria-label="Xóa cuộc trò chuyện"
+              aria-label={t("widget.deleteAria")}
               className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-              title="Xóa"
+              title={t("widget.deleteTitle")}
             >
               <Trash2 size={12} />
             </button>
@@ -1064,7 +1084,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   ABC Pharmacy
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Dược Sĩ Bồ Câu AI
+                  {t("widget.brandSubtitle")}
                 </span>
               </div>
             </div>
@@ -1072,9 +1092,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={() => setIsSidebarOpen(false)}
-              aria-label="Thu gọn danh sách lịch sử"
+              aria-label={t("widget.collapseHistoryAria")}
               className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              title="Thu gọn"
+              title={t("widget.collapseTitle")}
             >
               <PanelLeftClose size={17} />
             </button>
@@ -1085,11 +1105,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={handleStartNewChat}
-              aria-label="Tạo cuộc trò chuyện mới"
+              aria-label={t("widget.newChatAria")}
               className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center justify-center gap-1.5 shadow-2xs transition-all active:scale-98 cursor-pointer"
             >
               <Plus size={14} />
-              <span>Cuộc trò chuyện mới</span>
+              <span>{t("widget.newChatBtn")}</span>
             </button>
           </div>
 
@@ -1112,7 +1132,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 disabled={isLoadingMoreSessions}
                 className="w-full py-2 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50/70 rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isLoadingMoreSessions ? "Đang tải..." : "Tải thêm phiên cũ"}
+                {isLoadingMoreSessions ? t("widget.loading") : t("widget.loadMoreSessions")}
               </button>
             )}
           </div>
@@ -1124,20 +1144,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <>
                   <Database size={13} className="text-sky-500 shrink-0" />
                   <span className="text-[11px] text-slate-600 truncate">
-                    Đồng bộ Cloud
+                    {t("widget.cloudSynced")}
                   </span>
                 </>
               ) : (
                 <>
                   <HardDrive size={13} className="text-amber-500 shrink-0" />
                   <span className="text-[11px] text-slate-400 truncate">
-                    Lưu trình duyệt
+                    {t("widget.browserSaved")}
                   </span>
                 </>
               )}
             </div>
             <span className="text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-              {(sessions || []).length} phiên
+              {t("widget.sessionCount", { count: (sessions || []).length })}
             </span>
           </div>
         </aside>
@@ -1153,9 +1173,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <button
                 type="button"
                 onClick={() => setIsSidebarOpen(true)}
-                aria-label="Mở danh sách lịch sử"
+                aria-label={t("widget.openHistoryListAria")}
                 className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                title="Mở danh sách"
+                title={t("widget.openHistoryTitle")}
               >
                 <PanelLeftOpen size={17} />
               </button>
@@ -1171,12 +1191,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <div className="flex flex-col">
               <span className="font-semibold text-slate-800 text-xs sm:text-[13px] leading-tight">
                 {isFullscreen
-                  ? activeSession?.title || "Trợ Lý Dược Sĩ Bồ Câu"
-                  : "Trợ Lý Dược Sĩ Bồ Câu"}
+                  ? activeSession?.title === "Cuộc trò chuyện mới" || activeSession?.title === "New conversation"
+                    ? t("widget.defaultSessionTitle")
+                    : activeSession?.title || t("widget.assistantHeaderTitle")
+                  : t("widget.assistantHeaderTitle")}
               </span>
               <span className="text-[10px] flex items-center gap-1 text-slate-400 font-normal">
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-                Trực tuyến 24/7 • ABC Pharmacy
+                {t("widget.onlineStatus")}
               </span>
             </div>
           </div>
@@ -1188,13 +1210,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <button
                 type="button"
                 onClick={() => setShowHistory((prev) => !prev)}
-                aria-label="Xem lịch sử cuộc trò chuyện"
+                aria-label={t("widget.openHistoryAria")}
                 className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                   showHistory
                     ? "bg-slate-100 text-slate-900"
                     : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
                 }`}
-                title="Lịch sử trò chuyện"
+                title={t("widget.historyTitle")}
               >
                 <History size={14} />
               </button>
@@ -1204,9 +1226,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={() => setShowTermsModal(true)}
-              aria-label="Xem nội quy & điều khoản sử dụng AI"
+              aria-label={t("widget.termsBtnAria")}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
-              title="Nội quy & Điều khoản Tư vấn"
+              title={t("widget.termsBtnTitle")}
             >
               <ShieldCheck size={15} />
             </button>
@@ -1215,9 +1237,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={handleClearCurrentSession}
-              aria-label="Làm mới cuộc trò chuyện này"
+              aria-label={t("widget.clearChatAria")}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              title="Làm mới trò chuyện"
+              title={t("widget.clearChatTitle")}
             >
               <RotateCcw size={14} />
             </button>
@@ -1226,9 +1248,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={toggleFullscreen}
-              aria-label={isFullscreen ? "Thu nhỏ cửa sổ" : "Phóng to toàn màn hình"}
+              aria-label={isFullscreen ? t("widget.shrinkAria") : t("widget.expandAria")}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              title={isFullscreen ? "Thu nhỏ" : "Toàn màn hình"}
+              title={isFullscreen ? t("widget.shrinkTitle") : t("widget.expandTitle")}
             >
               {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
@@ -1238,9 +1260,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <button
                 type="button"
                 onClick={onMinimize}
-                aria-label="Thu nhỏ xuống góc"
+                aria-label={t("widget.minimizeAria")}
                 className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors cursor-pointer"
-                title="Thu nhỏ"
+                title={t("widget.shrinkTitle")}
               >
                 <ChevronDown size={16} />
               </button>
@@ -1250,9 +1272,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Đóng cửa sổ chat"
+              aria-label={t("widget.closeBtnAria")}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-              title="Đóng"
+              title={t("widget.closeBtnTitle")}
             >
               <X size={15} />
             </button>
@@ -1266,7 +1288,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <ShieldCheck size={11} />
             </div>
             <span className="text-[11px] text-slate-700 truncate">
-              <strong className="text-blue-900 font-semibold">Lưu ý an toàn:</strong> Chỉ tư vấn thuốc thông thường · Dược sĩ duyệt đơn · Cấp cứu gọi 115
+              <strong className="text-blue-900 font-semibold">{t("widget.safetyLabel")}</strong> {t("widget.safetySummary")}
             </span>
           </div>
           <button
@@ -1274,7 +1296,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             onClick={() => setShowTermsModal(true)}
             className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline shrink-0 cursor-pointer ml-1"
           >
-            Xem nội quy
+            {t("widget.viewTerms")}
           </button>
         </div>
 
@@ -1287,25 +1309,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowHistory(false)}
-                  aria-label="Quay lại cuộc trò chuyện"
+                  aria-label={t("widget.backToChatAria")}
                   className="p-1 rounded-md hover:bg-slate-200/70 text-slate-500 transition-colors cursor-pointer"
-                  title="Quay lại"
+                  title={t("widget.backTitle")}
                 >
                   <ArrowLeft size={15} />
                 </button>
                 <span className="font-semibold text-xs text-slate-700">
-                  Lịch sử ({ (sessions || []).length })
+                  {t("widget.historyCount", { count: (sessions || []).length })}
                 </span>
               </div>
 
               <button
                 type="button"
                 onClick={handleStartNewChat}
-                aria-label="Tạo cuộc trò chuyện mới"
+                aria-label={t("widget.newChatAria")}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 <Plus size={13} />
-                <span>Mới</span>
+                <span>{t("widget.newShort")}</span>
               </button>
             </div>
 
@@ -1319,7 +1341,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   disabled={isLoadingMoreSessions}
                   className="w-full py-2 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50/70 rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {isLoadingMoreSessions ? "Đang tải..." : "Tải thêm phiên cũ"}
+                  {isLoadingMoreSessions ? t("widget.loading") : t("widget.loadMoreSessions")}
                 </button>
               )}
             </div>
@@ -1329,12 +1351,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               {isLoggedIn ? (
                 <>
                   <Database size={12} className="text-sky-500" />
-                  <span>Đồng bộ Cloud</span>
+                  <span>{t("widget.cloudSynced")}</span>
                 </>
               ) : (
                 <>
                   <HardDrive size={12} className="text-amber-500" />
-                  <span>Lưu trên trình duyệt</span>
+                  <span>{t("widget.browserSavedFull")}</span>
                 </>
               )}
             </div>
@@ -1358,28 +1380,39 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   disabled={isLoadingOlderMessages}
                   className="px-3 py-1.5 text-xs font-medium text-blue-600 bg-white hover:bg-blue-50 border border-slate-200 rounded-full shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {isLoadingOlderMessages ? "Đang tải..." : "Xem tin nhắn cũ hơn"}
+                  {isLoadingOlderMessages ? t("widget.loading") : t("widget.loadOlderMessages")}
                 </button>
               </div>
             )}
 
             {isLoadingMessages ? (
               <div className="py-8 text-center text-xs text-slate-400">
-                Đang tải lịch sử trò chuyện...
+                {t("widget.loadingMessages")}
               </div>
             ) : (
-              (messages || []).map((msg) => (
-              <ChatMessage
-                key={msg.id}
-                message={msg}
-                onAddToCart={handleAddToCart}
-                onAddAllToCart={handleAddAllToCart}
-                onQuickReplySelect={(text) => handleSendMessage(text)}
-                onBuyNow={handleBuyNowDrug}
-                onPaymentSuccess={handlePaymentSuccess}
-                onActionClick={handleMessageAction}
-              />
-            ))
+              (messages || []).map((msg) => {
+                // Tự động đổi ngôn ngữ tin nhắn chào mừng hệ thống mà không ghi đè dữ liệu lịch sử đã lưu
+                const displayMsg = msg.id.startsWith("welcome")
+                  ? {
+                      ...msg,
+                      text: t("widget.welcomeText"),
+                      timestamp: t("widget.welcomeTimestamp"),
+                      disclaimer: t("widget.welcomeDisclaimer"),
+                    }
+                  : msg;
+                return (
+                  <ChatMessage
+                    key={msg.id}
+                    message={displayMsg}
+                    onAddToCart={handleAddToCart}
+                    onAddAllToCart={handleAddAllToCart}
+                    onQuickReplySelect={(text) => handleSendMessage(text)}
+                    onBuyNow={handleBuyNowDrug}
+                    onPaymentSuccess={handlePaymentSuccess}
+                    onActionClick={handleMessageAction}
+                  />
+                );
+              })
             )}
 
             {/* Quick Replies prompt (rendered on single initial welcome message) */}
@@ -1405,7 +1438,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-bounce"></span>
                   </div>
                   <span className="text-xs text-slate-400 font-normal ml-0.5">
-                    Dược sĩ đang phân tích triệu chứng...
+                    {t("widget.analyzing")}
                   </span>
                 </div>
               </div>
@@ -1421,7 +1454,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <div className="flex items-center gap-1.5 text-slate-600 text-xs">
               <ShoppingBag size={13} className="text-blue-600" />
               <span>
-                Giỏ hàng: <strong className="font-mono tabular-nums text-slate-900">{cartCount}</strong> món
+                {t("widget.cartLabel")} <strong className="font-mono tabular-nums text-slate-900">{t("widget.cartItems", { count: cartCount })}</strong>
               </span>
             </div>
             {isLoggedIn ? (
@@ -1429,21 +1462,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 type="button"
                 onClick={() => processPayOSOrder()}
                 disabled={isLoading || isProcessingOrder}
-                aria-label="Thanh toán VietQR PayOS"
+                aria-label={t("widget.payosBtnAria")}
                 className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <QrCode size={12} />
-                <span>{isProcessingOrder ? "Đang tạo..." : "Thanh toán PayOS"}</span>
+                <span>{isProcessingOrder ? t("widget.payosCreating") : t("widget.payosBtn")}</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => notifyAuthLoginRequired()}
-                aria-label="Đăng nhập để thanh toán"
+                aria-label={t("widget.loginToPayAria")}
                 className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
               >
                 <LogIn size={12} />
-                <span>Đăng nhập thanh toán</span>
+                <span>{t("widget.loginToPayBtn")}</span>
               </button>
             )}
           </div>
@@ -1468,7 +1501,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 focus:ring-offset-0 cursor-pointer accent-emerald-600 transition"
                 />
                 <span className={`font-semibold transition-colors ${autoAttachMedicalProfile ? "text-emerald-700" : "text-slate-500 group-hover:text-slate-700"}`}>
-                  Chủ động đính kèm hồ sơ y tế (dị ứng, bệnh nền) để đối soát an toàn qua AI
+                  {t("widget.attachProfileLabel")}
                 </span>
               </label>
 
@@ -1476,8 +1509,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-bold shrink-0 hidden sm:inline-flex items-center gap-1">
                   <ShieldCheck size={11} className="text-emerald-600" />
                   {((userProfile.allergies?.length || 0) + (userProfile.allergicMedicines?.length || 0) + (userProfile.chronicConditions?.length || 0)) > 0
-                    ? `${(userProfile.allergies?.length || 0) + (userProfile.allergicMedicines?.length || 0)} dị ứng • ${userProfile.chronicConditions?.length || 0} bệnh nền`
-                    : "Đang bảo vệ an toàn"}
+                    ? t("widget.attachProfileCounts", {
+                        allergies: (userProfile.allergies?.length || 0) + (userProfile.allergicMedicines?.length || 0),
+                        conditions: userProfile.chronicConditions?.length || 0,
+                      })
+                    : t("widget.attachProfileSafe")}
                 </span>
               )}
             </div>
@@ -1496,7 +1532,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           setHasAcceptedTerms(true);
           setTermsAcceptedAt(auditData.acceptedAt);
           setShowTermsModal(false);
-          showToast("✅ Đã xác nhận tuân thủ Nội quy Dược sĩ AI!");
+          showToast(t("widget.toasts.termsConfirmed"));
         }}
         onDecline={() => {
           setShowTermsModal(false);

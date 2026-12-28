@@ -24,7 +24,7 @@ services:
     container_name: wdp301-mongo-auth
     restart: unless-stopped
     ports:
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -34,7 +34,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo_auth_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:
@@ -50,7 +50,7 @@ services:
     container_name: wdp301-mongo-user
     restart: unless-stopped
     ports:
-      - "27019:27017"
+      - "127.0.0.1:27019:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -60,7 +60,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.35"]
     volumes:
       - mongo_user_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:
@@ -76,7 +76,7 @@ services:
     container_name: wdp301-mongo-orders
     restart: unless-stopped
     ports:
-      - "27020:27017"
+      - "127.0.0.1:27020:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -86,7 +86,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.35"]
     volumes:
       - mongo_orders_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:
@@ -102,7 +102,7 @@ services:
     container_name: wdp301-mongo-inventory
     restart: unless-stopped
     ports:
-      - "27021:27017"
+      - "127.0.0.1:27021:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -118,8 +118,8 @@ services:
     ]
     volumes:
       - mongo_inv_data:/data/db
-      - ./docker/mongo/keyfile:/etc/mongo/keyfile:ro
-      - ./docker/mongo/init-inventory-rs.js:/docker-entrypoint-initdb.d/init-inventory-rs.js:ro
+      - ./backend/docker/mongo/keyfile:/etc/mongo/keyfile:ro
+      - ./backend/docker/mongo/init-inventory-rs.js:/docker-entrypoint-initdb.d/init-inventory-rs.js:ro
     deploy:
       resources:
         limits:
@@ -135,7 +135,7 @@ services:
     container_name: wdp301-mongo-supplier
     restart: unless-stopped
     ports:
-      - "27022:27017"
+      - "127.0.0.1:27022:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -145,7 +145,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo_supp_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:
@@ -161,7 +161,7 @@ services:
     container_name: wdp301-mongo-gateway
     restart: unless-stopped
     ports:
-      - "27023:27017"
+      - "127.0.0.1:27023:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -171,7 +171,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo_gw_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:
@@ -187,7 +187,7 @@ services:
     container_name: wdp301-mongo-pharma
     restart: unless-stopped
     ports:
-      - "27024:27017"
+      - "127.0.0.1:27024:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change_me_root_password}
@@ -197,7 +197,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo_pharma_data:/data/db
-      - ./docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
+      - ./backend/docker/mongo/init-service-user.js:/docker-entrypoint-initdb.d/init-service-user.js:ro
     deploy:
       resources:
         limits:

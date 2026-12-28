@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { appDialog } from '../../utils/feedback';
+import { formatVND } from '../../i18n/format';
 import {
   Sparkles,
   Search,
@@ -32,6 +34,8 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
   onAddToCart,
   className = '',
 }) => {
+  const { t, i18n } = useTranslation('shop');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
   const [data, setData] = useState<RecommendationData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [addingId, setAddingId] = useState<string | null>(null);
@@ -74,11 +78,11 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
 
   const handleClearSearches = async () => {
     const confirmed = await appDialog.confirm({
-      title: 'Xóa lịch sử tìm kiếm',
-      message: 'Bạn có chắc chắn muốn xóa toàn bộ lịch sử tìm kiếm cá nhân?',
+      title: t('recommender.clearHistoryTitle'),
+      message: t('recommender.clearHistoryMessage'),
       tone: 'danger',
-      confirmText: 'Xóa tất cả',
-      cancelText: 'Hủy',
+      confirmText: t('recommender.clearAll'),
+      cancelText: t('recommender.cancel'),
     });
     if (!confirmed) return;
     const { phone, userId } = getUserInfo();
@@ -138,14 +142,14 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-400 text-slate-900">
-                    Nhắc Nạp Thuốc Định Kỳ (RFM)
+                    {t('recommender.rfmBadge')}
                   </span>
                   <span className="text-xs text-sky-100 flex items-center gap-1 font-medium">
-                    <Clock className="w-3.5 h-3.5" /> Còn {data.chronicReminder.daysRemaining} ngày nữa
+                    <Clock className="w-3.5 h-3.5" /> {t('recommender.daysRemaining', { count: data.chronicReminder.daysRemaining })}
                   </span>
                 </div>
                 <h4 className="text-base font-bold text-white leading-tight">
-                  Chào {data.chronicReminder.patientName || 'Quý khách'}, đến hẹn tái nạp thuốc định kỳ!
+                  {t('recommender.greeting', { name: data.chronicReminder.patientName || t('recommender.guestFallback') })}
                 </h4>
                 <p className="text-xs text-sky-100/90 max-w-xl">
                   {data.chronicReminder.message}
@@ -166,12 +170,12 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                   {appliedVoucher === data.chronicReminder.recommendedVoucher ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-sky-300" />
-                      Đã lưu mã {data.chronicReminder.recommendedVoucher}
+                      {t('recommender.voucherSaved', { code: data.chronicReminder.recommendedVoucher })}
                     </>
                   ) : (
                     <>
                       <Tag className="w-3.5 h-3.5 text-amber-500" />
-                      Nhận mã: {data.chronicReminder.recommendedVoucher}
+                      {t('recommender.claimVoucher', { code: data.chronicReminder.recommendedVoucher })}
                     </>
                   )}
                 </button>
@@ -194,7 +198,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                   <Sparkles className="w-4 h-4 text-blue-600 fill-blue-500" />
                 </div>
                 <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                  Dành Riêng Cho Bạn
+                  {t('recommender.forYou')}
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60">
                     Pharma Smart Recommender
                   </span>
@@ -209,7 +213,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
             {/* Từ khóa tìm kiếm gần đây */}
             {data.recentSearches && data.recentSearches.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-slate-400 font-medium">Gần đây:</span>
+                <span className="text-[11px] text-slate-400 font-medium">{t('recommender.recentLabel')}</span>
                 {data.recentSearches.map((kw, i) => (
                   <button
                     key={i}
@@ -222,7 +226,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                 ))}
                 <button
                   onClick={handleClearSearches}
-                  title="Xóa lịch sử tìm kiếm cá nhân (Nghị định 13/2023)"
+                  title={t('recommender.clearHistoryTooltip')}
                   className="p-1 text-slate-300 hover:text-rose-500 hover:bg-rose-50 rounded transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -245,7 +249,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                       {item.category || 'TPCN'}
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200/50">
-                      <ShieldCheck className="w-2.5 h-2.5" /> An toàn
+                      <ShieldCheck className="w-2.5 h-2.5" /> {t('recommender.safeBadge')}
                     </span>
                   </div>
 
@@ -274,10 +278,10 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                 <div className="pt-2 mt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-bold text-rose-600">
-                      {(item.price || 0).toLocaleString('vi-VN')} đ
+                      {formatVND(item.price || 0, currentLng)}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      /{item.unit || 'Hộp'}
+                      /{item.unit || t('recommender.defaultUnit')}
                     </span>
                   </div>
 
@@ -289,7 +293,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                         ? 'bg-sky-600 text-white'
                         : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm hover:shadow'
                     }`}
-                    title="Thêm vào giỏ hàng"
+                    title={t('recommender.addToCartTitle')}
                   >
                     {addingId === item._id ? (
                       <CheckCircle2 className="w-3.5 h-3.5" />
@@ -306,10 +310,10 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
           <div className="pt-2 flex items-center justify-between text-[11px] text-slate-400">
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3 h-3 text-sky-500" />
-              100% sản phẩm bổ trợ đã qua kiểm định y tế theo quy định Dược
+              {t('recommender.medicalNote')}
             </span>
             <span className="hidden sm:inline text-slate-400">
-              Không áp dụng gợi ý thương mại cho Thuốc kê đơn (Rx)
+              {t('recommender.noRxNote')}
             </span>
           </div>
         </div>

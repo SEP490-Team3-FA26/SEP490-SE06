@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { formatNumber, formatVND } from "../../i18n/format";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import { ShoppingCart, Trash2, ArrowRight, Minus, Plus, Info, Gift, Sparkles, ShieldAlert, CheckSquare, Square } from "lucide-react";
 import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
 import {
@@ -13,6 +16,8 @@ import { voucherService } from "../../services/sales/voucher.service";
 import { medicineService } from "../../services/inventory/medicine.service";
 
 export function CustomerCart() {
+  const { t, i18n } = useTranslation("cart");
+  const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
   const navigate = useNavigate();
   const [cartItems, setCartItems] = useState<any[]>([]);
   // Danh sách ID các sản phẩm được tick chọn để mua
@@ -31,8 +36,8 @@ export function CustomerCart() {
   const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
   const [isAddingGift, setIsAddingGift] = useState(false);
 
-  const showAlert = (message: string, title = "Thông báo", onConfirm?: () => void) => {
-    setAlertModal({ message, title, onConfirm });
+  const showAlert = (message: string, title?: string, onConfirm?: () => void) => {
+    setAlertModal({ message, title: title ?? t("alert.defaultTitle"), onConfirm });
   };
 
   const loadCart = async () => {
@@ -148,7 +153,7 @@ export function CustomerCart() {
     // Check client-side stock first before sending request
     const item = cartItems.find((it) => (it.id || it._id) === id);
     if (item && numericQty > (item.stock || 999)) {
-      showAlert(`Chỉ còn ${item.stock} sản phẩm khả dụng trong kho!`);
+      showAlert(t("alert.stockLimit", { stock: item.stock }));
       // Revert back to stock limit
       setCartItems(prev => prev.map(it => ((it.id || it._id) === id ? { ...it, quantity: item.stock } : it)));
       return;
@@ -195,7 +200,7 @@ export function CustomerCart() {
       } catch (err: any) {
         // Rollback nếu có lỗi
         await loadCart();
-        const msg = err.response?.data?.message || err.message || "Lỗi cập nhật giỏ hàng";
+        const msg = getLocalizedErrorMessage(err, "cart:alert.updateError");
         showAlert(msg);
       }
     }, 300);
@@ -227,7 +232,7 @@ export function CustomerCart() {
         handleRevalidateVoucher(appliedVoucher.code);
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Lỗi xóa sản phẩm";
+      const msg = getLocalizedErrorMessage(err, "cart:alert.removeError");
       showAlert(msg);
     }
   };
@@ -253,7 +258,7 @@ export function CustomerCart() {
       const res = await voucherService.validateVoucher(code.trim(), currentSubtotal, itemsPayload);
       if (res.error) {
         setAppliedVoucher(null);
-        setVoucherError(`Mã giảm giá "${code}" không còn đủ điều kiện và đã được gỡ bỏ.`);
+        setVoucherError(t("voucher.removedIneligible", { code }));
       } else {
         setAppliedVoucher(res);
         setVoucherError("");
@@ -280,9 +285,9 @@ export function CustomerCart() {
           id: giftReward.medicineId,
           _id: giftReward.medicineId,
           medicineId: giftReward.medicineId,
-          name: giftReward.medicineName || medInfo?.name || "Quà tặng khuyến mãi",
+          name: giftReward.medicineName || medInfo?.name || t("voucher.defaultGiftName"),
           price: medInfo?.price || 0,
-          unit: medInfo?.unit || "Hộp",
+          unit: medInfo?.unit || t("voucher.defaultUnit"),
           image: medInfo?.image || "",
           stock: 999,
         }, giftQty);
@@ -299,7 +304,7 @@ export function CustomerCart() {
       }, 500);
     } catch (err: any) {
       console.error("Lỗi thêm quà tặng:", err);
-      showAlert(err.response?.data?.message || err.message || "Lỗi khi thêm quà tặng vào giỏ hàng");
+      showAlert(getLocalizedErrorMessage(err, "cart:alert.giftAddError"));
     } finally {
       setIsAddingGift(false);
     }
@@ -307,11 +312,11 @@ export function CustomerCart() {
 
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim()) {
-      setVoucherError("Chưa nhập mã giảm giá");
+      setVoucherError(t("voucher.emptyError"));
       return;
     }
     if (selectedItems.length === 0) {
-      setVoucherError("Vui lòng chọn sản phẩm trước khi áp dụng voucher");
+      setVoucherError(t("voucher.noItemsSelected"));
       return;
     }
     setIsValidatingVoucher(true);
@@ -332,7 +337,7 @@ export function CustomerCart() {
         setVoucherError("");
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Lỗi kiểm tra voucher";
+      const msg = getLocalizedErrorMessage(err, "cart:voucher.validateError");
       setVoucherError(msg);
       setAppliedVoucher(null);
     } finally {
@@ -350,8 +355,8 @@ export function CustomerCart() {
   const handleDeleteSelected = () => {
     if (selectedItems.length === 0) return;
     showAlert(
-      `Bạn có chắc chắn muốn xóa ${selectedItems.length} sản phẩm đã chọn khỏi giỏ hàng không?`,
-      "Xác nhận xóa sản phẩm",
+      t("alert.deleteConfirmMessage", { count: selectedItems.length }),
+      t("alert.deleteConfirmTitle"),
       async () => {
         const token = localStorage.getItem("token");
         for (const it of selectedItems) {
@@ -397,23 +402,23 @@ export function CustomerCart() {
   const handleProceedToCheckout = () => {
     if (selectedItems.length === 0) {
       showAlert(
-        "Vui lòng tick chọn ít nhất một sản phẩm cần mua trước khi tiến hành đặt hàng!",
-        "Chưa chọn sản phẩm"
+        t("alert.noSelectionMessage"),
+        t("alert.noSelectionTitle")
       );
       return;
     }
     if (hasSelectedPrescriptionItems) {
       showAlert(
-        `Danh sách sản phẩm được chọn chứa thuốc kê đơn (${selectedPrescriptionItems.map((i) => i.name).join(", ")}). Theo quy định Bộ Y Tế, thuốc kê đơn không được phép bán trực tuyến. Quý khách vui lòng bỏ tick hoặc xóa sản phẩm này khỏi giỏ hàng!`,
-        "Chặn thanh toán thuốc kê đơn"
+        t("alert.rxBlockedMessage", { names: selectedPrescriptionItems.map((i) => i.name).join(", ") }),
+        t("alert.rxBlockedTitle")
       );
       return;
     }
     const token = localStorage.getItem("token");
     if (!token) {
       showAlert(
-        "Vui lòng đăng nhập để tiến hành thanh toán!",
-        "Yêu cầu đăng nhập",
+        t("alert.loginRequiredMessage"),
+        t("alert.loginRequiredTitle"),
         () => navigate("/auth/login?redirect=/customer/cart")
       );
       return;
@@ -440,33 +445,33 @@ export function CustomerCart() {
         <div className="relative z-10 max-w-3xl flex flex-col gap-4">
           <span className="px-4 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full text-[10px] font-black tracking-widest uppercase self-start text-blue-400 flex items-center gap-2">
             <ShoppingCart size={14} className="text-blue-400" />
-            Giỏ Hàng Dược Phẩm Trực Tuyến ABC Pharma
+            {t("hero.eyebrow")}
           </span>
 
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
-            Giỏ Hàng Mua Thuốc <br className="hidden sm:block" />
-            Đối Soát & Nhận Ưu Đãi
+            {t("hero.titleLine1")} <br className="hidden sm:block" />
+            {t("hero.titleLine2")}
           </h1>
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-semibold max-w-2xl">
-            Kiểm tra danh mục thuốc, kiểm tra tương tác dược lý AI tự động trước khi thanh toán và tích lũy điểm thưởng thành viên khi hoàn tất đơn hàng.
+            {t("hero.subtitle")}
           </p>
 
           {/* Quick Stats Pills */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Đã Chọn Mua</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.selectedLabel")}</span>
               <span className="text-lg sm:text-xl font-black text-white mt-0.5">
-                {selectedItems.length}/{cartItems.length} Sản phẩm
+                {t("hero.selectedCount", { selected: selectedItems.length, total: cartItems.length })}
               </span>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Tạm Tính Giỏ Hàng</span>
-              <span className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">{subtotal.toLocaleString()}đ</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.subtotalLabel")}</span>
+              <span className="text-lg sm:text-xl font-black text-amber-300 mt-0.5">{formatVND(subtotal, currentLng)}</span>
             </div>
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10 flex flex-col col-span-2 sm:col-span-1">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Tích Lũy Dự Kiến</span>
-              <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">+{earnedPoints.toLocaleString()}đ</span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">{t("hero.pointsLabel")}</span>
+              <span className="text-lg sm:text-xl font-black text-sky-300 mt-0.5">{t("hero.pointsValue", { points: formatNumber(earnedPoints, currentLng) })}</span>
             </div>
           </div>
         </div>
@@ -484,9 +489,9 @@ export function CustomerCart() {
                   <Info size={20} />
                 </div>
                 <div>
-                  <h4 className="font-extrabold text-amber-900 text-sm">Cảnh báo cập nhật giá!</h4>
+                  <h4 className="font-extrabold text-amber-900 text-sm">{t("warnings.priceChangeTitle")}</h4>
                   <p className="text-[11px] text-amber-700 font-semibold mt-0.5 leading-normal">
-                    Một số sản phẩm trong giỏ hàng của bạn đã được cập nhật giá mới từ hệ thống. Vui lòng kiểm tra lại đơn giá và tổng thanh toán trước khi tiến hành đặt hàng.
+                    {t("warnings.priceChangeDesc")}
                   </p>
                 </div>
               </div>
@@ -501,13 +506,13 @@ export function CustomerCart() {
                   </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="font-black text-sky-950 text-sm">Ưu Đãi Quà Tặng Mua X Tặng Y</h4>
+                      <h4 className="font-black text-sky-950 text-sm">{t("voucher.giftTitle")}</h4>
                       <span className="text-[10px] bg-sky-600 text-white font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                        Tặng Miễn Phí
+                        {t("voucher.giftFreeBadge")}
                       </span>
                     </div>
                     <p className="text-[12px] text-sky-800 font-medium mt-1 leading-relaxed">
-                      Bạn đủ điều kiện nhận <strong className="font-extrabold text-sky-950">{appliedVoucher.giftReward.missingGiftQty || appliedVoucher.giftReward.quantity}x {appliedVoucher.giftReward.medicineName}</strong> kèm theo đơn hàng!
+                      {t("voucher.giftEligible", { qty: appliedVoucher.giftReward.missingGiftQty || appliedVoucher.giftReward.quantity, name: appliedVoucher.giftReward.medicineName })}
                     </p>
                   </div>
                 </div>
@@ -518,7 +523,7 @@ export function CustomerCart() {
                   className="w-full sm:w-auto px-6 py-3 bg-sky-600 hover:bg-sky-700 disabled:bg-sky-300 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-md shadow-sky-200 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer whitespace-nowrap"
                 >
                   <Sparkles size={15} />
-                  {isAddingGift ? "Đang thêm quà..." : "Nhận Quà Tặng Ngay"}
+                  {isAddingGift ? t("voucher.addingGift") : t("voucher.claimGift")}
                 </button>
               </div>
             )}
@@ -530,10 +535,10 @@ export function CustomerCart() {
                 </div>
                 <div className="space-y-1">
                   <h4 className="font-black text-rose-950 text-sm uppercase tracking-wide">
-                    Phát hiện {selectedPrescriptionItems.length} mặt hàng thuốc kê đơn (Rx) đang được chọn thanh toán
+                    {t("warnings.rxSelectedTitle", { count: selectedPrescriptionItems.length })}
                   </h4>
                   <p className="text-[12px] text-rose-800 font-medium leading-relaxed">
-                    Theo quy định của Bộ Y Tế, thuốc kê đơn không được phép thanh toán trực tuyến. Quý khách vui lòng{" "}
+                    {t("warnings.rxSelectedPrefix")}{" "}
                     <button
                       type="button"
                       onClick={() =>
@@ -543,9 +548,9 @@ export function CustomerCart() {
                       }
                       className="font-extrabold text-rose-900 underline hover:text-rose-950 cursor-pointer"
                     >
-                      bỏ tick chọn thuốc kê đơn
+                      {t("warnings.rxUncheckBtn")}
                     </button>{" "}
-                    hoặc xóa khỏi giỏ để tiếp tục thanh toán trực tuyến các thuốc khác.
+                    {t("warnings.rxSelectedSuffix")}
                   </p>
                 </div>
               </div>
@@ -555,7 +560,7 @@ export function CustomerCart() {
                   <div className="flex items-center gap-2.5">
                     <Info size={18} className="text-amber-600 shrink-0" />
                     <span>
-                      Giỏ hàng có {allPrescriptionItems.length} thuốc kê đơn (Rx) không được thanh toán trực tuyến. Các thuốc này đang được để lại trong giỏ an toàn để bạn mua trực tiếp tại quầy.
+                      {t("warnings.rxInfoNotice", { count: allPrescriptionItems.length })}
                     </span>
                   </div>
                 </div>
@@ -577,13 +582,13 @@ export function CustomerCart() {
                     className="w-4 h-4 rounded border-slate-300 text-[#0d6efd] focus:ring-blue-500 cursor-pointer accent-[#0d6efd]"
                   />
                   <span>
-                    Chọn tất cả ({cartItems.length} sản phẩm)
+                    {t("table.selectAll", { count: cartItems.length })}
                   </span>
                 </label>
 
                 <div className="flex items-center gap-3">
                   <span className="text-[11px] font-semibold text-slate-500">
-                    Đã chọn: <strong className="text-[#0d6efd] font-black">{selectedItems.length}</strong> / {cartItems.length} sản phẩm
+                    {t("table.selectedSummary")} <strong className="text-[#0d6efd] font-black">{selectedItems.length}</strong> {t("table.selectedSummarySuffix", { count: cartItems.length })}
                   </span>
                   {selectedItems.length > 0 && (
                     <button
@@ -592,7 +597,7 @@ export function CustomerCart() {
                       className="text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-1 cursor-pointer transition-colors"
                     >
                       <Trash2 size={13} />
-                      Xóa {selectedItems.length} món đã chọn
+                      {t("table.deleteSelected", { count: selectedItems.length })}
                     </button>
                   )}
                 </div>
@@ -602,13 +607,13 @@ export function CustomerCart() {
                 <thead>
                   <tr className="bg-slate-50/70 border-b border-slate-100 text-[10px] text-slate-400 font-bold uppercase tracking-wider">
                     <th className="w-12 px-4 py-3 text-center">
-                      <span className="sr-only">Chọn</span>
+                      <span className="sr-only">{t("table.colSelect")}</span>
                     </th>
-                    <th className="px-4 py-3">Sản Phẩm</th>
-                    <th className="px-4 py-3 text-center">Số Lượng</th>
-                    <th className="px-6 py-3 text-right">Đơn Giá</th>
-                    <th className="px-6 py-3 text-right">Thành Tiền</th>
-                    <th className="px-4 py-3 text-center">Xóa</th>
+                    <th className="px-4 py-3">{t("table.colProduct")}</th>
+                    <th className="px-4 py-3 text-center">{t("table.colQty")}</th>
+                    <th className="px-6 py-3 text-right">{t("table.colUnitPrice")}</th>
+                    <th className="px-6 py-3 text-right">{t("table.colTotal")}</th>
+                    <th className="px-4 py-3 text-center">{t("table.colDelete")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -633,30 +638,30 @@ export function CustomerCart() {
                             checked={isSelected}
                             onChange={() => handleToggleSelectItem(itemId)}
                             className="w-4 h-4 rounded border-slate-300 text-[#0d6efd] focus:ring-blue-500 cursor-pointer accent-[#0d6efd]"
-                            aria-label={`Chọn sản phẩm ${item.name}`}
+                            aria-label={t("table.selectItemAria", { name: item.name })}
                           />
                         </td>
                         <td className="px-4 py-5">
                           <div className="font-extrabold text-slate-900 text-[14px] leading-snug">{item.name}</div>
                           <div className="text-[11px] text-slate-400 font-medium mt-0.5">{item.category}</div>
                           {item.active_ingredient && (
-                            <div className="text-[10px] font-semibold text-[#0d6efd] mt-1">Hoạt chất: {item.active_ingredient}</div>
+                            <div className="text-[10px] font-semibold text-[#0d6efd] mt-1">{t("table.activeIngredient", { name: item.active_ingredient })}</div>
                           )}
                           {isRx && (
                             <div className="inline-flex items-center gap-1.5 text-[10px] font-black text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5 mt-1.5">
                               <ShieldAlert size={12} className="text-rose-600 shrink-0" />
-                              Thuốc kê đơn (Rx) - Không thể thanh toán online
+                              {t("warnings.itemRxBadge")}
                             </div>
                           )}
                           {appliedVoucher?.giftReward && (String(itemId) === String(appliedVoucher.giftReward.medicineId)) && (
                             <div className="inline-flex items-center gap-1.5 text-[10px] font-black text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5 mt-1.5">
                               <Gift size={12} className="text-sky-600" />
-                              Quà tặng Voucher {appliedVoucher.code} (-{appliedVoucher.discount?.toLocaleString()}₫)
+                              {t("voucher.giftBadge", { code: appliedVoucher.code, discount: formatVND(appliedVoucher.discount || 0, currentLng) })}
                             </div>
                           )}
                           {item.priceChanged && (
                             <div className="text-[10px] font-black text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mt-1.5 inline-block">
-                              ⚠️ Đã đổi giá (Giá cũ: {item.addedPrice.toLocaleString()}₫)
+                              {t("warnings.itemPriceChanged", { oldPrice: formatVND(item.addedPrice, currentLng) })}
                             </div>
                           )}
                         </td>
@@ -688,17 +693,17 @@ export function CustomerCart() {
                           </div>
                         </td>
                         <td className="px-6 py-5 text-right font-medium text-slate-500">
-                          {item.price.toLocaleString()}₫
+                          {formatVND(item.price, currentLng)}
                           <span className="text-[10px] text-slate-400 block mt-0.5">/{item.unit}</span>
                         </td>
                         <td className="px-6 py-5 text-right font-black text-slate-900">
-                          {(item.price * (Number(item.quantity) || 0)).toLocaleString()}₫
+                          {formatVND(item.price * (Number(item.quantity) || 0), currentLng)}
                         </td>
                         <td className="px-4 py-5 text-center">
                           <button
                             onClick={() => handleDelete(itemId)}
                             className="text-slate-300 hover:text-red-500 transition-colors cursor-pointer"
-                            title="Xóa khỏi giỏ hàng"
+                            title={t("table.removeTitle")}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -714,7 +719,7 @@ export function CustomerCart() {
               to="/customer/shop"
               className="text-xs font-bold text-[#0d6efd] hover:underline flex items-center gap-1.5 self-start"
             >
-              ← Tiếp tục mua thêm thuốc khác
+              {t("table.continueShopping")}
             </Link>
           </div>
 
@@ -723,23 +728,23 @@ export function CustomerCart() {
 
             {/* Promos */}
             <div className="bg-white border border-slate-200 rounded-[20px] p-5 shadow-sm">
-              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Ưu Đãi Thành Viên</span>
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{t("summary.memberBadge")}</span>
               <div className="mt-2.5 p-3.5 bg-sky-50 text-sky-800 border border-sky-100 rounded-xl">
                 <span className="font-black text-xs block mb-0.5">VIP Silver Member 5% Off</span>
                 <p className="text-[10px] font-semibold text-sky-700/90 leading-normal">
-                  Chiết khấu thành viên được tự động áp dụng trực tiếp cho toàn bộ đơn hàng của bạn.
+                  {t("summary.memberDesc")}
                 </p>
               </div>
             </div>
 
             {/* Voucher Box */}
             <div className="bg-white border border-slate-200 rounded-[20px] p-5 shadow-sm flex flex-col gap-3">
-              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Mã giảm giá / Voucher</span>
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{t("voucher.sectionTitle")}</span>
               {appliedVoucher ? (
                 <div className="flex items-center justify-between bg-sky-50 border border-sky-150 p-2.5 rounded-xl text-xs font-semibold text-sky-800">
                   <div>
-                    Mã đã dùng: <span className="font-extrabold uppercase">{appliedVoucher.code}</span>
-                    <span className="block text-[10px] text-sky-600 mt-0.5">Giảm -{appliedVoucher.discount.toLocaleString()}₫</span>
+                    {t("voucher.appliedCode")} <span className="font-extrabold uppercase">{appliedVoucher.code}</span>
+                    <span className="block text-[10px] text-sky-600 mt-0.5">{t("voucher.discountAmount", { amount: formatVND(appliedVoucher.discount, currentLng) })}</span>
                   </div>
                   <button
                     type="button"
@@ -753,7 +758,7 @@ export function CustomerCart() {
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="Mã voucher..."
+                    placeholder={t("voucher.placeholder")}
                     value={voucherCode}
                     onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
                     className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-[#0d6efd] focus:bg-white transition-all uppercase"
@@ -764,7 +769,7 @@ export function CustomerCart() {
                     disabled={isValidatingVoucher}
                     className="px-4 py-2 bg-[#0d6efd] hover:bg-[#0a58ca] disabled:bg-slate-100 disabled:text-slate-400 text-white font-bold text-xs rounded-xl shadow-sm transition-all"
                   >
-                    {isValidatingVoucher ? "..." : "Áp dụng"}
+                    {isValidatingVoucher ? "..." : t("voucher.apply")}
                   </button>
                 </div>
               )}
@@ -775,33 +780,33 @@ export function CustomerCart() {
 
             {/* Total breakdown */}
             <div className="bg-white border border-slate-200 rounded-[20px] p-6 shadow-sm flex flex-col gap-4">
-              <h3 className="font-black text-slate-800 text-xs uppercase tracking-wider border-b border-slate-100 pb-3">Tóm tắt giỏ hàng</h3>
+              <h3 className="font-black text-slate-800 text-xs uppercase tracking-wider border-b border-slate-100 pb-3">{t("summary.title")}</h3>
 
               <div className="flex flex-col gap-2.5 text-xs font-semibold text-slate-600">
                 <div className="flex justify-between items-center">
-                  <span>Tạm tính / Subtotal</span>
-                  <span className="font-bold text-slate-900">{subtotal.toLocaleString()}₫</span>
+                  <span>{t("summary.subtotal")}</span>
+                  <span className="font-bold text-slate-900">{formatVND(subtotal, currentLng)}</span>
                 </div>
                 <div className="flex justify-between items-center text-[#ba1a1a]">
-                  <span>Ưu đãi thành viên (5%)</span>
-                  <span className="font-bold">-{memberDiscount.toLocaleString()}₫</span>
+                  <span>{t("summary.memberDiscount")}</span>
+                  <span className="font-bold">-{formatVND(memberDiscount, currentLng)}</span>
                 </div>
                 {appliedVoucher && (
                   <div className="flex justify-between items-center text-[#ba1a1a]">
-                    <span>Khuyến mãi Voucher ({appliedVoucher.code})</span>
-                    <span className="font-bold">-{voucherDiscount.toLocaleString()}₫</span>
+                    <span>{t("summary.voucherDiscount", { code: appliedVoucher.code })}</span>
+                    <span className="font-bold">-{formatVND(voucherDiscount, currentLng)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center">
-                  <span>Thuế VAT (8%)</span>
-                  <span className="font-bold text-slate-900">{vat.toLocaleString()}₫</span>
+                  <span>{t("summary.vat")}</span>
+                  <span className="font-bold text-slate-900">{formatVND(vat, currentLng)}</span>
                 </div>
               </div>
 
               <div className="border-t border-slate-100 pt-4 mt-2">
                 <div className="flex justify-between items-end">
-                  <span className="text-xs font-black text-slate-900 uppercase tracking-wider pb-0.5">Tổng thanh toán</span>
-                  <span className="text-2xl font-black text-[#0d6efd] tracking-tight">{total.toLocaleString()}₫</span>
+                  <span className="text-xs font-black text-slate-900 uppercase tracking-wider pb-0.5">{t("summary.total")}</span>
+                  <span className="text-2xl font-black text-[#0d6efd] tracking-tight">{formatVND(total, currentLng)}</span>
                 </div>
               </div>
 
@@ -815,21 +820,21 @@ export function CustomerCart() {
                 }`}
                 title={
                   selectedItems.length === 0
-                    ? "Vui lòng tick chọn ít nhất một sản phẩm để thanh toán"
+                    ? t("summary.checkoutTitleNoSelection")
                     : hasSelectedPrescriptionItems
-                    ? "Vui lòng bỏ tick hoặc xóa thuốc kê đơn để thanh toán"
-                    : "Tiến hành đặt hàng"
+                    ? t("summary.checkoutTitleRx")
+                    : t("summary.checkoutTitleReady")
                 }
               >
                 {selectedItems.length === 0 ? (
-                  "Chưa chọn sản phẩm thanh toán"
+                  t("summary.checkoutBtnNoSelection")
                 ) : hasSelectedPrescriptionItems ? (
                   <>
-                    <ShieldAlert size={15} className="text-rose-600" /> Bỏ chọn thuốc kê đơn để đặt hàng
+                    <ShieldAlert size={15} className="text-rose-600" /> {t("summary.checkoutBtnRx")}
                   </>
                 ) : (
                   <>
-                    Tiến hành đặt hàng ({selectedItems.length}) <ArrowRight size={14} />
+                    {t("summary.checkoutBtnReady", { count: selectedItems.length })} <ArrowRight size={14} />
                   </>
                 )}
               </button>
@@ -842,15 +847,15 @@ export function CustomerCart() {
           <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center text-slate-300 border border-slate-100 mb-4">
             <ShoppingCart size={28} />
           </div>
-          <h3 className="font-bold text-slate-700 text-md">Giỏ hàng trống</h3>
+          <h3 className="font-bold text-slate-700 text-md">{t("empty.title")}</h3>
           <p className="text-slate-400 text-xs mt-1.5 max-w-xs leading-normal">
-            Không có sản phẩm nào trong giỏ hàng. Nhấp vào cửa hàng để chọn loại thuốc phù hợp.
+            {t("empty.desc")}
           </p>
           <Link
             to="/customer/shop"
             className="mt-5 px-6 py-2.5 bg-[#0d6efd] text-white text-xs font-bold rounded-xl hover:bg-[#0a58ca] transition-all uppercase tracking-wider shadow-sm"
           >
-            Vào cửa hàng ngay
+            {t("empty.cta")}
           </Link>
         </div>
       )}
@@ -864,7 +869,7 @@ export function CustomerCart() {
             </div>
 
             <h3 className="text-md font-black text-slate-800 tracking-tight mb-2">
-              {alertModal.title || "Thông báo"}
+              {alertModal.title || t("alert.defaultTitle")}
             </h3>
             <p className="text-slate-500 text-xs font-semibold leading-relaxed max-w-xs mb-6">
               {alertModal.message}
@@ -879,7 +884,7 @@ export function CustomerCart() {
               }}
               className="w-full px-5 py-3 bg-[#0d6efd] hover:bg-[#0a58ca] text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-md shadow-blue-500/10 transition-all cursor-pointer"
             >
-              Đồng ý
+              {t("alert.ok")}
             </button>
           </div>
         </div>

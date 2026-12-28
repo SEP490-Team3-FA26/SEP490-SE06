@@ -327,7 +327,7 @@ export class MedicineService implements OnModuleInit {
   async getMedicineById(id: string) {
     try {
       if (!id || typeof id !== 'string') {
-        throw new RpcException(`Mã thuốc "${id}" không hợp lệ`);
+        throw new RpcException({ message: `Mã thuốc "${id}" không hợp lệ`, statusCode: 400 });
       }
       this.logger.debug(`[getMedicineById] Querying medicine from MongoDB: "${id}"`);
 
@@ -350,7 +350,7 @@ export class MedicineService implements OnModuleInit {
 
       if (!medicine) {
         this.logger.warn(`[getMedicineById] Medicine with ID/SKU "${id}" NOT found in MongoDB!`);
-        throw new RpcException(`Medicine with ID ${id} not found in database`);
+        throw new RpcException({ message: `Medicine with ID ${id} not found in database`, statusCode: 404 });
       }
       const actualId = medicine._id.toString();
       this.logger.debug(`[getMedicineById] Found medicine: "${medicine.name}" (ID: ${actualId})`);
@@ -380,8 +380,9 @@ export class MedicineService implements OnModuleInit {
       this.logger.debug(`[getMedicineById] Returning medicine: "${result.name}" (ID: ${result.id}, Stock: ${result.stock}, Status: ${result.status})`);
       return result;
     } catch (error) {
+      if (error instanceof RpcException) throw error;
       this.logger.error(`[getMedicineById] Error fetching medicine by ID "${id}": ${error.message}`, error.stack);
-      throw new RpcException(error.message || 'Lỗi lấy chi tiết thuốc');
+      throw new RpcException({ message: error.message || 'Lỗi lấy chi tiết thuốc', statusCode: 500 });
     }
   }
 
@@ -832,7 +833,7 @@ export class MedicineService implements OnModuleInit {
           const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
           const response = await fetch(aiServiceUrl, {
             headers: {
-              'X-Internal-Token': process.env.JWT_SECRET || 'wdp301-super-secret-key-change-in-production',
+              'X-Internal-Token': process.env.INTERNAL_SERVICE_TOKEN || '',
             },
             signal: controller.signal,
           });
@@ -2397,9 +2398,12 @@ export class MedicineService implements OnModuleInit {
   async findAlternatives(medicineId: string, branchId: string): Promise<any> {
     try {
       this.logger.log(`Finding alternatives for medicine ${medicineId} at branch ${branchId}`);
+      if (!medicineId || !/^[0-9a-fA-F]{24}$/.test(medicineId)) {
+        throw new RpcException({ message: `Mã thuốc "${medicineId}" không hợp lệ`, statusCode: 400 });
+      }
       const medicine = await this.medicineModel.findById(medicineId).lean().exec();
       if (!medicine) {
-        throw new RpcException('Medicine not found');
+        throw new RpcException({ message: 'Medicine not found', statusCode: 404 });
       }
 
       // Theo quy chuẩn Dược lâm sàng & GPP: Thuốc thay thế (Generic substitution) BẮT BUỘC PHẢI CÙNG HOẠT CHẤT (active_ingredient).
@@ -2456,7 +2460,8 @@ export class MedicineService implements OnModuleInit {
 
       return availableAlternatives;
     } catch (error) {
-      throw new RpcException(error.message || 'Lỗi tìm thuốc thay thế');
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ message: error.message || 'Lỗi tìm thuốc thay thế', statusCode: 500 });
     }
   }
 

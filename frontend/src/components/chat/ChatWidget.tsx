@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Sparkles } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { ChatWindow } from "./ChatWindow";
 import { DoveFigure, DoveFigureHandle } from "../mascot/DoveFigure";
 
 export const ChatWidget: React.FC = () => {
+  const { t } = useTranslation("ai");
   const [isOpen, setIsOpen] = useState(false);
   const [hasUnreadPulse, setHasUnreadPulse] = useState(true);
   const doveRef = useRef<DoveFigureHandle>(null);
@@ -34,7 +36,7 @@ export const ChatWidget: React.FC = () => {
         {!isOpen && (
           <div className="mb-2 hidden sm:flex items-center gap-1.5 bg-white/95 backdrop-blur-md text-slate-700 text-xs font-medium py-1.5 px-3 rounded-full shadow-md border border-slate-100 animate-bounce duration-1000">
             <Sparkles size={12} className="text-amber-500 shrink-0" />
-            <span>Tư vấn sức khỏe AI</span>
+            <span>{t("widget.launcherBadge")}</span>
           </div>
         )}
 
@@ -49,7 +51,7 @@ export const ChatWidget: React.FC = () => {
               ? "w-12 h-12 bg-slate-900 hover:bg-slate-800 text-white shadow-lg rotate-90"
               : "w-14 h-14 bg-white border border-slate-200/80 shadow-lg hover:shadow-xl hover:scale-105 p-0.5"
           }`}
-          aria-label={isOpen ? "Close AI chat" : "Open AI Pharmacist Dove chat"}
+          aria-label={isOpen ? t("widget.closeAria") : t("widget.openAria")}
         >
           {isOpen ? (
             <X size={20} className="stroke-[2.5]" />

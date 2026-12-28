@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as x509 from '@peculiar/x509';
 import { BadRequestException } from '@nestjs/common';
-import { IotPkiService } from '../../../apps/api-gateway/src/common/iot-pki.service';
+import { IotPkiService } from '../../../apps/api-gateway/src/utils/security/iot-pki.service';
 
 const webcrypto = crypto.webcrypto as unknown as Crypto;
 x509.cryptoProvider.set(webcrypto);

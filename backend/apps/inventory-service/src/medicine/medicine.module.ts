@@ -5,6 +5,7 @@ import { MedicineService } from './medicine.service';
 import { RecommendationService } from './recommendation.service';
 import { ProductReviewController } from './product-review.controller';
 import { ProductReviewService } from './product-review.service';
+import { AllergyCheckService } from './allergy-check.service';
 import { Medicine, MedicineSchema } from './schemas/medicine.schema';
 import { ProductReview, ProductReviewSchema } from './schemas/product-review.schema';
 import { MedicineBatch, MedicineBatchSchema } from './schemas/medicine-batch.schema';
@@ -34,7 +35,7 @@ import { NationalPharmaModule } from '../national-pharma/national-pharma.module'
     NationalPharmaModule,
   ],
   controllers: [MedicineController, ProductReviewController],
-  providers: [MedicineService, RecommendationService, ProductReviewService],
-  exports: [MongooseModule, RecommendationService, ProductReviewService],
+  providers: [MedicineService, RecommendationService, ProductReviewService, AllergyCheckService],
+  exports: [MongooseModule, RecommendationService, ProductReviewService, AllergyCheckService],
 })
 export class MedicineModule {}

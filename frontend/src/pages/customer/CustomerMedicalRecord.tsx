@@ -20,12 +20,14 @@ import { useCustomerMedicalRecord } from '../../hooks/useCustomerMedicalRecord';
 import { MedicalTagInput } from '../../components/health/MedicalTagInput';
 import { MedicalRecordOverview } from '../../components/health/MedicalRecordOverview';
 import { CustomerAccountSidebar } from '../../components/customer/CustomerAccountSidebar';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Trang Hồ Sơ Y Khoa Khách Hàng (UC-106 & UC-107).
  * Trình bày đơn giản theo mẫu bệnh án giấy Việt Nam (MS: 01/BV-01) trên một mặt giấy trắng.
  */
 export function CustomerMedicalRecord() {
+  const { t } = useTranslation('medical');
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isOnboarding = searchParams.get('onboarding') === 'true';
@@ -60,11 +62,14 @@ export function CustomerMedicalRecord() {
 
   const patientId = profile.userId || currentUser?.id || currentUser?._id || 'PATIENT';
   const medicalCode = `MED-${patientId.slice(-6).toUpperCase()}`;
-  const displayName = profile.fullName || currentUser?.fullName || 'Khách hàng';
-  const displayPhone = profile.phone || currentUser?.phone || 'Chưa cập nhật SĐT';
+  const displayName = profile.fullName || currentUser?.fullName || t('record.customerFallback');
+  const displayPhone = profile.phone || currentUser?.phone || t('record.phoneEmpty');
   const displayEmail = profile.email || currentUser?.email || '';
   const displayAddress = currentUser?.address || '';
-  const displayBloodType = profile.bloodType || 'Chưa rõ';
+  const displayBloodType =
+    profile.bloodType && profile.bloodType !== 'Chưa rõ'
+      ? profile.bloodType
+      : t('record.bloodUnknown');
 
   // Dữ liệu QR chuẩn hóa cho Hộ chiếu sức khỏe số tại quầy
   const healthPassportQrPayload = JSON.stringify({
@@ -88,7 +93,7 @@ export function CustomerMedicalRecord() {
     return (
       <div className="max-w-6xl mx-auto w-full py-16 px-4 flex flex-col items-center justify-center text-slate-500">
         <Loader2 size={32} className="text-slate-600 animate-spin mb-3" />
-        <p className="text-sm font-medium">Đang tải hồ sơ y khoa...</p>
+        <p className="text-sm font-medium">{t('record.loading')}</p>
       </div>
     );
   }
@@ -101,9 +106,9 @@ export function CustomerMedicalRecord() {
           <HeartPulse size={24} />
         </div>
         <div>
-          <h2 className="text-lg font-bold uppercase text-slate-900">Hồ Sơ Sức Khỏe Điện Tử</h2>
+          <h2 className="text-lg font-bold uppercase text-slate-900">{t('record.loginRequiredTitle')}</h2>
           <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-            Hồ sơ y khoa chứa thông tin dị ứng và bệnh nền cá nhân. Vui lòng đăng nhập để xem và cập nhật.
+            {t('record.loginRequiredDesc')}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
@@ -112,14 +117,14 @@ export function CustomerMedicalRecord() {
             onClick={() => navigate('/auth/login?redirect=/customer/medical-record')}
             className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            Đăng nhập
+            {t('record.loginBtn')}
           </button>
           <button
             type="button"
             onClick={() => navigate('/auth/register')}
             className="px-5 py-2 bg-white border border-slate-400 hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors cursor-pointer"
           >
-            Đăng ký tài khoản
+            {t('record.registerBtn')}
           </button>
         </div>
       </div>
@@ -136,8 +141,8 @@ export function CustomerMedicalRecord() {
   };
 
   const missingItems: string[] = [];
-  if (!profile.hasCompletedHealthOnboarding) missingItems.push('Khai báo y tế');
-  if (!profile.phone && !currentUser?.phone) missingItems.push('Số điện thoại');
+  if (!profile.hasCompletedHealthOnboarding) missingItems.push(t('record.missingDeclaration'));
+  if (!profile.phone && !currentUser?.phone) missingItems.push(t('record.missingPhone'));
   const completionPercentage = profile.hasCompletedHealthOnboarding ? 100 : 70;
 
   return (
@@ -146,14 +151,14 @@ export function CustomerMedicalRecord() {
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 print:hidden">
         <div className="flex items-center gap-2 font-medium">
           <Link to="/" className="hover:text-slate-900 transition-colors">
-            Trang chủ
+            {t('record.home')}
           </Link>
           <span>/</span>
           <Link to="/customer/profile" className="hover:text-slate-900 transition-colors">
-            Tài khoản
+            {t('record.account')}
           </Link>
           <span>/</span>
-          <span className="text-slate-900 font-semibold">Hồ sơ y khoa</span>
+          <span className="text-slate-900 font-semibold">{t('record.breadcrumb')}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +167,7 @@ export function CustomerMedicalRecord() {
             className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
           >
             <FileText size={13} />
-            <span>Đơn hàng</span>
+            <span>{t('record.ordersBtn')}</span>
           </Link>
 
           {!isEditing ? (
@@ -170,20 +175,20 @@ export function CustomerMedicalRecord() {
               <button
                 type="button"
                 onClick={() => setShowQrModal(true)}
-                aria-label="Mở mã QR"
+                aria-label={t('record.openQrAria')}
                 className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <QrCode size={13} />
-                <span>Mã QR</span>
+                <span>{t('record.qrBtn')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                aria-label="In hồ sơ y khoa"
+                aria-label={t('record.printAria')}
                 className="px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Printer size={13} />
-                <span>In phiếu</span>
+                <span>{t('record.printBtn')}</span>
               </button>
               <button
                 type="button"
@@ -191,7 +196,7 @@ export function CustomerMedicalRecord() {
                 className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Edit2 size={12} />
-                <span>Chỉnh sửa</span>
+                <span>{t('record.editBtn')}</span>
               </button>
             </>
           ) : (
@@ -205,7 +210,7 @@ export function CustomerMedicalRecord() {
                 disabled={saving}
                 className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
               >
-                Hủy
+                {t('record.cancelBtn')}
               </button>
               <button
                 type="button"
@@ -214,7 +219,7 @@ export function CustomerMedicalRecord() {
                 className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
               >
                 {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-                <span>Lưu thay đổi</span>
+                <span>{t('record.saveBtn')}</span>
               </button>
             </>
           )}
@@ -227,7 +232,7 @@ export function CustomerMedicalRecord() {
           <div className="flex items-center gap-2 text-xs text-slate-800">
             <Sparkles size={14} className="text-slate-600 shrink-0" />
             <span>
-              Vui lòng hoàn tất thông tin dị ứng và bệnh nền bên dưới để hệ thống đối soát an toàn dùng thuốc.
+              {t('record.onboardingBanner')}
             </span>
           </div>
           <button
@@ -235,7 +240,7 @@ export function CustomerMedicalRecord() {
             onClick={() => navigate('/')}
             className="text-xs font-semibold text-slate-900 underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <span>Bỏ qua</span>
+            <span>{t('record.skipBtn')}</span>
             <ArrowRight size={12} />
           </button>
         </div>
@@ -264,18 +269,18 @@ export function CustomerMedicalRecord() {
             >
               {/* Cột trái */}
               <div className="sm:col-span-4 text-[13px] leading-snug space-y-0.5">
-                <p>Hệ thống: <strong className="font-bold">ABC Pharmacy</strong></p>
-                <p>Đơn vị: Nhà thuốc đạt chuẩn GPP</p>
-                <p>Quản lý: Hồ sơ sức khỏe điện tử</p>
+                <p>{t('record.paperOrgLabel')} <strong className="font-bold">ABC Pharmacy</strong></p>
+                <p>{t('record.paperUnit')}</p>
+                <p>{t('record.paperManager')}</p>
               </div>
 
               {/* Cột giữa */}
               <div className="sm:col-span-4 text-center pt-1">
                 <h1 className="text-xl sm:text-2xl font-bold uppercase tracking-wide text-slate-950 leading-tight">
-                  HỒ SƠ Y KHOA
+                  {t('record.paperTitle')}
                 </h1>
                 <p className="text-xs italic text-slate-600 mt-0.5">
-                  (Phiếu thông tin cá nhân &amp; dị ứng thuốc)
+                  {t('record.paperSubtitle')}
                 </p>
               </div>
 
@@ -283,14 +288,14 @@ export function CustomerMedicalRecord() {
               <div className="sm:col-span-4 flex sm:justify-end items-start gap-3">
                 <div className="text-[12px] leading-snug sm:text-right space-y-0.5">
                   <p className="font-semibold">MS: 01/BV-01</p>
-                  <p>Số lưu trữ: <span className="font-mono">{medicalCode}</span></p>
-                  <p>Mã YT: <span className="font-mono">{patientId.slice(-8).toUpperCase()}</span></p>
+                  <p>{t('record.paperArchiveCode')} <span className="font-mono">{medicalCode}</span></p>
+                  <p>{t('record.paperMedicalId')} <span className="font-mono">{patientId.slice(-8).toUpperCase()}</span></p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowQrModal(true)}
-                  aria-label="Phóng to mã QR hồ sơ y khoa"
-                  title="Bấm để phóng to mã QR"
+                  aria-label={t('record.enlargeQrAria')}
+                  title={t('record.enlargeQrTitle')}
                   className="p-1 border border-slate-400 bg-white hover:border-slate-900 transition-colors cursor-pointer shrink-0"
                 >
                   <QRCodeSVG
@@ -335,14 +340,14 @@ export function CustomerMedicalRecord() {
               <div className="space-y-5 font-sans">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <h2 className="text-sm font-bold uppercase text-slate-900">
-                    Cập nhật thông tin hồ sơ y khoa
+                    {t('record.editHeading')}
                   </h2>
-                  <span className="text-[11px] text-slate-500">Nhấn Enter để thêm tag</span>
+                  <span className="text-[11px] text-slate-500">{t('record.enterHint')}</span>
                 </div>
 
                 <MedicalTagInput
-                  label="Tiền sử dị ứng nhóm thuốc / Dị nguyên"
-                  placeholder="VD: Penicillin, Cephalosporin, NSAID, Hải sản..."
+                  label={t('record.allergiesLabel')}
+                  placeholder={t('record.allergiesPlaceholder')}
                   tags={editAllergies}
                   onAddTag={(tag) => addTag('allergies', tag)}
                   onRemoveTag={(tag) => removeTag('allergies', tag)}
@@ -351,8 +356,8 @@ export function CustomerMedicalRecord() {
                 />
 
                 <MedicalTagInput
-                  label="Biệt dược cụ thể từng bị dị ứng"
-                  placeholder="VD: Augmentin, Klamentin, Panadol Extra, Aspirin..."
+                  label={t('record.allergicMedsLabel')}
+                  placeholder={t('record.allergicMedsPlaceholder')}
                   tags={editAllergicMeds}
                   onAddTag={(tag) => addTag('meds', tag)}
                   onRemoveTag={(tag) => removeTag('meds', tag)}
@@ -362,8 +367,8 @@ export function CustomerMedicalRecord() {
                 />
 
                 <MedicalTagInput
-                  label="Hoạt chất dị ứng"
-                  placeholder="VD: Amoxicillin, Ibuprofen, Sulfamethoxazole..."
+                  label={t('record.allergicIngredientsLabel')}
+                  placeholder={t('record.allergicIngredientsPlaceholder')}
                   tags={editAllergicIngredients}
                   onAddTag={(tag) => addTag('ingredients', tag)}
                   onRemoveTag={(tag) => removeTag('ingredients', tag)}
@@ -372,8 +377,8 @@ export function CustomerMedicalRecord() {
                 />
 
                 <MedicalTagInput
-                  label="Bệnh nền / Bệnh lý mãn tính"
-                  placeholder="VD: Viêm loét dạ dày, Tăng huyết áp, Đái tháo đường..."
+                  label={t('record.conditionsLabel')}
+                  placeholder={t('record.conditionsPlaceholder')}
                   tags={editConditions}
                   onAddTag={(tag) => addTag('conditions', tag)}
                   onRemoveTag={(tag) => removeTag('conditions', tag)}
@@ -388,7 +393,7 @@ export function CustomerMedicalRecord() {
                       htmlFor="blood-type-select"
                       className="block text-xs font-semibold text-slate-800 mb-1"
                     >
-                      Nhóm máu
+                      {t('record.bloodTypeLabel')}
                     </label>
                     <select
                       id="blood-type-select"
@@ -397,15 +402,15 @@ export function CustomerMedicalRecord() {
                       disabled={saving}
                       className="w-full px-3 py-2 bg-white border border-slate-400 text-xs font-medium focus:outline-none focus:border-slate-900"
                     >
-                      <option value="Chưa rõ">Chưa rõ</option>
-                      <option value="A+">A (Rh+)</option>
-                      <option value="A-">A (Rh-)</option>
-                      <option value="B+">B (Rh+)</option>
-                      <option value="B-">B (Rh-)</option>
-                      <option value="AB+">AB (Rh+)</option>
-                      <option value="AB-">AB (Rh-)</option>
-                      <option value="O+">O (Rh+)</option>
-                      <option value="O-">O (Rh-)</option>
+                      <option value="Chưa rõ">{t('record.bloodOptions.unknown')}</option>
+                      <option value="A+">{t('record.bloodOptions.A+')}</option>
+                      <option value="A-">{t('record.bloodOptions.A-')}</option>
+                      <option value="B+">{t('record.bloodOptions.B+')}</option>
+                      <option value="B-">{t('record.bloodOptions.B-')}</option>
+                      <option value="AB+">{t('record.bloodOptions.AB+')}</option>
+                      <option value="AB-">{t('record.bloodOptions.AB-')}</option>
+                      <option value="O+">{t('record.bloodOptions.O+')}</option>
+                      <option value="O-">{t('record.bloodOptions.O-')}</option>
                     </select>
                   </div>
 
@@ -414,12 +419,12 @@ export function CustomerMedicalRecord() {
                       htmlFor="medical-notes-input"
                       className="block text-xs font-semibold text-slate-800 mb-1"
                     >
-                      Ghi chú điều trị
+                      {t('record.notesLabel')}
                     </label>
                     <input
                       id="medical-notes-input"
                       type="text"
-                      placeholder="Ghi chú y tế bổ sung..."
+                      placeholder={t('record.notesPlaceholder')}
                       value={editNotes}
                       onChange={(e) => setEditNotes(e.target.value)}
                       disabled={saving}
@@ -435,8 +440,8 @@ export function CustomerMedicalRecord() {
               className="mt-6 pt-3 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 text-[12px] italic text-slate-600"
               style={{ fontFamily: "'Times New Roman', Times, serif" }}
             >
-              <span>* Thông tin được bảo mật và dùng để kiểm tra chéo tương tác thuốc tại quầy.</span>
-              <span>Xuất trình mã QR khi mua thuốc tại ABC Pharmacy.</span>
+              <span>{t('record.footerLeft')}</span>
+              <span>{t('record.footerRight')}</span>
             </footer>
           </article>
         </div>
@@ -454,11 +459,11 @@ export function CustomerMedicalRecord() {
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-200">
               <span className="text-xs font-bold uppercase text-slate-800">
-                Mã QR Hồ Sơ Y Khoa
+                {t('record.qrModalTitle')}
               </span>
               <button
                 type="button"
-                aria-label="Đóng cửa sổ QR"
+                aria-label={t('record.closeQrAria')}
                 onClick={() => setShowQrModal(false)}
                 className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
               >
@@ -483,7 +488,7 @@ export function CustomerMedicalRecord() {
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              Xuất trình mã này cho dược sĩ tại quầy để đối soát tiền sử dị ứng.
+              {t('record.qrModalDesc')}
             </p>
           </div>
         </div>

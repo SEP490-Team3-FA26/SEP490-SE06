@@ -56,7 +56,6 @@ Mọi commit phải vượt qua 100% các bước kiểm thử trước khi đư
 1. **Playbook & Architecture Rules Audit:** Chạy `npm run test:rules` trong `backend` để kiểm tra 7 quy tắc bất biến của Fullstack Playbook v2.0 (Zero Internal HTTP, Zero Mock Data, Bounded Context, Comment tiếng Việt 100%, v.v.).
 2. **Backend Test Suites (`backend/test`):** Chạy `npm run test:ci` với 50 suites, 415 tests pass 100% (FEFO, GS1 Barcode, PayOS VietQR, Kiểm tra dị ứng thuốc UC-107, IoT Telemetry).
 3. **Frontend Unit Tests (`frontend/tests`):** Chạy `npm test` kiểm tra bộ lọc kho, điều khoản cam kết AI y tế, bảo mật đăng ký và form bệnh nền GPP.
-4. **Bot Simulator Verification:** Build và test bộ mô phỏng 6 vai trò người dùng (`bot-simulator`).
 
 ### 2.3. Giai Đoạn 2: CD — Tự Động Triển Khai Lên Cloud VPS (Continuous Deployment)
 
@@ -160,4 +159,3 @@ Hệ thống giám sát được cấu hình đa tầng giúp đội ngũ phát 
 | **🚪 API Gateway**                    | [https://abcpharmacy.store/api](https://abcpharmacy.store/api)               | Cổng giao tiếp REST API duy nhất                            |
 | **📋 Container Logs (Dozzle)**        | [https://abcpharmacy.store/dozzle](https://abcpharmacy.store/dozzle)         | Theo dõi log container thời gian thực                       |
 | **📊 Dashboard Giám sát (Grafana)** | [https://abcpharmacy.store/grafana](https://abcpharmacy.store/grafana)       | Biểu đồ hiệu năng phần cứng & API metrics               |
-| **🤖 Bot Simulator Dashboard**        | [https://abcpharmacy.store/simulator/](https://abcpharmacy.store/simulator/) | Bảng điều khiển giả lập hành vi người dùng test tải |

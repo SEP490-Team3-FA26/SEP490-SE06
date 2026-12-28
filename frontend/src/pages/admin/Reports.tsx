@@ -144,7 +144,14 @@ export function Reports() {
     if (isAdmin || isBranch) {
       list.push(
         { id: "analytics", label: "Phân tích doanh thu (BI)", icon: <BarChart3 size={18} /> },
-        { id: "marketing", label: "Hiệu quả Marketing (ROI)", icon: <TrendingUp size={18} /> },
+      );
+      // Tab Marketing ROI chỉ hiển thị cho admin / director / head_branch khớp với BE RBAC
+      if (isAdmin) {
+        list.push(
+          { id: "marketing", label: "Hiệu quả Marketing (ROI)", icon: <TrendingUp size={18} /> },
+        );
+      }
+      list.push(
         { id: "inventory", label: "Hiệu suất kho hàng", icon: <Package size={18} /> },
         { id: "trends", label: "Xu hướng mùa & dịch bệnh (AI)", icon: <Sparkles size={18} /> }
       );
@@ -321,8 +328,8 @@ export function Reports() {
       {/* Profit Dashboard */}
       {activeTab === "profit" && isAdmin && <ProfitAnalyticsDashboard />}
 
-      {/* Marketing ROI Dashboard */}
-      {activeTab === "marketing" && <MarketingRoiDashboard />}
+      {/* Marketing ROI Dashboard — Chỉ hiển thị cho admin / director / head_branch */}
+      {activeTab === "marketing" && isAdmin && <MarketingRoiDashboard />}
 
       {/* 3. Inventory Performance Dashboard (Lazy loaded) */}
       {activeTab === "inventory" && (isAdmin || isBranch) && (

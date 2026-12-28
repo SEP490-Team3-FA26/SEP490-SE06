@@ -36,14 +36,18 @@ export class NationalPharmaService {
 
   constructor() {
     this.baseUrl = (process.env.CSDLDUOC_BASE_URL || 'http://localhost:4005/v2').replace(/\/$/, '');
-    this.username = process.env.CSDLDUOC_USERNAME || '0312345678';
-    this.rawPassword = process.env.CSDLDUOC_PASSWORD || 'MatKhauNhaThuoc2026@';
+    this.username = process.env.CSDLDUOC_USERNAME?.trim() || '';
+    this.rawPassword = process.env.CSDLDUOC_PASSWORD || '';
   }
 
   /**
    * Lấy Bearer Access Token từ Cổng Sandbox CSDL Dược Quốc Gia theo QĐ 232 Mục 4.1
    */
   private async getAccessToken(): Promise<string | null> {
+    if (!this.username || !this.rawPassword) {
+      this.logger.warn('Thiếu cấu hình CSDLDUOC_USERNAME hoặc CSDLDUOC_PASSWORD; bỏ qua đồng bộ CSDL Dược Quốc Gia.');
+      return null;
+    }
     const now = Date.now();
     if (this.cachedToken && now < this.tokenExpiresAt - 60000) {
       return this.cachedToken;

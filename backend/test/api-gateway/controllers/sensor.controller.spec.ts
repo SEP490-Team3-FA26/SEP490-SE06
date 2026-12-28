@@ -1,16 +1,19 @@
+import 'reflect-metadata';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, HttpException } from '@nestjs/common';
-import { SensorController } from '../../../apps/api-gateway/src/controllers/sensor.controller';
-import { IotMqttService } from '../../../apps/api-gateway/src/notification/iot-mqtt.service';
-import { AppWebsocketGateway } from '../../../apps/api-gateway/src/websocket/websocket.gateway';
-import { PushNotificationService } from '../../../apps/api-gateway/src/notification/push-notification.service';
-import { NotificationService } from '../../../apps/api-gateway/src/notification/notification.service';
+import { SensorController } from '../../../apps/api-gateway/src/controllers/warehouse/iot/sensor.controller';
+import { IotMqttService } from '../../../apps/api-gateway/src/modules/notification/iot-mqtt.service';
+import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
+import { PushNotificationService } from '../../../apps/api-gateway/src/modules/notification/push-notification.service';
+import { NotificationService } from '../../../apps/api-gateway/src/modules/notification/notification.service';
 import {
   IotDeviceService,
   VerifiedStationContext,
-} from '../../../apps/api-gateway/src/notification/iot-device.service';
-import { IotPkiService } from '../../../apps/api-gateway/src/common/iot-pki.service';
-import { RedisService } from '../../../apps/api-gateway/src/redis/redis.service';
+} from '../../../apps/api-gateway/src/modules/notification/iot-device.service';
+import { IotPkiService } from '../../../apps/api-gateway/src/utils/security/iot-pki.service';
+import { RedisService } from '../../../apps/api-gateway/src/modules/redis/redis.service';
+import { JwtAuthGuard } from '../../../apps/api-gateway/src/core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../../apps/api-gateway/src/core/guards/roles.guard';
 
 describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Debounce & RBAC)', () => {
   let controller: SensorController;
@@ -647,6 +650,25 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       await expect(
         controller.getEnrollStatus('ESP32S3_A1B2C3', 'AAAA-BBBB-CCCC-DDDD', { ip: '10.0.0.1' }),
       ).rejects.toBeInstanceOf(HttpException);
+    });
+
+    it('TC-SENSOR-ABNORM-07: Đã gỡ bỏ HTTP ingestTelemetry và bảo vệ chặt toàn bộ API quản trị PKI bằng JwtAuthGuard + RolesGuard', () => {
+      expect((SensorController.prototype as any).ingestTelemetry).toBeUndefined();
+
+      const adminHandlers: Array<keyof SensorController> = [
+        'adminListDevices',
+        'adminProvisionDevice',
+        'adminUpdateDevice',
+        'adminApproveEnroll',
+        'adminReopenEnroll',
+        'adminRevokeDevice',
+        'adminTriggerOta',
+        'adminDeleteDevice',
+      ];
+      for (const method of adminHandlers) {
+        const guards = Reflect.getMetadata('__guards__', SensorController.prototype[method]) || [];
+        expect(guards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      }
     });
   });
 });

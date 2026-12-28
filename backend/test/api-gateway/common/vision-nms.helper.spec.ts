@@ -2,7 +2,7 @@
 import {
   computeBoxOverlap,
   filterAndDeduplicatePredictions,
-} from '../../../apps/api-gateway/src/common/vision-nms.helper';
+} from '../../../apps/api-gateway/src/utils/media/vision-nms.helper';
 
 /**
  * vision-nms.helper.spec.ts

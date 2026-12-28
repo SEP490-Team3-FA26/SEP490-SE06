@@ -2,8 +2,8 @@
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import mongoose from 'mongoose';
-import { LoginDto } from '../../apps/api-gateway/src/dto/login.dto';
-import { RegisterDto } from '../../apps/api-gateway/src/dto/register.dto';
+import { LoginDto } from '../../apps/api-gateway/src/dto/public/login.dto';
+import { RegisterDto } from '../../apps/api-gateway/src/dto/public/register.dto';
 import { User, UserSchema } from '../../apps/auth-service/src/auth/user.schema';
 
 /**

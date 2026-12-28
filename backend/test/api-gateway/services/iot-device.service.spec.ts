@@ -6,10 +6,10 @@ import * as x509 from '@peculiar/x509';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
-import { IotDeviceService } from '../../../apps/api-gateway/src/notification/iot-device.service';
-import { SensorStation } from '../../../apps/api-gateway/src/notification/schemas/sensor-station.schema';
-import { IotPkiService } from '../../../apps/api-gateway/src/common/iot-pki.service';
-import { RedisService } from '../../../apps/api-gateway/src/redis/redis.service';
+import { IotDeviceService } from '../../../apps/api-gateway/src/modules/notification/iot-device.service';
+import { SensorStation } from '../../../apps/api-gateway/src/modules/notification/schemas/sensor-station.schema';
+import { IotPkiService } from '../../../apps/api-gateway/src/utils/security/iot-pki.service';
+import { RedisService } from '../../../apps/api-gateway/src/modules/redis/redis.service';
 
 const webcrypto = crypto.webcrypto as unknown as Crypto;
 x509.cryptoProvider.set(webcrypto);

@@ -5,8 +5,6 @@
 .temp/**
 specs
 specs/**
-bot-simulator
-bot-simulator/**
 
 # Loại trừ các project khác trong monorepo
 backend/

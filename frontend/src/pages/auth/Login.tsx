@@ -5,8 +5,19 @@ import { authService } from "../../services/auth/auth.service";
 import { requestNotificationPermission } from "../../utils/notificationPermission";
 import { validateLoginIdentifier } from "../../utils/validation";
 import { LOCKOUT_STORAGE_KEY, parseLockoutSeconds, formatLockoutCountdown } from "../../utils/loginLockout";
+import { useTranslation } from "react-i18next";
+import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
+
+type LoginErrorState =
+  | { kind: "key"; key: string; params?: Record<string, string | number> }
+  | { kind: "lockout"; fallbackMessage?: string }
+  | { kind: "api"; err: unknown }
+  | { kind: "oauth"; message: string };
+
+const VN_CHAR_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/;
 
 export function Login() {
+  const { t, i18n } = useTranslation("auth");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   
@@ -18,10 +29,11 @@ export function Login() {
   const [isDevMode, setIsDevMode] = useState<boolean>(isDevParam);
 
   const [role, setRole] = useState(isDevParam ? "admin" : "user");
-  const [email, setEmail] = useState(isDevParam ? "admin@vinapharmacy.com" : "");
-  const [password, setPassword] = useState(isDevParam ? "abccamon" : "");
+  // Tuyệt đối không hardcode mật khẩu/tài khoản test trong client bundle
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<LoginErrorState | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeSessionUser, setActiveSessionUser] = useState<any>(null);
@@ -55,21 +67,17 @@ export function Login() {
   useEffect(() => {
     if (isDevParam) {
       setIsDevMode(true);
-      if (!email) {
-        setEmail("admin@vinapharmacy.com");
-        setPassword("abccamon");
-      }
     }
   }, [isDevParam]);
 
   const handleToggleDevMode = (dev: boolean) => {
     if (dev && !isDevAllowed) return;
     setIsDevMode(dev && isDevAllowed);
-    setError("");
+    setErrorState(null);
     if (dev && isDevAllowed) {
       setRole("admin");
-      setEmail("admin@vinapharmacy.com");
-      setPassword("abccamon");
+      setEmail("");
+      setPassword("");
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set('dev', 'true');
@@ -140,17 +148,17 @@ export function Login() {
     }
 
     if (urlError) {
-      setError(urlError);
+      setErrorState({ kind: "oauth", message: urlError });
     }
   }, [searchParams, navigate]);
 
   const roles = [
-    { id: "admin", label: "Admin Tổng", subLabel: "Hệ thống", email: "admin@vinapharmacy.com", icon: <ShieldCheck size={20} />, activeColor: "bg-rose-50 border-rose-200 text-rose-700", iconColor: "text-rose-500" },
-    { id: "director", label: "Giám Đốc", subLabel: "Điều hành", email: "director@vinapharmacy.com", icon: <Briefcase size={20} />, activeColor: "bg-indigo-50 border-indigo-200 text-indigo-700", iconColor: "text-indigo-600" },
-    { id: "warehouse", label: "Quản lý kho", subLabel: "Kho vận", email: "warehouse@vinapharmacy.com", icon: <PackageSearch size={20} />, activeColor: "bg-amber-50 border-amber-200 text-amber-700", iconColor: "text-amber-500" },
-    { id: "branch", label: "QL Chi nhánh", subLabel: "Cơ sở", email: "manager@vinapharmacy.com", icon: <Store size={20} />, activeColor: "bg-sky-50 border-sky-200 text-sky-700", iconColor: "text-sky-500" },
-    { id: "pharmacist", label: "Thuốc / Bán", subLabel: "Dược sĩ", email: "pharmacist@vinapharmacy.com", icon: <Pill size={20} />, activeColor: "bg-blue-50 border-blue-200 text-blue-700", iconColor: "text-[#0057cd]" },
-    { id: "user", label: "Người dùng", subLabel: "Khách hàng", email: "user@vinapharmacy.com", icon: <Users size={20} />, activeColor: "bg-purple-50 border-purple-200 text-purple-700", iconColor: "text-purple-500" },
+    { id: "admin", label: t("login.roles.admin.label"), subLabel: t("login.roles.admin.subLabel"), email: "admin@vinapharmacy.com", icon: <ShieldCheck size={20} />, activeColor: "bg-rose-50 border-rose-200 text-rose-700", iconColor: "text-rose-500" },
+    { id: "director", label: t("login.roles.director.label"), subLabel: t("login.roles.director.subLabel"), email: "director@vinapharmacy.com", icon: <Briefcase size={20} />, activeColor: "bg-indigo-50 border-indigo-200 text-indigo-700", iconColor: "text-indigo-600" },
+    { id: "warehouse", label: t("login.roles.warehouse.label"), subLabel: t("login.roles.warehouse.subLabel"), email: "warehouse@vinapharmacy.com", icon: <PackageSearch size={20} />, activeColor: "bg-amber-50 border-amber-200 text-amber-700", iconColor: "text-amber-500" },
+    { id: "branch", label: t("login.roles.branch.label"), subLabel: t("login.roles.branch.subLabel"), email: "manager@vinapharmacy.com", icon: <Store size={20} />, activeColor: "bg-sky-50 border-sky-200 text-sky-700", iconColor: "text-sky-500" },
+    { id: "pharmacist", label: t("login.roles.pharmacist.label"), subLabel: t("login.roles.pharmacist.subLabel"), email: "pharmacist@vinapharmacy.com", icon: <Pill size={20} />, activeColor: "bg-blue-50 border-blue-200 text-blue-700", iconColor: "text-[#0057cd]" },
+    { id: "user", label: t("login.roles.user.label"), subLabel: t("login.roles.user.subLabel"), email: "user@vinapharmacy.com", icon: <Users size={20} />, activeColor: "bg-purple-50 border-purple-200 text-purple-700", iconColor: "text-purple-500" },
   ];
 
   const handleRoleSelect = (selectedRole: any) => {
@@ -161,8 +169,9 @@ export function Login() {
     }
     setRole(selectedRole.id);
     setEmail(selectedRole.email);
-    setPassword(selectedRole.password || "abccamon");
-    setError("");
+    // Giữ bản vá bảo mật không hardcode mật khẩu test + giữ setErrorState của i18n từ origin/demo
+    setPassword("");
+    setErrorState(null);
   };
 
   const redirectByRole = (userRole: string) => {
@@ -203,14 +212,14 @@ export function Login() {
 
     // Chặn gửi thêm yêu cầu đăng nhập khi đang trong thời gian đếm ngược tạm khóa
     if (lockRemainingSec > 0) {
-      setError(`Tài khoản đang tạm khóa. Vui lòng thử lại sau ${formatLockoutCountdown(lockRemainingSec)}.`);
+      setErrorState({ kind: "lockout" });
       return;
     }
 
     // Nhận diện thông minh: nếu ở môi trường dev và người dùng gõ "dev" hoặc "developer" vào ô email, tự động kích hoạt Chế độ Nhà phát triển
     const trimmedEmail = email.trim().toLowerCase();
     if (isDevAllowed && (trimmedEmail === "dev" || trimmedEmail === "developer")) {
-      setError("");
+      setErrorState(null);
       handleToggleDevMode(true);
       return;
     }
@@ -218,17 +227,20 @@ export function Login() {
     // Kiểm tra định dạng Email hoặc Số điện thoại và mật khẩu trước khi gọi API
     const idCheck = validateLoginIdentifier(email);
     if (!idCheck.valid) {
-      setError(idCheck.error || "Vui lòng nhập đúng định dạng Email hoặc Số điện thoại.");
+      setErrorState({
+        kind: "key",
+        key: idCheck.errorCode ? `validation.${idCheck.errorCode}` : "validation.identifierInvalid",
+      });
       return;
     }
 
     if (!password || password.length < 6) {
-      setError("Mật khẩu phải có ít nhất 6 ký tự.");
+      setErrorState({ kind: "key", key: "login.errors.passwordMin" });
       return;
     }
 
     setLoading(true);
-    setError("");
+    setErrorState(null);
 
     try {
       const data = await authService.login(idCheck.normalized, password);
@@ -257,12 +269,41 @@ export function Login() {
         } catch {
           // Bỏ qua lỗi truy cập storage
         }
+        // Giữ nguyên message tiếng Việt gốc ở chế độ VI; ở EN luôn hiển thị thông báo tiếng Anh kèm thời gian còn lại
+        setErrorState({ kind: "lockout", fallbackMessage: err?.message });
+      } else {
+        setErrorState({ kind: "api", err });
       }
-      setError(err.message || "Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.");
     } finally {
       setLoading(false);
     }
   };
+
+  // Phân giải nội dung lỗi theo ngôn ngữ hiện tại để không lộ chuỗi tiếng Việt khi ở chế độ EN
+  const resolvedError = (() => {
+    if (!errorState) return "";
+    const isEn = Boolean(i18n.resolvedLanguage?.toLowerCase().startsWith("en"));
+    if (errorState.kind === "key") {
+      return t(errorState.key, errorState.params);
+    }
+    if (errorState.kind === "lockout") {
+      if (lockRemainingSec > 0) {
+        return isEn
+          ? t("login.errors.lockedWithCountdown", { time: formatLockoutCountdown(lockRemainingSec) })
+          : errorState.fallbackMessage || t("login.lockoutRetryError", { time: formatLockoutCountdown(lockRemainingSec) });
+      }
+      return isEn
+        ? t("login.errors.lockedGeneric")
+        : errorState.fallbackMessage || t("login.errors.lockedGeneric");
+    }
+    if (errorState.kind === "oauth") {
+      if (isEn && VN_CHAR_RE.test(errorState.message)) {
+        return t("login.errors.oauthFailed");
+      }
+      return errorState.message;
+    }
+    return getLocalizedErrorMessage(errorState.err, "auth:login.errors.loginFailed");
+  })();
 
   return (
     <>
@@ -271,24 +312,24 @@ export function Login() {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-xs font-bold mb-2">
               <Code2 size={13} className="text-purple-600" />
-              <span>CHẾ ĐỘ NHÀ PHÁT TRIỂN / TESTER</span>
+              <span>{t("login.devBadge")}</span>
             </div>
-            <h2 className="text-3xl font-black text-slate-900 tracking-tight">Developer Login</h2>
-            <p className="text-sm font-medium text-slate-500 mt-1">Chọn nhanh vai trò để tự điền tài khoản kiểm thử hệ thống</p>
+            <h2 className="text-3xl font-black text-slate-900 tracking-tight">{t("login.devTitle")}</h2>
+            <p className="text-sm font-medium text-slate-500 mt-1">{t("login.devSubtitle")}</p>
             <div className="mt-2">
               <button
                 type="button"
                 onClick={() => handleToggleDevMode(false)}
                 className="text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                ← Quay lại đăng nhập người dùng thông thường
+                {t("login.backToNormal")}
               </button>
             </div>
           </div>
         ) : (
           <div>
-            <h2 className="text-3xl font-black text-slate-900 tracking-tight">Đăng nhập</h2>
-            <p className="text-sm font-medium text-slate-500 mt-2">Truy cập hệ thống quản trị ABC Pharmacy</p>
+            <h2 className="text-3xl font-black text-slate-900 tracking-tight">{t("login.title")}</h2>
+            <p className="text-sm font-medium text-slate-500 mt-2">{t("login.subtitle")}</p>
           </div>
         )}
       </div>
@@ -306,7 +347,7 @@ export function Login() {
                   {activeSessionUser.fullName || activeSessionUser.name || activeSessionUser.email}
                 </p>
                 <p className="text-[11px] font-semibold text-slate-500 mt-0.5 truncate">
-                  Đang đăng nhập: <strong className="text-[#0057cd] uppercase font-bold">{activeSessionUser.role || 'User'}</strong>
+                  {t("login.activeSessionPrefix")} <strong className="text-[#0057cd] uppercase font-bold">{activeSessionUser.role || 'User'}</strong>
                 </p>
               </div>
             </div>
@@ -318,7 +359,7 @@ export function Login() {
               }}
               className="text-xs font-bold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer shrink-0 whitespace-nowrap"
             >
-              Đổi tài khoản
+              {t("login.switchAccount")}
             </button>
           </div>
           <div className="flex gap-2 mt-1">
@@ -328,12 +369,12 @@ export function Login() {
               className="flex-1 py-2.5 px-3 bg-[#0057cd] hover:bg-[#0a58ca] text-white rounded-xl text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer whitespace-nowrap"
             >
               <LayoutDashboard size={14} className="shrink-0" />
-              <span>Vào không gian làm việc →</span>
+              <span>{t("login.goToWorkspace")}</span>
             </button>
             <Link
               to="/"
               className="px-3.5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center justify-center shrink-0"
-              title="Về trang chủ"
+              title={t("login.backHomeTitle")}
             >
               <StoreIcon size={14} />
             </Link>
@@ -344,7 +385,7 @@ export function Login() {
       {sessionExpiredNotice && (
         <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-xs font-semibold flex items-center gap-2">
           <AlertCircle size={16} className="text-amber-600 shrink-0" />
-          <span>Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.</span>
+          <span>{t("login.sessionExpired")}</span>
         </div>
       )}
 
@@ -353,8 +394,8 @@ export function Login() {
         {isDevMode && (
           <div>
             <div className="flex items-center justify-between mb-3">
-              <label className="block text-sm font-bold text-slate-700">Chọn chức vụ để tự điền Test Account</label>
-              <span className="text-[11px] font-semibold text-purple-600 bg-purple-50 px-2 py-0.5 rounded border border-purple-100">Click để tự điền</span>
+              <label className="block text-sm font-bold text-slate-700">{t("login.selectRoleLabel")}</label>
+              <span className="text-[11px] font-semibold text-purple-600 bg-purple-50 px-2 py-0.5 rounded border border-purple-100">{t("login.clickToAutofill")}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {roles.map((r) => {
@@ -391,7 +432,7 @@ export function Login() {
           <div className="space-y-4">
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-sm font-bold text-slate-700">Email hoặc Số điện thoại</label>
+                <label className="block text-sm font-bold text-slate-700">{t("login.identifierLabel")}</label>
               </div>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400">
@@ -401,7 +442,7 @@ export function Login() {
                   type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Nhập email hoặc số điện thoại..."
+                  placeholder={t("login.identifierPlaceholder")}
                   className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-medium"
                   required
                 />
@@ -412,14 +453,14 @@ export function Login() {
                 <div className="mt-2 p-2.5 bg-purple-50 border border-purple-200 rounded-xl flex items-center justify-between text-xs text-purple-700 animate-in fade-in">
                   <span className="font-semibold flex items-center gap-1.5">
                     <Code2 size={14} className="text-purple-600 shrink-0" />
-                    Phát hiện từ khóa Developer!
+                    {t("login.devKeywordDetected")}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleToggleDevMode(true)}
                     className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold text-[11px] shadow-xs cursor-pointer transition-transform hover:scale-105 active:scale-95"
                   >
-                    Bật Dev Mode ngay
+                    {t("login.enableDevMode")}
                   </button>
                 </div>
               )}
@@ -427,9 +468,9 @@ export function Login() {
 
             <div className="space-y-1.5">
               <div className="flex justify-between items-center mb-1">
-                <label className="block text-sm font-bold text-slate-700">Mật khẩu</label>
+                <label className="block text-sm font-bold text-slate-700">{t("login.passwordLabel")}</label>
                 <Link to="/forgot-password" className="text-sm font-semibold text-[#0057cd] hover:underline">
-                  Quên mật khẩu?
+                  {t("login.forgotPassword")}
                 </Link>
               </div>
               <div className="relative">
@@ -447,6 +488,7 @@ export function Login() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? t("login.hidePasswordAria") : t("login.showPasswordAria")}
                   className="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-slate-600 focus:outline-none"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -458,16 +500,15 @@ export function Login() {
               <div className="text-amber-800 text-xs font-semibold text-center bg-amber-50 border border-amber-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2">
                 <Lock size={16} className="shrink-0 text-amber-600" />
                 <span>
-                  Tài khoản đang tạm khóa do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau{" "}
-                  <strong>{formatLockoutCountdown(lockRemainingSec)}</strong>.
+                  {t("login.lockoutBanner", { time: formatLockoutCountdown(lockRemainingSec) })}
                 </span>
               </div>
             )}
 
-            {error && (
+            {resolvedError && (
               <div className="text-red-600 text-xs font-semibold text-center bg-red-50 border border-red-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2">
                 <AlertCircle size={16} className="shrink-0" />
-                <span>{error}</span>
+                <span>{resolvedError}</span>
               </div>
             )}
           </div>
@@ -481,16 +522,16 @@ export function Login() {
           {loading ? (
             <>
               <Loader2 size={18} className="animate-spin" />
-              <span>Đang xác thực...</span>
+              <span>{t("login.authenticating")}</span>
             </>
           ) : lockRemainingSec > 0 ? (
             <>
               <Lock size={18} />
-              <span>Tạm khóa ({formatLockoutCountdown(lockRemainingSec)})</span>
+              <span>{t("login.lockedButton", { time: formatLockoutCountdown(lockRemainingSec) })}</span>
             </>
           ) : (
             <>
-              <span>Truy cập hệ thống</span>
+              <span>{t("login.submit")}</span>
               <ArrowRight size={18} />
             </>
           )}
@@ -501,7 +542,7 @@ export function Login() {
             <div className="w-full border-t border-slate-200"></div>
           </div>
           <div className="relative flex justify-center text-sm">
-            <span className="px-2 bg-white text-slate-500">Hoặc tiếp tục với</span>
+            <span className="px-2 bg-white text-slate-500">{t("login.orContinueWith")}</span>
           </div>
         </div>
 
@@ -510,15 +551,15 @@ export function Login() {
           className="w-full flex justify-center items-center gap-3 py-3 px-4 bg-white border border-slate-200 rounded-xl shadow-sm text-sm font-bold text-slate-700 hover:bg-slate-50 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-200 transition-all transform hover:-translate-y-0.5 active:translate-y-0"
         >
           <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" className="w-5 h-5" />
-          Đăng nhập với Google
+          {t("login.googleLogin")}
         </a>
       </form>
 
       <div className="mt-5 text-center text-sm font-medium border-t border-slate-200/60 pt-4 space-y-2">
         <div>
-          <span className="text-slate-400">Chưa có tài khoản? </span>
+          <span className="text-slate-400">{t("login.noAccount")} </span>
           <Link to="/register" className="font-bold text-[#0057cd] hover:text-[#00419e] transition-colors hover:underline">
-            Đăng ký ngay
+            {t("login.registerNow")}
           </Link>
         </div>
 
@@ -531,7 +572,7 @@ export function Login() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <Code2 size={13} className="text-slate-400" />
-              <span>Chế độ Nhà phát triển (Developer Test Accounts)</span>
+              <span>{t("login.devModeToggle")}</span>
             </button>
           </div>
         )}
