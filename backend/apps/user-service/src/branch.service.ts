@@ -198,12 +198,18 @@ export class BranchService {
   }
 
   async update(id: string, data: any): Promise<Branch | null> {
+    // Lọc bỏ khóa bắt đầu bằng "$", chứa "." hoặc "_id" để chống operator injection qua Kafka payload
+    const safeUpdate: Record<string, any> = {};
+    for (const [k, v] of Object.entries(data || {})) {
+      if (k === '_id' || k.startsWith('$') || k.includes('.')) continue;
+      safeUpdate[k] = v;
+    }
     let updated: Branch | null = null;
     if (Types.ObjectId.isValid(id)) {
-      updated = await this.branchModel.findByIdAndUpdate(id, data, { new: true }).exec();
+      updated = await this.branchModel.findByIdAndUpdate(id, { $set: safeUpdate }, { new: true }).exec();
     }
     if (!updated) {
-      updated = await this.branchModel.findOneAndUpdate({ branchCode: id }, data, { new: true }).exec();
+      updated = await this.branchModel.findOneAndUpdate({ branchCode: id }, { $set: safeUpdate }, { new: true }).exec();
     }
     return updated;
   }

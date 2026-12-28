@@ -18,3 +18,8 @@
 backend/apps/ai-service/training/checkpoints
 backend/apps/ai-service/data
 backend/apps/ai-service/models/*.pth
+backend/docker/mongo/keyfile
+backend/docker/mongo/*.key
+**/keyfile
+*.keyfile
+service-account*.json

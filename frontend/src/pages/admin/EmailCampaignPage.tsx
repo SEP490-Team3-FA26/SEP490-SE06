@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import DOMPurify from "dompurify";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { Loader2, Mail, Image, Calendar, Users, Send, Eye, Save, ArrowLeft, Tag, FileText, Monitor, Smartphone, CheckCircle2, AlertTriangle, X, Sparkles, Clock } from 'lucide-react';
 import { useEmailCampaignManagement } from "../../hooks/useEmailCampaignManagement";
@@ -155,10 +156,11 @@ const EmailLivePreview: React.FC<{
               marginBottom: 20,
             }}
             dangerouslySetInnerHTML={{
-              __html:
+              __html: DOMPurify.sanitize(
                 data.greetingText && data.greetingText.trim()
                   ? data.greetingText
                   : "Cảm ơn bạn đã đồng hành cùng ABC Pharmacy. Món quà nhỏ dành riêng cho bạn.",
+              ),
             }}
           />
 
@@ -173,7 +175,7 @@ const EmailLivePreview: React.FC<{
                   lineHeight: 1.6,
                   marginBottom: 20,
                 }}
-                dangerouslySetInnerHTML={{ __html: data.mainContentHtml }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.mainContentHtml) }}
               />
             )}
 

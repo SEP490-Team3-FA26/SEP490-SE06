@@ -1,4 +1,4 @@
-import { InventoryCheckController } from '../../../apps/api-gateway/src/controllers/inventory-check.controller';
+import { InventoryCheckController } from '../../../apps/api-gateway/src/controllers/warehouse/inventory/inventory-check.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { BadRequestException } from '@nestjs/common';
 import { of } from 'rxjs';
@@ -91,13 +91,13 @@ describe('InventoryCheckController - Serialization & Plain Object Protection', (
       (mockInventoryClient.send as jest.Mock).mockReturnValue(of({ success: true }));
 
       await controller.updateCheck(
-        'check-123',
+        '6ae894f7363b61dd467c51e3',
         updateData,
         { user: { role: 'warehouse', sub: 'wh-01', email: 'wh@abc.com', fullName: 'Thủ kho A' } },
       );
 
       expect(mockInventoryClient.send).toHaveBeenCalledWith('inventory.check.update', {
-        id: 'check-123',
+        id: '6ae894f7363b61dd467c51e3',
         items: updateData.items,
         notes: updateData.notes,
         branchId: 'CENTRAL_WH',
@@ -112,7 +112,7 @@ describe('InventoryCheckController - Serialization & Plain Object Protection', (
   describe('[Boundary Values] Giá trị biên dữ liệu biên bản kiểm kê', () => {
     it('TC-IC-BOUND-01: Xử lý an toàn khi biên bản kiểm kê có danh sách items rỗng', async () => {
       const emptyItemsCheck = {
-        _id: 'check-empty',
+        _id: '6ae894f7363b61dd467c51e4',
         checkCode: 'IC-EMPTY-001',
         status: 'DRAFT',
         items: [],
@@ -120,7 +120,7 @@ describe('InventoryCheckController - Serialization & Plain Object Protection', (
 
       (mockInventoryClient.send as jest.Mock).mockReturnValue(of(emptyItemsCheck));
 
-      const res = await controller.getCheckById('check-empty');
+      const res = await controller.getCheckById('6ae894f7363b61dd467c51e4');
       expect(res.items).toBeDefined();
       expect(res.items.length).toBe(0);
     });
@@ -128,7 +128,7 @@ describe('InventoryCheckController - Serialization & Plain Object Protection', (
     it('TC-IC-BOUND-02: Xử lý an toàn khi payload trả về chuỗi rỗng', async () => {
       (mockInventoryClient.send as jest.Mock).mockReturnValue(of(''));
 
-      const res = await controller.getCheckById('check-empty-str');
+      const res = await controller.getCheckById('6ae894f7363b61dd467c51e5');
       expect(res).toBe('');
     });
 
@@ -154,8 +154,12 @@ describe('InventoryCheckController - Serialization & Plain Object Protection', (
       const rawText = 'Lỗi kết nối MongoDB Replica Set tạm thời';
       (mockInventoryClient.send as jest.Mock).mockReturnValue(of(rawText));
 
-      const res = await controller.getCheckById('check-err');
+      const res = await controller.getCheckById('6ae894f7363b61dd467c51e6');
       expect(res).toBe(rawText);
+    });
+
+    it('TC-IC-ABNORM-03: Từ chối ID không phải MongoDB ObjectId hợp lệ bằng BadRequestException', async () => {
+      await expect(controller.getCheckById('check-err')).rejects.toThrow(BadRequestException);
     });
 
     it('TC-IC-ABNORM-02: Tài khoản role branch nhưng chưa được gán branchId hợp lệ sẽ ném BadRequestException', async () => {

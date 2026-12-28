@@ -177,12 +177,17 @@ export class UserServiceController {
 
     const newBranch: any = await this.branchService.create(data);
 
-    // Cập nhật branchId và đảm bảo role 'branch' cho tài khoản được gán
+    // Cập nhật branchId và đảm bảo role 'branch' cho tài khoản được gán (không ghi đè tài khoản admin/director/head_branch)
     if (data.managerId && newBranch.branchCode) {
-      await this.userService.updateEmployee(data.managerId, {
-        branchId: newBranch.branchCode,
-        role: 'branch',
-      });
+      const targetUser: any = await this.userService.getEmployeeById(data.managerId);
+      const targetRole = String(targetUser?.role || '').toLowerCase();
+      if (targetUser && !targetUser.error && !['admin', 'director', 'head_branch', 'moh_inspector'].includes(targetRole)) {
+        await this.userService.updateEmployee(data.managerId, {
+          branchId: newBranch.branchCode,
+          role: 'branch',
+          requesterRole: 'admin',
+        });
+      }
       await this.branchService.update(newBranch._id.toString(), {
         managerId: data.managerId,
       });
@@ -211,12 +216,17 @@ export class UserServiceController {
 
     const updated: any = await this.branchService.update(data.id, data.updateData);
 
-    // Đồng bộ branchId và vai trò 'branch' cho quản lý mới được gán
+    // Đồng bộ branchId và vai trò 'branch' cho quản lý mới được gán (không ghi đè tài khoản admin/director/head_branch)
     if (data.updateData?.managerId && updated?.branchCode) {
-      await this.userService.updateEmployee(data.updateData.managerId, {
-        branchId: updated.branchCode,
-        role: 'branch',
-      });
+      const targetUser: any = await this.userService.getEmployeeById(data.updateData.managerId);
+      const targetRole = String(targetUser?.role || '').toLowerCase();
+      if (targetUser && !targetUser.error && !['admin', 'director', 'head_branch', 'moh_inspector'].includes(targetRole)) {
+        await this.userService.updateEmployee(data.updateData.managerId, {
+          branchId: updated.branchCode,
+          role: 'branch',
+          requesterRole: 'admin',
+        });
+      }
     }
 
     return updated;
@@ -323,8 +333,8 @@ export class UserServiceController {
   }
 
   @MessagePattern('user.admin.employee.approve')
-  handleApproveEmployee(@Payload() data: { id: string; action: 'approve' | 'reject' }) {
-    return this.userService.approveEmployee(data.id, data.action);
+  handleApproveEmployee(@Payload() data: { id: string; action: 'approve' | 'reject'; requesterRole?: string }) {
+    return this.userService.approveEmployee(data.id, data.action, data.requesterRole);
   }
 
   @MessagePattern('user.admin.employee.lookup')
@@ -682,6 +692,12 @@ export class UserServiceController {
   @MessagePattern('hr.shift_handover.detail')
   handleGetShiftHandoverDetail(@Payload() data: { id: string; requesterBranchId?: string; requesterRole?: string }) {
     return this.shiftHandoverService.getHandoverDetail(data.id, data.requesterBranchId, data.requesterRole);
+  }
+
+  // Tổng hợp báo cáo KPI dược sĩ kèm chỉ số trung thực tiền mặt tại user-service (giữ API Gateway mỏng)
+  @MessagePattern('hr.pharmacist.kpi_report')
+  handleGetPharmacistKpiReport(@Payload() data: any) {
+    return this.shiftHandoverService.getPharmacistKpiReport(data);
   }
 
   // --- HR: PAYROLL MANAGEMENT ---

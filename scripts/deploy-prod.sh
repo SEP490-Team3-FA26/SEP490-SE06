@@ -77,6 +77,11 @@ bash "$APP_DIR/scripts/build-prod-images.sh"
 echo "🐳 Đang khởi động hệ thống qua Docker Compose..."
 docker compose -f docker-compose.prod.yml up -d --remove-orphans
 
+# 6.0. Xóa sạch tàn dư bot-simulator (container, image, volume) nếu còn tồn tại trên VPS
+docker rm -f wdp301-simulator > /dev/null 2>&1 || true
+docker rmi -f wdp301-bot-simulator:latest > /dev/null 2>&1 || true
+docker volume rm -f wdp301_simulator_data > /dev/null 2>&1 || true
+
 # 6.1. Tự động đồng bộ Firebase FCM key và reload Nginx (Triệt tiêu vĩnh viễn lỗi 502 Bad Gateway)
 echo "🔄 Đồng bộ Firebase credentials và làm mới Nginx Reverse Proxy..."
 if [ -f "$APP_DIR/backend/service-account-key.json" ]; then
@@ -95,6 +100,5 @@ echo "👉 Website:      https://abcpharmacy.store"
 echo "👉 Backend API:  https://abcpharmacy.store/api (bảo vệ qua Cloudflare + Nginx)"
 echo "👉 Logs Dozzle:  https://abcpharmacy.store/dozzle (admin / admin)"
 echo "👉 Grafana:      https://abcpharmacy.store/grafana (admin / admin)"
-echo "👉 Simulator:    https://abcpharmacy.store/simulator/"
 echo "=================================================="
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"

@@ -11,12 +11,13 @@ from services.forecaster import TorchGPUForecaster, ForecastResult
 def verify_internal_forecast_token(
     x_internal_token: str | None = Header(None, alias="X-Internal-Token"),
 ) -> None:
-    """Xác thực X-Internal-Token để chặn truy cập trực tiếp trái phép vào API AI Forecast/Train."""
-    expected_token = (
-        os.getenv("INTERNAL_SERVICE_TOKEN")
-        or os.getenv("JWT_SECRET")
-        or "wdp301-super-secret-key-change-in-production"
-    )
+    """Xác thực X-Internal-Token để chặn truy cập trực tiếp trái phép vào API AI Forecast/Train (fail-closed)."""
+    expected_token = os.getenv("INTERNAL_SERVICE_TOKEN")
+    if not expected_token:
+        raise HTTPException(
+            status_code=500,
+            detail="Server misconfigured: missing INTERNAL_SERVICE_TOKEN",
+        )
     if not x_internal_token or not hmac.compare_digest(x_internal_token, expected_token):
         raise HTTPException(
             status_code=401,

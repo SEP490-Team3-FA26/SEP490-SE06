@@ -95,13 +95,16 @@ def init_chat_indexes_async():
     thread.start()
 
 frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+allowed_origins = [
+    o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", frontend_url).split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1):.*",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Internal-Token", "X-User-Id", "X-User-Role", "X-Branch-Id"],
 )
 
 
@@ -134,10 +137,9 @@ app.include_router(prescription.router)
 app.include_router(forecast.router)
 app.include_router(token_usage.router)
 
-# Tạo thư mục static mặc định nếu chưa tồn tại để luôn mount /static an toàn trong container mới
+# Đã gỡ public mount /static không xác thực; file upload phục vụ qua router có kiểm tra X-Internal-Token (/static/uploads/{filename})
 static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "static"))
 os.makedirs(static_dir, exist_ok=True)
-app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 @app.get("/")
 def read_root():

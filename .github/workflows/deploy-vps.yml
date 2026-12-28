@@ -1,5 +1,9 @@
 name: 🚀 Production CI/CD — Auto Deploy to iNet VPS
 
+# Giới hạn quyền mặc định tối thiểu cho GitHub Actions token
+permissions:
+  contents: read
+
 on:
   push:
     branches:
@@ -65,12 +69,6 @@ jobs:
           npm run lint || true
           npm run test:ci
 
-      - name: 🤖 Verify Bot Simulator Tests & Docker Image Build
-        run: |
-          npm --prefix bot-simulator ci
-          npm --prefix bot-simulator test
-          docker build -t wdp301-bot-simulator:ci -f bot-simulator/Dockerfile bot-simulator
-
   # ============================================================
   # 2. CD: Tự động SSH vào VPS và triển khai Production (Chỉ cho main, dev, demo khi FULL TEST PASS)
   # ============================================================
@@ -120,13 +118,11 @@ jobs:
               echo '/swapfile none swap sw 0 0' >> /etc/fstab
             fi
 
-            # 3. Mở cổng tường lửa cơ bản (nếu bật UFW)
+            # 3. Mở cổng tường lửa cơ bản (nếu bật UFW) — chỉ mở SSH (24700), HTTP (80), HTTPS (443)
             if command -v ufw &> /dev/null; then
               ufw allow 24700/tcp || true
               ufw allow 80/tcp || true
               ufw allow 443/tcp || true
-              ufw allow 3000/tcp || true
-              ufw allow 4000/tcp || true
             fi
 
             # 4. Quản lý source code qua Git

@@ -56,9 +56,10 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
   const normalizedRole = role.toLowerCase();
   const normalizedAllowedRoles = allowedRoles.map((r) => r.toLowerCase());
 
+  // Phân cấp kế thừa một chiều khớp với Backend RolesGuard (least privilege):
+  // director kế thừa head_branch; head_branch không kế thừa ngược director
   const isAllowed =
     normalizedAllowedRoles.includes(normalizedRole) ||
-    (normalizedRole === "head_branch" && normalizedAllowedRoles.includes("director")) ||
     (normalizedRole === "director" && normalizedAllowedRoles.includes("head_branch"));
 
   if (!isAllowed) {

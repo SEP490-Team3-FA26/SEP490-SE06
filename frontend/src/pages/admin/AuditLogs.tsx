@@ -21,7 +21,7 @@ import { Loader2,
   ArrowUp
 } from 'lucide-react';
 import { auditService, AuditLogItem, AuditLogQuery } from '../../services/audit/audit.service';
-import { AuditRealtimeProvider, useAuditRealtime } from '../../context/AuditRealtimeProvider';
+import { AuditRealtimeProvider, useAuditRealtime } from '../../contexts/AuditRealtimeProvider';
 
 // Memoized Table Row Component to maximize performance and prevent redundant rerenders of off-viewport logs
 const AuditLogRow = React.memo(({
@@ -436,16 +436,16 @@ function AuditLogsContent() {
   };
 
   const getSeverityBadge = (level: string) => {
-    const base = 'px-2 py-0.5 rounded-full text-xs font-bold border ';
+    const base = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ';
     switch (level) {
       case 'CRITICAL':
-        return base + 'bg-rose-100 text-rose-800 border-rose-200';
+        return <span className={base + 'bg-rose-100 text-rose-800 border-rose-200'}>CRITICAL</span>;
       case 'ERROR':
-        return base + 'bg-red-100 text-red-800 border-red-200';
+        return <span className={base + 'bg-red-100 text-red-800 border-red-200'}>ERROR</span>;
       case 'WARNING':
-        return base + 'bg-amber-100 text-amber-800 border-amber-200';
+        return <span className={base + 'bg-amber-100 text-amber-800 border-amber-200'}>WARNING</span>;
       default:
-        return base + 'bg-sky-100 text-sky-800 border-sky-200';
+        return <span className={base + 'bg-sky-100 text-sky-800 border-sky-200'}>{level || 'INFO'}</span>;
     }
   };
 

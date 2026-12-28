@@ -470,7 +470,8 @@ export class PurchaseController {
     try {
       return await this.purchaseService.getRfqBySupplierToken(payload.token);
     } catch (error) {
-      throw new RpcException(error.message || 'Lỗi truy cập RFQ bằng Token');
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ message: error.message || 'Lỗi truy cập RFQ bằng Token', statusCode: 500 });
     }
   }
 
@@ -479,7 +480,8 @@ export class PurchaseController {
     try {
       return await this.purchaseService.submitQuotationByToken(payload.token, payload.quotation);
     } catch (error) {
-      throw new RpcException(error.message || 'Lỗi gửi báo giá qua Token');
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({ message: error.message || 'Lỗi gửi báo giá qua Token', statusCode: 500 });
     }
   }
 

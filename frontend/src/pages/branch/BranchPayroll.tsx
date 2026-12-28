@@ -29,6 +29,9 @@ type StaffFilterMode = "ALL" | "ACTIVE" | "ZERO_SHIFT";
 
 export default function BranchPayroll() {
   const currentDate = new Date();
+  const userRole = (localStorage.getItem("userRole") || "").toLowerCase();
+  // Tách biệt nhiệm vụ (SoD): chỉ director / admin được phê duyệt bảng lương khớp với BE
+  const canApprovePayroll = userRole === "director" || userRole === "admin";
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState<number>(currentDate.getFullYear());
   const [mealRate, setMealRate] = useState<number>(50000);
@@ -369,14 +372,24 @@ export default function BranchPayroll() {
           </button>
 
           {payroll && ["DRAFT", "SUBMITTED"].includes(payroll.status) && (
-            <button
-              onClick={handleApprovePayroll}
-              disabled={submitting}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-            >
-              {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-              <span>Quản Lý Phê Duyệt Bảng Lương</span>
-            </button>
+            canApprovePayroll ? (
+              <button
+                onClick={handleApprovePayroll}
+                disabled={submitting}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                <span>Phê Duyệt Bảng Lương</span>
+              </button>
+            ) : (
+              <div
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold"
+                title="Theo nguyên tắc tách biệt nhiệm vụ (SoD), chỉ Giám đốc hoặc Quản trị viên mới có quyền phê duyệt bảng lương."
+              >
+                <Clock size={14} />
+                <span>Chờ Giám Đốc / Admin Duyệt</span>
+              </div>
+            )
           )}
         </div>
       </div>

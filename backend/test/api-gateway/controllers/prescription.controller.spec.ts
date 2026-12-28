@@ -4,13 +4,37 @@
 // Chú thích mã nguồn: Tiếng Việt 100%
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { PrescriptionController } from '../../../apps/api-gateway/src/controllers/prescription.controller';
+import { of } from 'rxjs';
+import { PrescriptionController } from '../../../apps/api-gateway/src/controllers/customer/prescription.controller';
+import { AllergyCheckService } from '../../../apps/inventory-service/src/medicine/allergy-check.service';
 import { ClientKafka } from '@nestjs/microservices';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('PrescriptionController - UC-107 Clinical Allergy & Safety Suite', () => {
+  const originalInternalToken = process.env.INTERNAL_SERVICE_TOKEN;
   let controller: PrescriptionController;
-  const mockInventoryClient: Partial<ClientKafka> = {};
+
+  beforeAll(() => {
+    process.env.INTERNAL_SERVICE_TOKEN = 'unit-test-internal-token';
+  });
+
+  afterAll(() => {
+    if (originalInternalToken === undefined) {
+      delete process.env.INTERNAL_SERVICE_TOKEN;
+    } else {
+      process.env.INTERNAL_SERVICE_TOKEN = originalInternalToken;
+    }
+  });
+  // Định tuyến Kafka mock tới AllergyCheckService thật trong inventory-service
+  const allergyCheckService = new AllergyCheckService();
+  const mockInventoryClient: Partial<ClientKafka> = {
+    send: jest.fn((topic: string, payload: any) => {
+      if (topic === 'inventory.medicine.allergy_check') {
+        return of(allergyCheckService.checkCart(payload));
+      }
+      return of(null);
+    }) as any,
+  };
   const mockCacheManager = {
     get: jest.fn(),
     set: jest.fn(),

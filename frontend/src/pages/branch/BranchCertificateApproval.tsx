@@ -21,7 +21,8 @@ import {
   Loader2,
   AlertCircle,
   HelpCircle,
-  ShieldAlert
+  ShieldAlert,
+  ImageOff
 } from 'lucide-react';
 import {
   certificateService,
@@ -29,6 +30,55 @@ import {
   CertificateType,
   BranchCertificateSummary,
 } from '../../services/hr/certificate.service';
+
+// Hiển thị ảnh văn bằng kèm trạng thái dự phòng khi đường dẫn rỗng hoặc không tải được
+function CertificateImage({
+  src,
+  alt,
+  className,
+  compact = false,
+}: {
+  src?: string;
+  alt: string;
+  className: string;
+  compact?: boolean;
+}) {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
+  if (!src || hasError) {
+    if (compact) {
+      return (
+        <div
+          className="w-full h-full bg-slate-100 flex items-center justify-center text-slate-400"
+          title="Không tải được ảnh văn bằng (liên kết cũ hoặc đã bị xóa)"
+        >
+          <ImageOff size={14} />
+        </div>
+      );
+    }
+
+    return (
+      <div className="h-44 max-w-md mx-auto rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center gap-2 text-slate-400 px-4">
+        <ImageOff size={28} />
+        <p className="text-xs font-semibold text-slate-500">Không thể tải ảnh văn bằng</p>
+        <p className="text-[11px] text-slate-400">Đường dẫn ảnh có thể là dữ liệu cũ, đã bị xóa hoặc hết hạn truy cập.</p>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      onError={() => setHasError(true)}
+    />
+  );
+}
 
 const CERT_TYPE_LABELS: Record<CertificateType, { label: string; badge: string; defaultAllowance: number }> = {
   PHARMACIST_UNIVERSITY: {
@@ -461,10 +511,11 @@ export function BranchCertificateApproval() {
                           }
                           className="group relative block w-12 h-10 rounded-lg overflow-hidden border border-slate-200 hover:border-indigo-400"
                         >
-                          <img
+                          <CertificateImage
                             src={cert.frontImageUrl}
                             alt="Front thumb"
                             className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                            compact
                           />
                           <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-white">
                             <Eye size={14} />
@@ -765,7 +816,7 @@ export function BranchCertificateApproval() {
             <div className="p-4 overflow-y-auto space-y-4 text-center">
               <div>
                 <p className="text-xs font-bold text-slate-500 mb-2">Mặt trước của văn bằng</p>
-                <img
+                <CertificateImage
                   src={previewModal.frontUrl}
                   alt="Front Preview"
                   className="max-h-96 mx-auto rounded-xl border border-slate-200 object-contain shadow-md"
@@ -775,7 +826,7 @@ export function BranchCertificateApproval() {
               {previewModal.backUrl && (
                 <div className="border-t border-slate-100 pt-3">
                   <p className="text-xs font-bold text-slate-500 mb-2">Mặt sau của văn bằng</p>
-                  <img
+                  <CertificateImage
                     src={previewModal.backUrl}
                     alt="Back Preview"
                     className="max-h-96 mx-auto rounded-xl border border-slate-200 object-contain shadow-md"

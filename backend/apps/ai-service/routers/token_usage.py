@@ -18,12 +18,13 @@ from services.token_usage_service import (
 def verify_internal_admin_token(
     x_internal_token: str | None = Header(None, alias="X-Internal-Token"),
 ) -> None:
-    """Xác thực X-Internal-Token từ API Gateway để chặn truy cập trực tiếp trái phép vào ai-service."""
-    expected_token = (
-        os.getenv("INTERNAL_SERVICE_TOKEN")
-        or os.getenv("JWT_SECRET")
-        or "wdp301-super-secret-key-change-in-production"
-    )
+    """Xác thực X-Internal-Token từ API Gateway để chặn truy cập trực tiếp trái phép vào ai-service (fail-closed)."""
+    expected_token = os.getenv("INTERNAL_SERVICE_TOKEN")
+    if not expected_token:
+        raise HTTPException(
+            status_code=500,
+            detail="Server misconfigured: missing INTERNAL_SERVICE_TOKEN",
+        )
     if not x_internal_token or not hmac.compare_digest(x_internal_token, expected_token):
         raise HTTPException(
             status_code=401,

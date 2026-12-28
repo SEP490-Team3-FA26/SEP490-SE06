@@ -3,10 +3,12 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Lock, ShieldCheck, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { authService } from "../../services/auth/auth.service";
+import { validateEmail } from "../../utils/validation";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 
 type ResetErrorState =
   | { kind: "key"; key: string }
+  | { kind: "raw"; message: string }
   | { kind: "api"; err: unknown };
 
 export function ResetPassword() {
@@ -35,8 +37,38 @@ export function ResetPassword() {
     setErrorState(null);
     setSuccess(false);
 
-    if (!email) {
+    if (!email.trim()) {
       setErrorState({ kind: "key", key: "reset.errors.missingEmail" });
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setErrorState({ kind: "raw", message: emailCheck.error || "Định dạng email không hợp lệ." });
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    const cleanToken = token.trim();
+    if (!/^\d{6}$/.test(cleanToken)) {
+      setErrorState({ kind: "raw", message: "Mã xác nhận (OTP) phải gồm đúng 6 chữ số." });
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    if (newPassword.length < 6) {
+      setErrorState({ kind: "raw", message: "Mật khẩu mới phải có ít nhất 6 ký tự." });
+      setLoading(false);
+      isSubmitting.current = false;
+      return;
+    }
+
+    if (newPassword.length > 100) {
+      setErrorState({ kind: "raw", message: "Mật khẩu mới không được vượt quá 100 ký tự." });
       setLoading(false);
       isSubmitting.current = false;
       return;
@@ -50,7 +82,7 @@ export function ResetPassword() {
     }
 
     try {
-      await authService.resetPassword(email.trim(), token.trim(), newPassword);
+      await authService.resetPassword(emailCheck.normalized, cleanToken, newPassword);
 
       setSuccess(true);
       setTimeout(() => {
@@ -67,7 +99,9 @@ export function ResetPassword() {
   const errorMessage = errorState
     ? errorState.kind === "key"
       ? t(errorState.key)
-      : getLocalizedErrorMessage(errorState.err, "auth:reset.errors.resetFailed")
+      : errorState.kind === "raw"
+        ? errorState.message
+        : getLocalizedErrorMessage(errorState.err, "auth:reset.errors.resetFailed")
     : "";
 
   return (
@@ -77,7 +111,7 @@ export function ResetPassword() {
         <p className="text-sm font-medium text-slate-500 mt-2">{t("reset.subtitle")}</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
         <div className="space-y-1.5">
           <label className="block text-sm font-bold text-slate-700">{t("reset.emailLabel")}</label>
           <div className="relative group">

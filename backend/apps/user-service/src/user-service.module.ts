@@ -166,6 +166,7 @@ export class UserServiceModule implements OnModuleInit {
     try {
       this.orderClient.subscribeToResponseOf('orders.summary_by_branch');
       this.orderClient.subscribeToResponseOf('orders.rfm.aggregate_12m');
+      this.orderClient.subscribeToResponseOf('orders.pharmacist.kpi_report');
       await this.orderClient.connect();
     } catch (err: any) {
       this.logger.warn(`[UserServiceModule] Không thể kết nối Kafka Orders client lúc khởi tạo: ${err.message}`);

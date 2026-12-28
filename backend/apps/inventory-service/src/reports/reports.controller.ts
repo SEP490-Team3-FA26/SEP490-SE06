@@ -21,10 +21,14 @@ export class ReportsController {
       const epochs = parsed?.epochs || 60;
       const batch_size = parsed?.batch_size || 64;
 
-      // Kích hoạt tiến trình huấn luyện ngầm trên AI Service
+      // Kích hoạt tiến trình huấn luyện ngầm trên AI Service (kèm X-Internal-Token bắt buộc)
+      const internalHeaders = {
+        'Content-Type': 'application/json',
+        'X-Internal-Token': process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || '',
+      };
       fetch(`${baseUrl}/api/ai/forecast/train`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: internalHeaders,
         body: JSON.stringify({ epochs, batch_size }),
       }).then(res => {
         if (res.ok) {
@@ -36,7 +40,7 @@ export class ReportsController {
         this.logger.warn(`[Kafka Event] Không kết nối được ${baseUrl}, thử fallback http://localhost:8000: ${err.message}`);
         fetch(`http://localhost:8000/api/ai/forecast/train`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: internalHeaders,
           body: JSON.stringify({ epochs, batch_size }),
         }).catch(fallbackErr => {
           this.logger.error(`[Kafka Event] Lỗi kích hoạt huấn luyện trên fallback: ${fallbackErr.message}`);
