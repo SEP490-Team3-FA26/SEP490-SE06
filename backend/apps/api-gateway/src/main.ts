@@ -134,16 +134,16 @@ async function bootstrap() {
       expressApp.set('trust proxy', 1);
       const path = require('path');
       const express = require('express');
-      // Lưu rawBody phục vụ xác thực chữ ký HMAC cho webhook (Resend/Svix)
+      // Lưu rawBody phục vụ xác thực chữ ký HMAC cho webhook (Resend/Svix); giữ giới hạn 10mb khớp Nginx cho upload ảnh Base64 (AI chat, HR, GRN Vision)
       expressApp.use(
         express.json({
-          limit: '1mb',
+          limit: '10mb',
           verify: (req: any, _res: Response, buf: Buffer) => {
             req.rawBody = buf;
           },
         }),
       );
-      expressApp.use(express.urlencoded({ limit: '1mb', extended: true }));
+      expressApp.use(express.urlencoded({ limit: '10mb', extended: true }));
       // Bổ sung HTTP Security Headers cơ bản (không cần cài thêm package helmet)
       expressApp.use((_req: Request, res: Response, next: any) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');

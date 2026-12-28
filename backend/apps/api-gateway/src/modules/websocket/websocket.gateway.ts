@@ -96,14 +96,27 @@ export class AppWebsocketGateway
 
   handleConnection(client: Socket, ...args: any[]) {
     try {
-      // Extract token from handshake auth or query
-      const token =
+      // Extract token from handshake auth or query (chỉ chấp nhận chuỗi hợp lệ)
+      const rawToken =
         client.handshake.auth?.token || client.handshake.query?.token;
+      const token = typeof rawToken === "string" ? rawToken.trim() : "";
 
       if (token) {
         // Verify JWT token
-        const decoded = this.jwtService.verify(token as string);
-        const { role, branchId, email, fullName } = decoded;
+        const decoded = this.jwtService.verify(token);
+
+        // Chặn token tạm 2FA bước 1 kết nối Socket.IO vào các phòng nội bộ (chống bypass 2FA)
+        if (decoded?.is2faPending === true) {
+          this.logger.warn(
+            `⚠️  Rejecting 2FA-pending Socket.IO token, disconnecting: ${client.id}`,
+          );
+          client.disconnect(true);
+          return;
+        }
+
+        const role =
+          typeof decoded.role === "string" ? decoded.role.toLowerCase() : "";
+        const { branchId, email, fullName } = decoded;
         const userId = decoded.sub || decoded._id;
 
         // Store user data in socket

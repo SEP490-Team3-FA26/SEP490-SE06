@@ -88,8 +88,9 @@ docker volume rm -f wdp301_simulator_data > /dev/null 2>&1 || true
 # 6.1. Tự động đồng bộ Firebase FCM key và reload Nginx (Triệt tiêu vĩnh viễn lỗi 502 Bad Gateway)
 echo "🔄 Đồng bộ Firebase credentials và làm mới Nginx Reverse Proxy..."
 if [ -f "$APP_DIR/backend/service-account-key.json" ]; then
-  chmod 644 "$APP_DIR/backend/service-account-key.json" || true
+  chmod 600 "$APP_DIR/backend/service-account-key.json" || true
   docker cp "$APP_DIR/backend/service-account-key.json" wdp301-gateway:/app/service-account-key.json || true
+  docker exec -u 0 wdp301-gateway sh -c "chown 1000:1000 /app/service-account-key.json && chmod 600 /app/service-account-key.json" || true
   docker compose -f docker-compose.prod.yml restart api-gateway || true
 fi
 docker compose -f docker-compose.prod.yml restart frontend || true
