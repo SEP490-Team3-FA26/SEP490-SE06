@@ -29,6 +29,12 @@ const TEMP_MAX_PHYSICAL = 125;
 const HUM_MIN_PHYSICAL = 0;
 const HUM_MAX_PHYSICAL = 100;
 const ALERT_COOLDOWN_SEC = 30;
+const parseFireCooldownSec = (raw?: string): number => {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 10;
+  return Math.min(300, Math.max(5, Math.floor(parsed)));
+};
+const FIRE_ALERT_COOLDOWN_SEC = parseFireCooldownSec(process.env.IOT_FIRE_ALERT_COOLDOWN_SEC);
 const ALERT_VIOLATION_WINDOW_SEC = 60;
 const BATCH_LIVE_ALERT_WINDOW_SEC = 300; // Chỉ phát báo cháy/cảnh báo realtime cho bản ghi batch mới trong vòng 5 phút gần nhất
 const MAX_LOCAL_SEQ_ENTRIES = 500;
@@ -794,7 +800,7 @@ export class IotMqttService
   }
 
   /**
-   * Lấy cờ cooldown 30s tách biệt theo loại cảnh báo ('fire' vs 'gsp') bằng Redis nguyên tử (`SET key 1 EX 30 NX`),
+   * Lấy cờ cooldown tách biệt theo loại cảnh báo ('fire' = 10s mặc định, 'gsp' = 30s) bằng Redis nguyên tử (`SET key 1 EX ttl NX`),
    * fallback sang local bounded Map khi Redis tạm mất kết nối.
    * Tách key riêng đảm bảo cảnh báo quá nhiệt GSP vừa bắn KHÔNG BAO GIỜ chặn mất cuộc gọi báo cháy khẩn cấp!
    */
@@ -802,6 +808,7 @@ export class IotMqttService
     deviceId: string,
     scope: 'fire' | 'gsp' = 'gsp',
   ): Promise<boolean> {
+    const cooldownSec = scope === 'fire' ? FIRE_ALERT_COOLDOWN_SEC : ALERT_COOLDOWN_SEC;
     const client = this.redisService?.getClient?.();
     if (client && client.status === 'ready') {
       try {
@@ -809,7 +816,7 @@ export class IotMqttService
           `iot:alert:cd:${scope}:${deviceId}`,
           '1',
           'EX',
-          ALERT_COOLDOWN_SEC,
+          cooldownSec,
           'NX',
         );
         return res === 'OK';
@@ -826,7 +833,7 @@ export class IotMqttService
     const localKey = `${scope}:${deviceId}`;
     const exp = this.localAlertCooldown.get(localKey) || 0;
     if (now < exp) return false;
-    this.localAlertCooldown.set(localKey, now + ALERT_COOLDOWN_SEC * 1000);
+    this.localAlertCooldown.set(localKey, now + cooldownSec * 1000);
     return true;
   }
 

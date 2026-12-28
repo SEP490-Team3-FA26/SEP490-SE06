@@ -39,6 +39,7 @@ import { AttendanceCheckInModal } from '../../components/attendance/AttendanceCh
 import { StaffPayslipModal } from '../../components/payroll/StaffPayslipModal';
 import { DigitalHealthPassportModal } from '../../components/clinical/DigitalHealthPassportModal';
 import { NearExpiryMedicineModal } from '../../components/warehouse/NearExpiryMedicineModal';
+import { IotEnvironmentMonitorCard } from '../../components/iot/IotEnvironmentMonitorCard';
 import { formatDaysLeftLabel, filterNearExpiryList } from '../../services/nearExpiryHelper';
 
 const ZONE_COLORS: Record<string, { bg: string; border: string; text: string; label: string; icon: string }> = {
@@ -53,7 +54,7 @@ const ZONE_COLORS: Record<string, { bg: string; border: string; text: string; la
 
 export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState<'MAP' | 'INVENTORY' | 'CHECKS' | 'DISPATCH' | 'RECEIPTS' | 'TRANSFERS' | 'EXPIRATION' | 'TRACE' | 'FORECAST'>('MAP');
+  const [activeTab, setActiveTab] = useState<'MAP' | 'IOT' | 'INVENTORY' | 'CHECKS' | 'DISPATCH' | 'RECEIPTS' | 'TRANSFERS' | 'EXPIRATION' | 'TRACE' | 'FORECAST'>('MAP');
   const [mapViewMode, setMapViewMode] = useState<'3D' | '2D'>('3D');
 
   // --- Biên Bản Kiểm Kê Kho (BW07) State ---
@@ -1042,6 +1043,14 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
             <Ionicons name="cube-outline" size={17} color="#0284C7" />
             <Text style={[styles.shiftActionText, { color: '#0284C7', fontWeight: '700' }]}>Nhặt Xuất Kho</Text>
           </AnimatedTouchable>
+
+          <AnimatedTouchable
+            onPress={() => setActiveTab('IOT')}
+            style={[styles.shiftActionBtn, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
+          >
+            <Ionicons name="thermometer-outline" size={17} color="#DC2626" />
+            <Text style={[styles.shiftActionText, { color: '#DC2626', fontWeight: '700' }]}>Nhiệt Độ GSP</Text>
+          </AnimatedTouchable>
         </ScrollView>
       </View>
 
@@ -1054,6 +1063,14 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
           >
             <Ionicons name="map" size={15} color={activeTab === 'MAP' ? '#0284C7' : '#94A3B8'} />
             <Text style={[styles.tabText, activeTab === 'MAP' && styles.activeTabText]}>Sơ Đồ Kho</Text>
+          </AnimatedTouchable>
+
+          <AnimatedTouchable
+            onPress={() => setActiveTab('IOT')}
+            style={[styles.tabItem, activeTab === 'IOT' && styles.activeTabItem]}
+          >
+            <Ionicons name="thermometer" size={15} color={activeTab === 'IOT' ? '#0284C7' : '#94A3B8'} />
+            <Text style={[styles.tabText, activeTab === 'IOT' && styles.activeTabText]}>Cảm Biến GSP</Text>
           </AnimatedTouchable>
 
           <AnimatedTouchable
@@ -2653,6 +2670,13 @@ export const WarehouseScreen: React.FC<{ navigation?: any; route?: any }> = ({ n
                 ))}
               </>
             ) : null}
+          </View>
+        )}
+
+        {/* TAB: GIÁM SÁT NHIỆT ĐỘ & ĐỘ ẨM IOT GSP KHO TỔNG */}
+        {activeTab === 'IOT' && (
+          <View style={{ paddingTop: 4 }}>
+            <IotEnvironmentMonitorCard facilityLabel="Kho Tổng Trung Tâm GSP" />
           </View>
         )}
       </ScrollView>

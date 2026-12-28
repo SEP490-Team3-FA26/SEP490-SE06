@@ -230,14 +230,14 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
       );
 
       await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload1);
-      // Lần 2 trong 30s bị chặn bởi Redis SET NX cooldown
+      // Lần 2 trong 10s bị chặn bởi Redis SET NX cooldown báo cháy
       await mqttService.handleMqttMessage('abcpharmacy/devices/ESP32S3_A1B2C3/telemetry', payload2);
 
       expect(mockRedisClient.set).toHaveBeenCalledWith(
         'iot:alert:cd:fire:ESP32S3_A1B2C3',
         '1',
         'EX',
-        30,
+        10,
         'NX',
       );
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(1);
@@ -278,7 +278,7 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
         'iot:alert:cd:fire:ESP32S3_A1B2C3',
         '1',
         'EX',
-        30,
+        10,
         'NX',
       );
       expect(mockPushService.sendToFacilityManager).toHaveBeenCalledTimes(2);
