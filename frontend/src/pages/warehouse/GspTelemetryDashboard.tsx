@@ -131,8 +131,8 @@ const METRIC_DEFINITIONS: Record<
   MetricKey,
   { label: string; unit: string; color: string; desc: string; minRange: number }
 > = {
-  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 15 - 30°C", minRange: 2.0 },
-  humidity: { label: "Độ Ẩm Không Khí", unit: "%RH", color: "#06b6d4", desc: "Chuẩn GSP ≤ 70%RH", minRange: 5.0 },
+  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 10 - 30°C", minRange: 2.0 },
+  humidity: { label: "Độ Ẩm Không Khí", unit: "%RH", color: "#06b6d4", desc: "Chuẩn GSP ≤ 90%RH", minRange: 5.0 },
   dewPoint: { label: "Điểm Sương (Td)", unit: "°C", color: "#6366f1", desc: "Công thức Magnus Eq", minRange: 2.0 },
   vpd: { label: "Áp Suất Hơi (VPD)", unit: "kPa", color: "#a855f7", desc: "Tốc độ bay hơi ẩm dược phẩm", minRange: 0.5 },
   chipTemp: { label: "Nhiệt Độ Chip ESP32", unit: "°C", color: "#f59e0b", desc: "Ngưỡng mát an toàn < 75°C", minRange: 5.0 },
@@ -432,8 +432,9 @@ export function GspTelemetryDashboard() {
   useEffect(() => {
     const handleRealtimePacket = (data: any) => {
       const activeId = selectedStationIdRef.current;
-      if (activeId && data?.deviceId && data.deviceId !== activeId) {
-        return; // Bỏ qua gói tin của trạm ESP32 khác để tránh trộn biểu đồ
+      const incomingId = typeof data?.deviceId === "string" ? data.deviceId.trim() : "";
+      if (!activeId || !incomingId || incomingId !== activeId) {
+        return; // Fail-closed: bỏ qua gói thiếu deviceId hoặc thuộc trạm ESP32 khác để tránh trộn biểu đồ
       }
       setHasReceivedAny(true);
       setIsLiveConnected(true);
@@ -606,8 +607,8 @@ export function GspTelemetryDashboard() {
   const seqVal = latestData?.seq;
 
   // Đánh giá vi phạm chuẩn GSP thực tế
-  const isTempViolated = tempVal !== undefined && (tempVal < (station?.tempMin ?? 15.0) || tempVal > (station?.tempMax ?? 30.0));
-  const isHumViolated = humVal !== undefined && humVal > (station?.humMax ?? 70.0);
+  const isTempViolated = tempVal !== undefined && (tempVal < (station?.tempMin ?? 10.0) || tempVal > (station?.tempMax ?? 30.0));
+  const isHumViolated = humVal !== undefined && humVal > (station?.humMax ?? 90.0);
   const isGspAlert = isTempViolated || isHumViolated || Boolean(latestData?.status?.alert);
 
   // Đánh giá khoa học về nguy cơ đọng sương:
@@ -681,7 +682,7 @@ export function GspTelemetryDashboard() {
               }`}
             >
               {isGspAlert ? <AlertTriangle className="w-4 h-4 text-rose-600" /> : <ShieldCheck className="w-4 h-4 text-sky-600" />}
-              <span>{isGspAlert ? "CẢNH BÁO VI PHẠM GSP" : `ĐẠT CHUẨN GSP (${station?.tempMin ?? 15}-${station?.tempMax ?? 30}°C, ≤${station?.humMax ?? 70}%RH)`}</span>
+              <span>{isGspAlert ? "CẢNH BÁO VI PHẠM GSP" : `ĐẠT CHUẨN GSP (${station?.tempMin ?? 10}-${station?.tempMax ?? 30}°C, ≤${station?.humMax ?? 90}%RH)`}</span>
             </div>
           ) : (
             <div className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 flex items-center gap-2 text-xs font-semibold">
@@ -793,7 +794,7 @@ export function GspTelemetryDashboard() {
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
                   tempVal === undefined
                     ? "bg-slate-100 text-slate-500 border-slate-200"
-                    : tempVal >= (station?.tempMin ?? 15) && tempVal <= (station?.tempMax ?? 30.0)
+                    : tempVal >= (station?.tempMin ?? 10) && tempVal <= (station?.tempMax ?? 30.0)
                     ? "bg-sky-50 text-sky-700 border-sky-200"
                     : tempVal > (station?.tempMax ?? 30.0)
                     ? "bg-rose-50 text-rose-700 border-rose-200"
@@ -802,7 +803,7 @@ export function GspTelemetryDashboard() {
               >
                 {tempVal === undefined
                   ? "Chờ dữ liệu"
-                  : tempVal >= (station?.tempMin ?? 15) && tempVal <= (station?.tempMax ?? 30.0)
+                  : tempVal >= (station?.tempMin ?? 10) && tempVal <= (station?.tempMax ?? 30.0)
                   ? "Chuẩn GSP"
                   : tempVal > (station?.tempMax ?? 30.0)
                   ? "Vượt chuẩn"
@@ -822,14 +823,14 @@ export function GspTelemetryDashboard() {
             </div>
 
             <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Chuẩn: <strong>{station?.tempMin ?? 15} - {station?.tempMax ?? 30}°C</strong></span>
+              <span>Chuẩn: <strong>{station?.tempMin ?? 10} - {station?.tempMax ?? 30}°C</strong></span>
               <span
                 className={`font-semibold ${
                   tempVal === undefined
                     ? "text-slate-400"
                     : tempVal > (station?.tempMax ?? 30.0)
                     ? "text-rose-600"
-                    : tempVal < (station?.tempMin ?? 15)
+                    : tempVal < (station?.tempMin ?? 10)
                     ? "text-cyan-600"
                     : "text-sky-600"
                 }`}
@@ -838,7 +839,7 @@ export function GspTelemetryDashboard() {
                   ? "--"
                   : tempVal > (station?.tempMax ?? 30.0)
                   ? "Vượt chuẩn (Quá nóng)"
-                  : tempVal < (station?.tempMin ?? 15)
+                  : tempVal < (station?.tempMin ?? 10)
                   ? "Thấp hơn chuẩn"
                   : "Bảo quản mát chuẩn GSP"}
               </span>
@@ -863,14 +864,14 @@ export function GspTelemetryDashboard() {
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
                   humVal === undefined
                     ? "bg-slate-100 text-slate-500 border-slate-200"
-                    : humVal <= (station?.humMax ?? 70)
+                    : humVal <= (station?.humMax ?? 90)
                     ? "bg-teal-50 text-teal-700 border-teal-200"
                     : "bg-rose-50 text-rose-700 border-rose-200"
                 }`}
               >
                 {humVal === undefined
                   ? "Chờ dữ liệu"
-                  : humVal <= (station?.humMax ?? 70)
+                  : humVal <= (station?.humMax ?? 90)
                   ? "Tối ưu"
                   : "Quá ẩm"}
               </span>
@@ -888,9 +889,9 @@ export function GspTelemetryDashboard() {
             </div>
 
             <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Giới hạn GSP: <strong>≤ {station?.humMax ?? 70}%</strong></span>
-              <span className={`font-semibold ${humVal !== undefined && humVal > (station?.humMax ?? 70) ? "text-rose-600" : "text-cyan-700"}`}>
-                {humVal === undefined ? "--" : humVal <= (station?.humMax ?? 70) ? "Độ ẩm an toàn" : "Quá ẩm (Nguy cơ hỏng thuốc)"}
+              <span>Giới hạn GSP: <strong>≤ {station?.humMax ?? 90}%</strong></span>
+              <span className={`font-semibold ${humVal !== undefined && humVal > (station?.humMax ?? 90) ? "text-rose-600" : "text-cyan-700"}`}>
+                {humVal === undefined ? "--" : humVal <= (station?.humMax ?? 90) ? "Độ ẩm an toàn" : "Quá ẩm (Nguy cơ hỏng thuốc)"}
               </span>
             </div>
           </div>
@@ -1420,8 +1421,8 @@ export function GspTelemetryDashboard() {
                   />
                   {/* Ngưỡng GSP */}
                   <ReferenceLine yAxisId="left" y={station?.tempMax ?? 30} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax ?? 30}°C`, fill: "#ef4444", fontSize: 10 }} />
-                  <ReferenceLine yAxisId="left" y={station?.tempMin ?? 15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 15}°C`, fill: "#3b82f6", fontSize: 10 }} />
-                  <ReferenceLine yAxisId="right" y={station?.humMax ?? 70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 70}%RH`, fill: "#f59e0b", fontSize: 10 }} />
+                  <ReferenceLine yAxisId="left" y={station?.tempMin ?? 10} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 10}°C`, fill: "#3b82f6", fontSize: 10 }} />
+                  <ReferenceLine yAxisId="right" y={station?.humMax ?? 90} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 90}%RH`, fill: "#f59e0b", fontSize: 10 }} />
 
                   <Line
                     yAxisId="left"
@@ -1526,11 +1527,11 @@ export function GspTelemetryDashboard() {
                   {selectedMetric === "temperature" && (
                     <>
                       <ReferenceLine y={station?.tempMax ?? 30} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Max ${station?.tempMax ?? 30}°C`, fill: "#ef4444", fontSize: 10 }} />
-                      <ReferenceLine y={station?.tempMin ?? 15} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 15}°C`, fill: "#3b82f6", fontSize: 10 }} />
+                      <ReferenceLine y={station?.tempMin ?? 10} stroke="#3b82f6" strokeDasharray="4 4" label={{ value: `Min ${station?.tempMin ?? 10}°C`, fill: "#3b82f6", fontSize: 10 }} />
                     </>
                   )}
                   {selectedMetric === "humidity" && (
-                    <ReferenceLine y={station?.humMax ?? 70} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 70}%RH`, fill: "#f59e0b", fontSize: 10 }} />
+                    <ReferenceLine y={station?.humMax ?? 90} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `Max ${station?.humMax ?? 90}%RH`, fill: "#f59e0b", fontSize: 10 }} />
                   )}
                   {selectedMetric === "chipTemp" && (
                     <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: "Cảnh báo 75°C", fill: "#ef4444", fontSize: 10 }} />

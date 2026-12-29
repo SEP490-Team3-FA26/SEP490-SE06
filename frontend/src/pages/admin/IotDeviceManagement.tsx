@@ -132,9 +132,9 @@ export function IotDeviceManagement() {
     targetType: "WAREHOUSE",
     targetId: "CENTRAL_WH",
     facilityName: "Kho Tổng Trung Tâm",
-    tempMin: 15,
+    tempMin: 10,
     tempMax: 30,
-    humMax: 70,
+    humMax: 90,
     fireThreshold: 50,
   });
 
@@ -229,9 +229,9 @@ export function IotDeviceManagement() {
       targetType: "WAREHOUSE",
       targetId: "CENTRAL_WH",
       facilityName: "Kho Tổng Trung Tâm",
-      tempMin: 15,
+      tempMin: 10,
       tempMax: 30,
-      humMax: 70,
+      humMax: 90,
       fireThreshold: 50,
     });
     setModalOpen(true);
@@ -247,9 +247,9 @@ export function IotDeviceManagement() {
       facilityName:
         device.facilityName ||
         (device.targetType === "BRANCH" ? `Chi nhánh ${device.targetId}` : "Kho Tổng Trung Tâm"),
-      tempMin: device.tempMin ?? 15,
+      tempMin: device.tempMin ?? 10,
       tempMax: device.tempMax ?? 30,
-      humMax: device.humMax ?? 70,
+      humMax: device.humMax ?? 90,
       fireThreshold: device.fireThreshold ?? 50,
     });
     setModalOpen(true);
@@ -789,8 +789,8 @@ export function IotDeviceManagement() {
                       {/* Cột 3: Ngưỡng GSP / Cháy */}
                       <td className="py-3.5 px-4 align-top">
                         <div className="text-xs text-slate-700">
-                          GSP: <strong>{d.tempMin ?? 15}–{d.tempMax ?? 30}°C</strong> • ≤{" "}
-                          <strong>{d.humMax ?? 70}%</strong>
+                          GSP: <strong>{d.tempMin ?? 10}–{d.tempMax ?? 30}°C</strong> • ≤{" "}
+                          <strong>{d.humMax ?? 90}%</strong>
                         </div>
                         <div className="text-xs text-rose-600 font-semibold flex items-center gap-1 mt-1">
                           <Flame className="w-3.5 h-3.5" />

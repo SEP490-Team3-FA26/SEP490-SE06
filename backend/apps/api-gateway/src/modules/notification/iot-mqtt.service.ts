@@ -29,6 +29,12 @@ const TEMP_MAX_PHYSICAL = 125;
 const HUM_MIN_PHYSICAL = 0;
 const HUM_MAX_PHYSICAL = 100;
 const ALERT_COOLDOWN_SEC = 30;
+const parseFireCooldownSec = (raw?: string): number => {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 10;
+  return Math.min(300, Math.max(5, Math.floor(parsed)));
+};
+const FIRE_ALERT_COOLDOWN_SEC = parseFireCooldownSec(process.env.IOT_FIRE_ALERT_COOLDOWN_SEC);
 const ALERT_VIOLATION_WINDOW_SEC = 60;
 const BATCH_LIVE_ALERT_WINDOW_SEC = 300; // Chỉ phát báo cháy/cảnh báo realtime cho bản ghi batch mới trong vòng 5 phút gần nhất
 const MAX_LOCAL_SEQ_ENTRIES = 500;
@@ -269,9 +275,9 @@ export class IotMqttService
     const payload = JSON.stringify({
       type: 'config',
       v: Number(station.configVersion ?? 1),
-      tempMin: Number(station.tempMin ?? 15.0),
+      tempMin: Number(station.tempMin ?? 10.0),
       tempMax: Number(station.tempMax ?? 30.0),
-      humMax: Number(station.humMax ?? 70.0),
+      humMax: Number(station.humMax ?? 90.0),
       fireThreshold: Number(station.fireThreshold ?? 50.0),
     });
     this.client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
@@ -794,7 +800,7 @@ export class IotMqttService
   }
 
   /**
-   * Lấy cờ cooldown 30s tách biệt theo loại cảnh báo ('fire' vs 'gsp') bằng Redis nguyên tử (`SET key 1 EX 30 NX`),
+   * Lấy cờ cooldown tách biệt theo loại cảnh báo ('fire' = 10s mặc định, 'gsp' = 30s) bằng Redis nguyên tử (`SET key 1 EX ttl NX`),
    * fallback sang local bounded Map khi Redis tạm mất kết nối.
    * Tách key riêng đảm bảo cảnh báo quá nhiệt GSP vừa bắn KHÔNG BAO GIỜ chặn mất cuộc gọi báo cháy khẩn cấp!
    */
@@ -802,6 +808,7 @@ export class IotMqttService
     deviceId: string,
     scope: 'fire' | 'gsp' = 'gsp',
   ): Promise<boolean> {
+    const cooldownSec = scope === 'fire' ? FIRE_ALERT_COOLDOWN_SEC : ALERT_COOLDOWN_SEC;
     const client = this.redisService?.getClient?.();
     if (client && client.status === 'ready') {
       try {
@@ -809,7 +816,7 @@ export class IotMqttService
           `iot:alert:cd:${scope}:${deviceId}`,
           '1',
           'EX',
-          ALERT_COOLDOWN_SEC,
+          cooldownSec,
           'NX',
         );
         return res === 'OK';
@@ -826,7 +833,7 @@ export class IotMqttService
     const localKey = `${scope}:${deviceId}`;
     const exp = this.localAlertCooldown.get(localKey) || 0;
     if (now < exp) return false;
-    this.localAlertCooldown.set(localKey, now + ALERT_COOLDOWN_SEC * 1000);
+    this.localAlertCooldown.set(localKey, now + cooldownSec * 1000);
     return true;
   }
 
@@ -909,9 +916,9 @@ export class IotMqttService
     violationStep = 1,
   ): Promise<void> {
     const { deviceId, name: stationName, targetType, targetId, facilityName } = station;
-    const tempMin = Number(station.tempMin ?? 15.0);
+    const tempMin = Number(station.tempMin ?? 10.0);
     const tempThreshold = Number(station.tempMax ?? 30.0);
-    const humThreshold = Number(station.humMax ?? 70.0);
+    const humThreshold = Number(station.humMax ?? 90.0);
     const fireThreshold = Number(station.fireThreshold ?? 50.0);
 
     const isFireEmergency = temp >= fireThreshold;
@@ -1003,69 +1010,30 @@ export class IotMqttService
       const cooldownAcquired = await this.acquireAlertCooldown(deviceId, 'gsp');
       if (!cooldownAcquired) return;
 
-      let title: string;
-      let body: string;
-      let notifMessage: string;
       let currentValue = temp;
       let thresholdValue = tempThreshold;
       let severity: 'WARNING' | 'CRITICAL' = 'WARNING';
 
       if (isOverTemp) {
-        title = `CẢNH BÁO QUÁ NHIỆT GSP • ${facilityLabel}`;
-        body = `Nhiệt độ tại ${facilityLabel} (${stationName}) là ${temp}°C, vượt ngưỡng an toàn ${tempThreshold}°C!`;
-        notifMessage = `Nhiệt độ tại ${facilityLabel} (${stationName}) đạt ${temp}°C, vượt ngưỡng GSP ${tempThreshold}°C!`;
         currentValue = temp;
         thresholdValue = tempThreshold;
         severity = temp > tempThreshold + 3.0 ? 'CRITICAL' : 'WARNING';
       } else if (isUnderTemp) {
-        title = `CẢNH BÁO NHIỆT ĐỘ THẤP GSP • ${facilityLabel}`;
-        body = `Nhiệt độ tại ${facilityLabel} (${stationName}) giảm xuống ${temp}°C, thấp hơn ngưỡng tối thiểu ${tempMin}°C!`;
-        notifMessage = `Nhiệt độ tại ${facilityLabel} (${stationName}) giảm xuống ${temp}°C, dưới ngưỡng GSP ${tempMin}°C!`;
         currentValue = temp;
         thresholdValue = tempMin;
         severity = temp < tempMin - 3.0 ? 'CRITICAL' : 'WARNING';
       } else {
         const humVal = Number(hum);
-        title = `CẢNH BÁO ĐỘ ẨM CAO GSP • ${facilityLabel}`;
-        body = `Độ ẩm tại ${facilityLabel} (${stationName}) là ${humVal}%, vượt ngưỡng an toàn ${humThreshold}%!`;
-        notifMessage = `Độ ẩm tại ${facilityLabel} (${stationName}) đạt ${humVal}%, vượt ngưỡng GSP ${humThreshold}%!`;
         currentValue = humVal;
         thresholdValue = humThreshold;
         severity = humVal > humThreshold + 10.0 ? 'CRITICAL' : 'WARNING';
       }
 
+      // Vi phạm ngưỡng GSP chỉ ghi nhận kiểm toán & hiển thị trực quan trên dashboard;
+      // KHÔNG gửi push/notification để tránh làm phiền — chỉ khi vượt ngưỡng cháy mới bung cuộc gọi + thông báo.
       this.logger.warn(
-        `[IOT PUSH TRIGGERED] ${facilityLabel} (${deviceId}) vi pham GSP (T=${temp}C, H=${hum ?? '--'}%) lien tuc ${count} mau -> Canh bao GSP`,
+        `[IOT GSP AUDIT] ${facilityLabel} (${deviceId}) vi pham GSP (T=${temp}C, H=${hum ?? '--'}%) lien tuc ${count} mau -> Ghi log kiem toan (khong gui thong bao)`,
       );
-
-      this.pushService
-        .sendToFacilityManager(targetType, targetId, {
-          title,
-          body,
-          channelId: 'iot_temperature_critical',
-          sound: 'default',
-          severity,
-          data: {
-            type: 'IOT_TEMPERATURE_ALERT',
-            deviceId,
-            stationName,
-            facilityName: facilityLabel,
-            targetType,
-            targetId,
-            temp: String(temp),
-            ...(hum !== undefined ? { humidity: String(hum) } : {}),
-            threshold: String(thresholdValue),
-          },
-        })
-        .catch((e) => this.logger.error(`Loi gui push alert: ${e?.message}`));
-
-      this.notificationService
-        .create({
-          type: 'IOT_TEMPERATURE_ALERT',
-          targetRooms: [facilityRoom, 'admin'],
-          message: notifMessage,
-        })
-        .catch((e) => this.logger.warn(`Loi luu notification DB: ${e?.message}`));
 
       this.pushService
         .recordIotAlert({
@@ -1153,20 +1121,22 @@ export class IotMqttService
         (r: any) => r.timestamp >= nowSec - BATCH_LIVE_ALERT_WINDOW_SEC,
       );
       if (recentFreshRecords.length > 0) {
-        const recentAlerts = recentFreshRecords.filter((r: any) => r.status.alert);
+        const recentFireAlerts = recentFreshRecords.filter(
+          (r: any) => r.metrics.temperature >= station.fireThreshold,
+        );
         if (
-          recentAlerts.length > 0 &&
+          recentFireAlerts.length > 0 &&
           this.wsGateway?.server &&
           this.shouldEmitWsAlert(station.deviceId)
         ) {
-          const alertRec = recentAlerts[recentAlerts.length - 1];
+          const alertRec = recentFireAlerts[recentFireAlerts.length - 1];
           this.wsGateway.server.to(facilityRoom).emit('sensor:alert', {
             deviceId: station.deviceId,
             stationName: station.name,
             facilityName: station.facilityName,
             targetType: station.targetType,
             targetId: station.targetId,
-            title: `CẢNH BÁO NHIỆT ĐỘ / ĐỘ ẨM • ${station.facilityName}`,
+            title: `BÁO ĐỘNG HỎA HOẠN • ${station.facilityName}`,
             metrics: alertRec.metrics,
             temp: alertRec.metrics.temperature,
             timestamp: alertRec.timestamp,
@@ -1269,14 +1239,14 @@ export class IotMqttService
       for (const room of viewerRooms) {
         this.wsGateway.server.to(room).emit('sensor:telemetry', telemetryEvent);
       }
-      if (isAlert && this.shouldEmitWsAlert(station.deviceId)) {
+      if (temp >= station.fireThreshold && this.shouldEmitWsAlert(station.deviceId)) {
         this.wsGateway.server.to(facilityRoom).emit('sensor:alert', {
           deviceId: station.deviceId,
           stationName: station.name,
           facilityName: station.facilityName,
           targetType: station.targetType,
           targetId: station.targetId,
-          title: `CẢNH BÁO NHIỆT ĐỘ / ĐỘ ẨM • ${station.facilityName}`,
+          title: `BÁO ĐỘNG HỎA HOẠN • ${station.facilityName}`,
           metrics: normalizedRecord.metrics,
           temp: normalizedRecord.metrics.temperature,
           timestamp: normalizedRecord.timestamp,

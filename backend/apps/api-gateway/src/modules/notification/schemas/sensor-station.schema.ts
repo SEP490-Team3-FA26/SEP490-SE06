@@ -46,13 +46,13 @@ export class SensorStation {
   @Prop({ type: String, default: 'Kho Tổng Trung Tâm' })
   facilityName?: string;
 
-  @Prop({ type: Number, default: 15.0 })
+  @Prop({ type: Number, default: 10.0 })
   tempMin?: number;
 
   @Prop({ type: Number, default: 30.0 })
   tempMax?: number;
 
-  @Prop({ type: Number, default: 70.0 })
+  @Prop({ type: Number, default: 90.0 })
   humMax?: number;
 
   @Prop({ type: Number, default: 50.0 })

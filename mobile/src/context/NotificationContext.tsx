@@ -47,6 +47,10 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     fetchNotifications();
 
     const unsubscribe = SocketService.subscribe((notification) => {
+      // Dữ liệu cảm biến 1Hz chỉ cấp cho widget nhiệt độ; FIRE_EMERGENCY đã mở FireEmergencyModal toàn màn hình (tránh Toast đè & badge ảo)
+      if (notification?.type === 'SENSOR_TELEMETRY' || notification?.type === 'FIRE_EMERGENCY') {
+        return;
+      }
       setUnreadCount((prev) => prev + 1);
       const newNotif: AppNotification = {
         id: notification.id || notification._id || `notif_${Date.now()}`,
