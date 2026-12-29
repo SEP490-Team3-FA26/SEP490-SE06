@@ -77,6 +77,7 @@ class FireEmergencyNotifeeManager {
   private currentCallState: EmergencyCallState = 'RINGING';
   private lastTriggerAtMs: number = 0;
   private lastAlertId: string = '';
+  private channelsInitialized: boolean = false;
   private alertListeners: Set<(payload: FireAlertPayload | null) => void> = new Set();
   private currentPayload: FireAlertPayload | null = null;
   private currentNotificationId: string = FIRE_NOTIFICATION_ID;
@@ -87,16 +88,19 @@ class FireEmergencyNotifeeManager {
   }
 
   // Khởi tạo các notification channel khẩn cấp mức cao nhất (Ringtone + Bypass DND + Lockscreen Public)
-  public async initChannels(): Promise<void> {
+  public async initChannels(force = false): Promise<void> {
+    if (this.channelsInitialized && !force) return;
     const notifee = getNotifee();
     if (!notifee) return;
 
     try {
-      // Dọn dẹp các channel cũ để tránh Android cache cấu hình cũ
-      await notifee.deleteChannel('fire_emergency_ringtone_v7').catch(() => {});
-      await notifee.deleteChannel('fire_emergency_siren_v6').catch(() => {});
-      await notifee.deleteChannel('fire_emergency_alarm_v5').catch(() => {});
-      await notifee.deleteChannel('fire_emergency_call_v4').catch(() => {});
+      // Dọn dẹp các channel cũ song song để không tốn thời gian tuần tự
+      await Promise.all([
+        notifee.deleteChannel('fire_emergency_ringtone_v7').catch(() => {}),
+        notifee.deleteChannel('fire_emergency_siren_v6').catch(() => {}),
+        notifee.deleteChannel('fire_emergency_alarm_v5').catch(() => {}),
+        notifee.deleteChannel('fire_emergency_call_v4').catch(() => {}),
+      ]);
 
       await notifee.createChannel({
         id: FIRE_CHANNEL_ID,
@@ -112,6 +116,7 @@ class FireEmergencyNotifeeManager {
         lightColor: '#DC2626',
         visibility: AndroidVisibility.PUBLIC,
       });
+      this.channelsInitialized = true;
     } catch (err) {
       console.warn('Lỗi khởi tạo Notifee channel:', err);
     }
@@ -222,22 +227,28 @@ class FireEmergencyNotifeeManager {
     };
 
     try {
-      await this.initChannels();
+      if (!this.channelsInitialized) {
+        await this.initChannels();
+      }
 
       const targetNotifId = payload.alertId ? `fire_emergency_${payload.alertId}` : FIRE_NOTIFICATION_ID;
-
-      // Hủy triệt để notification cũ để Android OS luôn nhận diện đây là cuộc gọi đến hoàn toàn mới
-      if (this.currentNotificationId && this.currentNotificationId !== targetNotifId) {
-        await notifee.cancelNotification(this.currentNotificationId).catch(() => {});
-        await notifee.cancelDisplayedNotification(this.currentNotificationId).catch(() => {});
-      }
-      await notifee.cancelNotification(FIRE_NOTIFICATION_ID).catch(() => {});
-      await notifee.cancelDisplayedNotification(FIRE_NOTIFICATION_ID).catch(() => {});
+      const prevNotifId = this.currentNotificationId;
       this.currentNotificationId = targetNotifId;
+
+      // Hủy song song notification cũ (nếu khác ID) để giảm độ trễ IPC xuống <50ms
+      const cleanupOps: Promise<any>[] = [];
+      if (prevNotifId && prevNotifId !== targetNotifId) {
+        cleanupOps.push(notifee.cancelNotification(prevNotifId).catch(() => {}));
+      }
+      if (targetNotifId !== FIRE_NOTIFICATION_ID) {
+        cleanupOps.push(notifee.cancelNotification(FIRE_NOTIFICATION_ID).catch(() => {}));
+      }
+      if (cleanupOps.length > 0) {
+        await Promise.all(cleanupOps);
+      }
 
       // Dùng High-Priority Full-Screen CallStyle (asForegroundService: false) đồng bộ với tầng Native,
       // tránh tuyệt đối crash CannotPostForegroundServiceNotificationException / ForegroundService trên Android 14/15/16 (targetSdk 36)
-      await notifee.stopForegroundService().catch(() => {});
       await notifee.displayNotification({
         id: targetNotifId,
         title,
@@ -385,6 +396,7 @@ class FireEmergencyNotifeeManager {
     this.currentCallState = 'RINGING';
     this.lastTriggerAtMs = 0;
     this.lastAlertId = '';
+    this.channelsInitialized = false;
     this.currentPayload = null;
     this.notifyListeners(null);
 

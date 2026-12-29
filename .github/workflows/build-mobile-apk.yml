@@ -1,7 +1,7 @@
 name: Build Mobile APK & Publish GitHub Release (demo)
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -25,6 +25,8 @@ jobs:
   build-android-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -44,11 +46,23 @@ jobs:
       - name: Accept Android SDK licenses (pre-installed on ubuntu-latest)
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1)"
           if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+            rc=$?
+            set -o pipefail
+            # Exit 0 hoặc 141 (SIGPIPE khi sdkmanager đóng stdin sau khi nhận đủ y) đều hợp lệ
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 141 ]; then
+              echo "::error::sdkmanager --licenses failed with exit code $rc"
+              exit "$rc"
+            fi
           fi
 
       - name: Cache Gradle & Android build artifacts
@@ -131,9 +145,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag || 'mobile-demo-latest' }}
         run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[a-zA-Z0-9._-]{1,64}$ ]]; then
+            echo "::error::Invalid release_tag format: $RELEASE_TAG"
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$RELEASE_TAG" "${{ github.sha }}"
+          git tag -f -- "$RELEASE_TAG" "${{ github.sha }}"
           git push -f origin "refs/tags/$RELEASE_TAG"
 
       - name: Publish APK to GitHub Releases

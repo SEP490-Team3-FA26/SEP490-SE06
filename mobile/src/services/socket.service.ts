@@ -25,9 +25,12 @@ class SocketServiceClass {
 
   private setupAppStateListener(): void {
     this.appStateSubscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      if (nextState === 'active') {
-        if (this.currentToken && (!this.socket || !this.isConnected)) {
+      if (nextState === 'active' && this.currentToken) {
+        if (!this.socket) {
           this.initSocket(this.currentToken);
+        } else if (!this.isConnected) {
+          // Chỉ đánh thức lại socket đang ngắt thay vì hủy tạo mới làm gián đoạn quá trình reconnect
+          this.socket.connect();
         }
       }
     });
@@ -52,10 +55,12 @@ class SocketServiceClass {
     try {
       this.socket = io(baseUrl, {
         path: '/socket.io',
-        transports: ['websocket', 'polling'],
+        // Chuẩn Engine.IO v4: bắt đầu bằng polling để kết nối tức thời rồi tự nâng cấp lên WebSocket,
+        // tránh lỗi kẹt vĩnh viễn ở polling khi handshake WebSocket đầu tiên rớt trên mạng di động
+        transports: ['polling', 'websocket'],
         reconnection: true,
-        reconnectionDelay: 2000,
-        reconnectionDelayMax: 10000,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
         reconnectionAttempts: Infinity,
         timeout: 10000,
         auth: { token },
@@ -80,9 +85,10 @@ class SocketServiceClass {
       this.isConnected = false;
     });
 
-    this.socket.on('connect_error', () => {
+    this.socket.on('connect_error', (err) => {
       if (!this.hasLoggedSocketError) {
         this.hasLoggedSocketError = true;
+        console.warn('[SocketService] Kết nối Socket.IO lỗi (sẽ tự thử lại):', err?.message || err);
       }
     });
 
@@ -157,7 +163,8 @@ class SocketServiceClass {
       this.socket.removeAllListeners();
       this.socket = null;
     }
-    this.listeners = [];
+    // Giữ nguyên danh sách listeners đã đăng ký (NotificationContext, IotEnvironmentMonitorCard...)
+    // để đổi tài khoản (logout -> login) không bị mất kết nối realtime
     this.currentToken = '';
     this.isConnected = false;
   }

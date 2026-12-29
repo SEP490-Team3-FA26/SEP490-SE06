@@ -32,7 +32,7 @@ const CHART_HEIGHT = 76;
 const CHART_PAD_Y = 8;
 const LIVE_FRESHNESS_MS = 12000;
 
-export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps> = ({
+export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps> = React.memo(({
   facilityLabel,
   compact = false,
 }) => {
@@ -188,19 +188,9 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
 
       setLatest(record);
       setHistory((prev) => appendLiveTelemetryPoint(prev, record, 30));
-      updateLastUpdatedAt(Date.now());
-      setStations((prev) =>
-        prev.map((s) =>
-          s.deviceId === incomingId
-            ? {
-                ...s,
-                online: true,
-                lastMetrics: record.metrics,
-                lastSeenAt: new Date().toISOString(),
-              }
-            : s,
-        ),
-      );
+      const nowMs = Date.now();
+      updateLastUpdatedAt(nowMs);
+      setNowTick(nowMs);
     });
 
     return () => {
@@ -208,19 +198,22 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
     };
   }, [updateLastUpdatedAt]);
 
-  // Bộ đếm cố định 2s (deps=[] tránh tạo/hủy timer mỗi 1Hz) + đồng bộ dự phòng khi WebSocket tạm ngắt
+  // Bộ đếm đồng bộ 1s cho nhãn thời gian + fallback HTTP 2s khi WebSocket tạm mất kết nối
   useEffect(() => {
     let polling = false;
     const timer = setInterval(() => {
       const now = Date.now();
-      setNowTick(now);
+      // Chỉ cập nhật nowTick nếu không có gói 1Hz vừa đến trong <900ms để tránh thừa nhịp re-render
+      if (now - lastUpdatedAtRef.current >= 900) {
+        setNowTick(now);
+      }
 
       const targetId = selectedDeviceIdRef.current;
       if (
         !polling &&
         targetId &&
         !SocketService.connected &&
-        now - lastUpdatedAtRef.current >= 6000
+        now - lastUpdatedAtRef.current >= 2000
       ) {
         polling = true;
         const pollReqId = requestSeqRef.current;
@@ -244,7 +237,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
             polling = false;
           });
       }
-    }, 2000);
+    }, 1000);
     return () => clearInterval(timer);
   }, [updateLastUpdatedAt]);
 
@@ -546,7 +539,7 @@ export const IotEnvironmentMonitorCard: React.FC<IotEnvironmentMonitorCardProps>
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {
