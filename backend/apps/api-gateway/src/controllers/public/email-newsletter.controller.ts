@@ -88,20 +88,24 @@ export class EmailNewsletterController {
     if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
       throw new UnauthorizedException('Expired or invalid webhook timestamp');
     }
-    const rawBody =
-      typeof req?.rawBody === 'string'
-        ? req.rawBody
-        : Buffer.isBuffer(req?.rawBody)
-          ? req.rawBody.toString('utf8')
-          : JSON.stringify(event ?? {});
+    // Nguyên tắc Fail-Closed ở MỌI môi trường: bắt buộc rawBody (không fallback JSON.stringify) và secret >= 16 bytes
+    if (typeof req?.rawBody !== 'string' && !Buffer.isBuffer(req?.rawBody)) {
+      throw new UnauthorizedException('Missing raw webhook body for signature verification');
+    }
+    const rawBody = Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : req.rawBody;
     const secretBase64 = webhookSecret.startsWith('whsec_') ? webhookSecret.slice(6) : webhookSecret;
     const secretBytes = Buffer.from(secretBase64, 'base64');
+    if (secretBytes.length < 16) {
+      throw new ServiceUnavailableException('Invalid webhook secret configuration');
+    }
     const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
     const expected = createHmac('sha256', secretBytes).update(signedContent).digest('base64');
     const expectedBuf = Buffer.from(expected, 'utf8');
+    // Chỉ chấp nhận chữ ký đúng định dạng chuẩn Svix "v1,<base64>"
     const signatures = svixSignature
       .split(' ')
-      .map((part) => (part.includes(',') ? part.split(',')[1] : part))
+      .filter((part) => part.startsWith('v1,'))
+      .map((part) => part.slice(3))
       .filter(Boolean);
     const isValid = signatures.some((sig) => {
       const sigBuf = Buffer.from(sig, 'utf8');

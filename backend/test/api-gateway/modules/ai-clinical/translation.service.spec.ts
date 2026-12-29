@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { of } from 'rxjs';
 import { TranslationService } from '../../../../apps/api-gateway/src/modules/ai-clinical/translation.service';
 
 describe('TranslationService', () => {
@@ -62,7 +63,10 @@ describe('TranslationService', () => {
     sessionModel = makeDocConstructor();
     messageModel = makeDocConstructor();
 
-    service = new TranslationService(sessionModel, messageModel, wsGateway);
+    const mockOrderClient: any = {
+      send: jest.fn().mockReturnValue(of({ orderCode: 123456, branchId: 'BR-001' })),
+    };
+    service = new TranslationService(sessionModel, messageModel, wsGateway, mockOrderClient);
     global.fetch = jest.fn();
   });
 
@@ -130,7 +134,8 @@ describe('TranslationService', () => {
       expect(res.success).toBe(true);
       expect(res.data.translatedText).toBe('Tôi bị đau đầu dữ dội');
       expect(activeSession.customerLanguage).toBe('en');
-      expect(wsGateway.server.to).toHaveBeenCalledWith('branch-BR-001');
+      expect(wsGateway.server.to).toHaveBeenCalledWith('user-pharm-001');
+      expect(wsGateway.server.to).not.toHaveBeenCalledWith('branch-BR-001');
       expect(emitMock).toHaveBeenCalledWith(
         'translation:message',
         expect.objectContaining({ sessionId: 'TR-100' }),
@@ -179,6 +184,15 @@ describe('TranslationService', () => {
     });
 
     it('liên kết mã đơn hàng vào phiên dịch thành công (atomic findOneAndUpdate)', async () => {
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            sessionId: 'TR-100',
+            branchId: 'BR-001',
+            status: 'ACTIVE',
+          }),
+        }),
+      });
       const updatedSession: any = {
         sessionId: 'TR-100',
         branchId: 'BR-001',

@@ -19,8 +19,9 @@ import { BranchInventory } from './schemas/branch-inventory.schema';
 export const RED_ALERT_DAYS = 90; // < 3 tháng: tự động khóa (QUARANTINED) và chặn bán POS
 export const YELLOW_ALERT_DAYS = 180; // < 6 tháng: cảnh báo vàng đề xuất giảm giá / đẩy bán
 const MAX_SAMPLE_CODES = 50; // Trần danh sách mã lô phát qua Kafka chống vượt ngưỡng 1MB
-const EXPIRY_CRON_LOCK_KEY = 'expiry:cron:lock';
+const EXPIRY_CRON_LOCK_KEY_PREFIX = 'expiry:cron:lock:';
 const EXPIRY_CRON_LOCK_TTL_MS = 10 * 60 * 1000; // 10 phút
+const BRANCH_ID_ROOM_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 const RELEASE_LOCK_LUA =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
@@ -28,6 +29,16 @@ export interface ExpiryScanOptions {
   now?: Date;
   lockNearExpiry?: boolean;
   branchId?: string;
+  isScheduled?: boolean;
+}
+
+export interface BranchExpiryAlert {
+  expiredCount: number;
+  redLockedCount: number;
+  yellowAlertCount: number;
+  sampleExpiredBatches: string[];
+  sampleRedBatches: string[];
+  sampleYellowBatches: string[];
 }
 
 export interface ExpiryScanResult {
@@ -45,6 +56,7 @@ export interface ExpiryScanResult {
   sampleExpiredBatches: string[];
   sampleRedBatches: string[];
   sampleYellowBatches: string[];
+  byBranch: Record<string, BranchExpiryAlert>;
   skipped?: boolean;
   skipReason?: string;
 }
@@ -91,7 +103,10 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     return this.redisClient;
   }
 
-  private async acquireDistributedLock(lockToken: string): Promise<'acquired' | 'busy' | 'unavailable'> {
+  private async acquireDistributedLock(
+    lockKey: string,
+    lockToken: string,
+  ): Promise<'acquired' | 'busy' | 'unavailable'> {
     const redis = this.getRedisClient();
     if (!redis) return 'unavailable';
     try {
@@ -99,7 +114,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
         await redis.connect();
       }
       const res = await redis.set(
-        EXPIRY_CRON_LOCK_KEY,
+        lockKey,
         lockToken,
         'PX',
         EXPIRY_CRON_LOCK_TTL_MS,
@@ -108,16 +123,16 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       return res === 'OK' ? 'acquired' : 'busy';
     } catch (err: any) {
       this.logger.warn(
-        `[ExpiryCron] Không thể chiếm khóa Redis distributed lock (${err?.message}), fallback khóa nội bộ tiến trình.`,
+        `[ExpiryCron] Không thể chiếm khóa Redis distributed lock (${err?.message}).`,
       );
       return 'unavailable';
     }
   }
 
-  private async releaseDistributedLock(lockToken: string): Promise<void> {
+  private async releaseDistributedLock(lockKey: string, lockToken: string): Promise<void> {
     if (!this.redisClient) return;
     try {
-      await this.redisClient.eval(RELEASE_LOCK_LUA, 1, EXPIRY_CRON_LOCK_KEY, lockToken);
+      await this.redisClient.eval(RELEASE_LOCK_LUA, 1, lockKey, lockToken);
     } catch (err: any) {
       this.logger.warn(`[ExpiryCron] Không thể giải phóng Redis lock: ${err?.message}`);
     }
@@ -128,7 +143,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     this.cronTask = cron.schedule(
       '0 0 * * *',
       () => {
-        void this.runExpiryScan().catch((err: any) => {
+        void this.runExpiryScan({ isScheduled: true }).catch((err: any) => {
           this.logger.error(
             `[ExpiryCron] Lỗi chưa được bắt trong lượt quét tự động: ${err?.message || err}`,
           );
@@ -180,6 +195,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       sampleExpiredBatches: [],
       sampleRedBatches: [],
       sampleYellowBatches: [],
+      byBranch: {},
       skipped: true,
       skipReason: reason,
     });
@@ -190,22 +206,37 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Chiếm khóa nội bộ đồng bộ TRƯỚC khi await Redis để chặn race condition giữa 2 lời gọi song song
+    // Tách khóa theo mục tiêu (global vs branchId) để quét thủ công 1 chi nhánh không khóa cron toàn chuỗi
     this.isScanning = true;
+    const lockScope = branchId && BRANCH_ID_ROOM_REGEX.test(branchId) ? branchId : 'global';
+    const lockKey = `${EXPIRY_CRON_LOCK_KEY_PREFIX}${lockScope}`;
     const lockToken = randomUUID();
     let lockState: 'acquired' | 'busy' | 'unavailable' = 'unavailable';
     try {
-      lockState = await this.acquireDistributedLock(lockToken);
+      lockState = await this.acquireDistributedLock(lockKey, lockToken);
       if (lockState === 'busy') {
-        this.logger.warn('[ExpiryCron] Bỏ qua lượt quét vì replica khác đang giữ distributed lock.');
+        this.logger.warn(`[ExpiryCron] Bỏ qua lượt quét vì replica khác đang giữ khóa ${lockKey}.`);
         return buildSkipped('DISTRIBUTED_LOCK_BUSY');
+      }
+      // Fail-closed cho cron định kỳ trên production khi Redis distributed lock không khả dụng
+      if (
+        options.isScheduled &&
+        process.env.NODE_ENV === 'production' &&
+        lockState === 'unavailable'
+      ) {
+        this.logger.error(
+          '[ExpiryCron] Bỏ qua cron định kỳ trên production vì không thể kết nối Redis distributed lock (Fail-Closed).',
+        );
+        return buildSkipped('DISTRIBUTED_LOCK_UNAVAILABLE');
       }
 
       const redCutoff = new Date(now.getTime() + RED_ALERT_DAYS * 24 * 60 * 60 * 1000);
       const yellowCutoff = new Date(now.getTime() + YELLOW_ALERT_DAYS * 24 * 60 * 60 * 1000);
 
+      // Tính cả lô đã mở nắp (openedStock > 0) khi stock === 0 để không bỏ sót thuốc lẻ hết hạn
       const baseFilter: Record<string, any> = {
         status: 'ACTIVE',
-        stock: { $gt: 0 },
+        $or: [{ stock: { $gt: 0 } }, { openedStock: { $gt: 0 } }],
         ...(branchId ? { branchId } : {}),
       };
 
@@ -213,6 +244,12 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       const expiredFilter = { ...baseFilter, expDate: { $lte: now } };
       const redFilter = { ...baseFilter, expDate: { $gt: now, $lte: redCutoff } };
       const yellowFilter = { ...baseFilter, expDate: { $gt: redCutoff, $lte: yellowCutoff } };
+
+      const getDistinctBranches = async (model: Model<any>, filter: Record<string, any>): Promise<string[]> => {
+        if (typeof model.distinct !== 'function') return [];
+        const res = await model.distinct('branchId', filter).exec();
+        return Array.isArray(res) ? res.map((b) => String(b || '').trim()).filter(Boolean) : [];
+      };
 
       const [
         centralExpiredSamples,
@@ -223,6 +260,12 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
         branchYellowSamples,
         centralYellowCount,
         branchYellowCount,
+        centralExpBranches,
+        branchExpBranches,
+        centralRedBranches,
+        branchRedBranches,
+        centralYellowBranches,
+        branchYellowBranches,
       ] = await Promise.all([
         this.batchModel.find(expiredFilter).select('batchNo branchId').limit(MAX_SAMPLE_CODES).lean().exec(),
         this.branchInventoryModel.find(expiredFilter).select('batchNo branchId').limit(MAX_SAMPLE_CODES).lean().exec(),
@@ -232,6 +275,12 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
         this.branchInventoryModel.find(yellowFilter).select('batchNo branchId').limit(MAX_SAMPLE_CODES).lean().exec(),
         this.batchModel.countDocuments(yellowFilter).exec(),
         this.branchInventoryModel.countDocuments(yellowFilter).exec(),
+        getDistinctBranches(this.batchModel, expiredFilter),
+        getDistinctBranches(this.branchInventoryModel, expiredFilter),
+        lockNearExpiry ? getDistinctBranches(this.batchModel, redFilter) : Promise.resolve([]),
+        lockNearExpiry ? getDistinctBranches(this.branchInventoryModel, redFilter) : Promise.resolve([]),
+        getDistinctBranches(this.batchModel, yellowFilter),
+        getDistinctBranches(this.branchInventoryModel, yellowFilter),
       ]);
 
       // 2. Tự động khóa các lô ĐÃ HẾT HẠN (ACTIVE -> EXPIRED)
@@ -258,16 +307,66 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       const redLockedCount = centralRedLockedCount + branchRedLockedCount;
       const yellowAlertCount = Number(centralYellowCount || 0) + Number(branchYellowCount || 0);
 
-      const affectedBranchSet = new Set<string>();
-      for (const row of [
-        ...centralExpiredSamples,
-        ...branchExpiredSamples,
-        ...(lockNearExpiry ? centralRedSamples : []),
-        ...(lockNearExpiry ? branchRedSamples : []),
-        ...centralYellowSamples,
-        ...branchYellowSamples,
-      ] as any[]) {
-        if (row?.branchId) affectedBranchSet.add(String(row.branchId));
+      // Gom riêng mã lô & số lượng theo TỪNG branchId (tách riêng CENTRAL_WH) để chống rò rỉ chéo chi nhánh
+      const byBranch: Record<string, BranchExpiryAlert> = {};
+      const ensureBucket = (rawBranch: string): BranchExpiryAlert => {
+        const key = String(rawBranch || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+        if (!byBranch[key]) {
+          byBranch[key] = {
+            expiredCount: 0,
+            redLockedCount: 0,
+            yellowAlertCount: 0,
+            sampleExpiredBatches: [],
+            sampleRedBatches: [],
+            sampleYellowBatches: [],
+          };
+        }
+        return byBranch[key];
+      };
+      const pushUniqueSample = (arr: string[], batchNo: any) => {
+        const code = String(batchNo || '').trim();
+        if (code && arr.length < MAX_SAMPLE_CODES && !arr.includes(code)) {
+          arr.push(code);
+        }
+      };
+
+      const affectedBranchSet = new Set<string>([
+        ...centralExpBranches,
+        ...branchExpBranches,
+        ...centralRedBranches,
+        ...branchRedBranches,
+        ...centralYellowBranches,
+        ...branchYellowBranches,
+      ]);
+
+      for (const row of [...(centralExpiredSamples as any[]), ...(branchExpiredSamples as any[])]) {
+        const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+        affectedBranchSet.add(bId);
+        const bucket = ensureBucket(bId);
+        bucket.expiredCount += 1;
+        pushUniqueSample(bucket.sampleExpiredBatches, row?.batchNo);
+      }
+      if (lockNearExpiry) {
+        for (const row of [...(centralRedSamples as any[]), ...(branchRedSamples as any[])]) {
+          const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+          affectedBranchSet.add(bId);
+          const bucket = ensureBucket(bId);
+          bucket.redLockedCount += 1;
+          pushUniqueSample(bucket.sampleRedBatches, row?.batchNo);
+        }
+      }
+      for (const row of [...(centralYellowSamples as any[]), ...(branchYellowSamples as any[])]) {
+        const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+        affectedBranchSet.add(bId);
+        const bucket = ensureBucket(bId);
+        bucket.yellowAlertCount += 1;
+        pushUniqueSample(bucket.sampleYellowBatches, row?.batchNo);
+      }
+      // Đảm bảo mọi chi nhánh từ distinct() đều có mặt dù vượt quá 50 bản ghi mẫu
+      for (const bId of affectedBranchSet) {
+        if (BRANCH_ID_ROOM_REGEX.test(bId)) {
+          ensureBucket(bId);
+        }
       }
 
       const collectCodes = (rowsA: any[], rowsB: any[]) =>
@@ -290,10 +389,11 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
         branchExpiredCount,
         centralRedLockedCount,
         branchRedLockedCount,
-        affectedBranchIds: Array.from(affectedBranchSet),
+        affectedBranchIds: Array.from(affectedBranchSet).filter((b) => BRANCH_ID_ROOM_REGEX.test(b)),
         sampleExpiredBatches: collectCodes(centralExpiredSamples as any[], branchExpiredSamples as any[]),
         sampleRedBatches: collectCodes(centralRedSamples as any[], branchRedSamples as any[]),
         sampleYellowBatches: collectCodes(centralYellowSamples as any[], branchYellowSamples as any[]),
+        byBranch,
       };
 
       // 4. Phát cảnh báo nội bộ qua Kafka (chỉ khi có phát sinh lô hết hạn / cận hạn)
@@ -305,6 +405,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
           source: 'EXPIRY_CRON',
           expiredCount,
           redLockedCount,
+          affectedBranchIds: result.affectedBranchIds,
           scannedAt: result.scannedAt,
         });
       }
@@ -319,7 +420,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     } finally {
       this.isScanning = false;
       if (lockState === 'acquired') {
-        await this.releaseDistributedLock(lockToken);
+        await this.releaseDistributedLock(lockKey, lockToken);
       }
     }
   }

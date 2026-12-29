@@ -230,23 +230,7 @@ async function bootstrap() {
 
       const port = process.env.PORT || 4000;
 
-      // Khởi tạo Kafka Consumer cho API Gateway (phục vụ WebSocket Realtime Events & Audit Logs)
-      app.connectMicroservice({
-        transport: Transport.KAFKA,
-        options: {
-          client: {
-            brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
-          },
-          consumer: {
-            groupId: 'api-gw-events-consumer',
-            sessionTimeout: 45000,
-            heartbeatInterval: 3000,
-            rebalanceTimeout: 60000,
-          },
-        },
-      });
-      await app.startAllMicroservices();
-
+      // Đã khởi tạo duy nhất 1 Kafka microservice consumer (api-gateway-listener-group) phía trên để tránh nhân đôi sự kiện
       await app.listen(port, '0.0.0.0');
       console.log(`\n🚀 API Gateway running at: http://localhost:${port}`);
       console.log(`📚 Swagger Docs at:        http://localhost:${port}/api/docs\n`);

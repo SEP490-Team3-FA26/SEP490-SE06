@@ -47,7 +47,7 @@ export class TranslationSession extends Document {
   @Prop({ default: '' })
   note: string;
 
-  @Prop({ index: true })
+  @Prop()
   orderCode?: number;
 
   @Prop()
@@ -59,3 +59,8 @@ export const TranslationSessionSchema = SchemaFactory.createForClass(Translation
 TranslationSessionSchema.index({ branchId: 1, createdAt: -1 });
 TranslationSessionSchema.index({ pharmacistId: 1, createdAt: -1 });
 TranslationSessionSchema.index({ status: 1, createdAt: -1 });
+// Ràng buộc duy nhất orderCode (chỉ áp dụng khi đã gắn đơn hàng) để chống nhiều phiên cùng trỏ 1 đơn
+TranslationSessionSchema.index(
+  { orderCode: 1 },
+  { unique: true, partialFilterExpression: { orderCode: { $type: 'number' } } },
+);

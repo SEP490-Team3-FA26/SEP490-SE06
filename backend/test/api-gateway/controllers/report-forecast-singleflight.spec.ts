@@ -178,4 +178,25 @@ describe('ReportController - AI Forecast Single-Flight & Docker URL Fix', () => 
       ctrl.getSeasonalAnalysis(undefined, { user: { role: 'director' } }),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
+
+  it('[Abnormal Values] fail-closed trả 503 khi Kafka truy vấn forecast_dataset thất bại (không fallback dataset rỗng)', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as any;
+    const { ctrl } = createCtrl(
+      jest.fn().mockReturnValue(from(Promise.reject(new Error('Kafka timeout')))),
+    );
+    await expect(
+      ctrl.getAIForecast('30', undefined, { user: { role: 'director' } }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('[Abnormal Values] từ chối branchId sai định dạng để chống phình key cache/single-flight', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const { ctrl } = createCtrl(jest.fn());
+    await expect(
+      ctrl.getAIForecast('30', 'BR-001;DROP:ALL', { user: { role: 'admin' } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
 });

@@ -1,9 +1,20 @@
 import os
 import re
+import asyncio
 import base64
 import httpx
 from fastapi import UploadFile
 from services.llm_service import apply_phonetic_stt_fixes
+
+# Giới hạn tối đa số lượng request phiên âm audio xử lý đồng thời (chống OOM khi upload dồn dập)
+_STT_SEMAPHORE: asyncio.Semaphore | None = None
+
+
+def _get_stt_semaphore() -> asyncio.Semaphore:
+    global _STT_SEMAPHORE
+    if _STT_SEMAPHORE is None:
+        _STT_SEMAPHORE = asyncio.Semaphore(4)
+    return _STT_SEMAPHORE
 
 # Các cụm từ ảo giác (hallucination) phổ biến của Whisper khi gặp khoảng lặng hoặc tạp âm ngắn
 WHISPER_HALLUCINATION_PHRASES = {
@@ -67,7 +78,11 @@ async def transcribe_audio(audio_file: UploadFile) -> str:
     Chuyển đổi âm thanh thành văn bản tiếng Việt.
     Chiến lược đa tầng: Groq Whisper Large V3 -> Fallback Google Gemini Audio -> Hậu xử lý STT.
     """
-    content = await audio_file.read()
+    # Giới hạn cứng dung lượng audio tối đa 25MB chống tấn công DoS cạn RAM
+    max_audio_bytes = 25 * 1024 * 1024
+    content = await audio_file.read(max_audio_bytes + 1)
+    if len(content) > max_audio_bytes:
+        raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
     # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về chuỗi rỗng an toàn
     if len(content) < 500:
         return ""
@@ -75,6 +90,12 @@ async def transcribe_audio(audio_file: UploadFile) -> str:
     filename = audio_file.filename or "audio.webm"
     content_type = audio_file.content_type or "audio/webm"
 
+    # Giới hạn tối đa 4 tác vụ phiên âm audio đồng thời (chống OOM do base64 Gemini)
+    async with _get_stt_semaphore():
+        return await _execute_transcribe_audio(content, filename, content_type)
+
+
+async def _execute_transcribe_audio(content: bytes, filename: str, content_type: str) -> str:
     # Bước 1: Ưu tiên Groq Whisper Large v3
     groq_key = os.getenv("GROQ_API_KEY") or os.getenv("EXPO_PUBLIC_GROQ_API_KEY")
     if groq_key:
@@ -204,6 +225,17 @@ async def transcribe_audio_multilingual(
 
     filename = audio_file.filename or "audio.webm"
     content_type = audio_file.content_type or "audio/webm"
+    # Giới hạn tối đa 4 tác vụ phiên âm audio đồng thời (chống OOM do base64 Gemini)
+    async with _get_stt_semaphore():
+        return await _execute_transcribe_audio_multilingual(content, filename, content_type, language)
+
+
+async def _execute_transcribe_audio_multilingual(
+    content: bytes,
+    filename: str,
+    content_type: str,
+    language: str | None = None,
+) -> dict:
     normalized_lang = (language or "").strip().lower()
     use_explicit_lang = bool(normalized_lang and normalized_lang != "auto")
 

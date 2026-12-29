@@ -211,5 +211,25 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
       await expect(controller.getRfqById('')).rejects.toThrow(BadRequestException);
       await expect(controller.getRfqById('   ')).rejects.toThrow(BadRequestException);
     });
+
+    it('TC-RFQ-ABNORM-04: Chặn IDOR 403 khi user chi nhánh BR-001 thao tác RFQ của chi nhánh BR-002', async () => {
+      const rfqId = '6af6f99bcaefa79c40a064c2';
+      (mockInventoryClient.send as jest.Mock).mockImplementation((pattern: string) => {
+        if (pattern === 'inventory.rfq.get_by_id') {
+          return of({ _id: rfqId, branchId: 'BR-002', status: 'SENT' });
+        }
+        return of({});
+      });
+      const branchReq = { user: { id: 'u1', role: 'head_branch', branchId: 'BR-001' } };
+
+      await expect(controller.getRfqById(rfqId, branchReq)).rejects.toThrow('không có quyền');
+      await expect(controller.sendRfq(rfqId, branchReq)).rejects.toThrow('không có quyền');
+      await expect(
+        controller.submitQuotation(rfqId, { items: [{ medicineId: 'm1', quotedPrice: 1000 }] } as any, branchReq),
+      ).rejects.toThrow('không có quyền');
+      await expect(
+        controller.awardRfq(rfqId, { quotationId: 'Q-1', supplierId: 'S-1' } as any, branchReq),
+      ).rejects.toThrow('không có quyền');
+    });
   });
 });

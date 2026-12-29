@@ -764,22 +764,21 @@ export class OrdersServiceService implements OnModuleInit {
    * Tra cứu thông tin cơ bản của đơn hàng theo orderCode (chỉ đọc, không gọi PayOS hay trừ kho)
    * Phục vụ xác minh chéo branchId khi liên kết phiên dịch quầy thuốc với đơn hàng POS.
    */
-  async getOrderSummaryByCode(orderCode: number) {
-    const code = Number(orderCode);
-    if (!Number.isFinite(code) || code <= 0) {
+  async getOrderSummaryByCode(orderCode: unknown) {
+    if (typeof orderCode !== 'number' || !Number.isSafeInteger(orderCode) || orderCode <= 0) {
       throw new RpcException({
         message: 'Mã đơn hàng không hợp lệ',
         statusCode: 400,
       });
     }
     const order = await this.orderModel
-      .findOne({ orderCode: code })
+      .findOne({ orderCode })
       .select('orderCode branchId paymentStatus createdAt')
       .lean()
       .exec();
     if (!order) {
       throw new RpcException({
-        message: `Không tìm thấy đơn hàng với mã: ${code}`,
+        message: `Không tìm thấy đơn hàng với mã: ${orderCode}`,
         statusCode: 404,
       });
     }

@@ -75,14 +75,19 @@ describe('ExpiryCronService (Cronjob Quét & Tự Động Khóa Lô Thuốc Hế
       expect(res.redLockedCount).toBe(3);
       expect(res.yellowAlertCount).toBe(4);
       expect(res.affectedBranchIds).toEqual(expect.arrayContaining(['CENTRAL_WH', 'BR-001', 'BR-002']));
+      // Xác minh dữ liệu cô lập theo từng chi nhánh (chống rò rỉ batchNo chéo chi nhánh)
+      expect(res.byBranch['BR-001'].sampleExpiredBatches).toEqual(['LOT-BR-EXP']);
+      expect(res.byBranch['BR-001'].sampleRedBatches).toEqual([]);
+      expect(res.byBranch['BR-002'].sampleRedBatches).toEqual(['LOT-BR-RED']);
+      expect(res.byBranch['CENTRAL_WH'].sampleExpiredBatches).toEqual(['LOT-EXP-01']);
       expect(centralModel.updateMany).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ status: 'ACTIVE', stock: { $gt: 0 } }),
+        expect.objectContaining({ status: 'ACTIVE', $or: [{ stock: { $gt: 0 } }, { openedStock: { $gt: 0 } }] }),
         { $set: { status: 'EXPIRED' } },
       );
       expect(centralModel.updateMany).toHaveBeenNthCalledWith(
         2,
-        expect.objectContaining({ status: 'ACTIVE', stock: { $gt: 0 } }),
+        expect.objectContaining({ status: 'ACTIVE', $or: [{ stock: { $gt: 0 } }, { openedStock: { $gt: 0 } }] }),
         { $set: { status: 'QUARANTINED' } },
       );
       expect(kafkaClient.emit).toHaveBeenCalledWith('notification.expiry_scan_alert', res);
@@ -190,6 +195,25 @@ describe('ExpiryCronService (Cronjob Quét & Tự Động Khóa Lô Thuốc Hế
       const scheduledCallback = cron.schedule.mock.calls[0][1];
       expect(() => scheduledCallback()).not.toThrow();
       await new Promise((r) => setImmediate(r));
+    });
+
+    it('TC-EXP-ABN-04: cron định kỳ trên production fail-closed khi thiếu Redis distributed lock', async () => {
+      const origEnv = process.env.NODE_ENV;
+      const origRedis = process.env.REDIS_HOST;
+      process.env.NODE_ENV = 'production';
+      delete process.env.REDIS_HOST;
+
+      const centralModel = createMockModel();
+      const branchModel = createMockModel();
+      const service = new ExpiryCronService(centralModel as any, branchModel as any);
+      const res = await service.runExpiryScan({ isScheduled: true });
+
+      expect(res.skipped).toBe(true);
+      expect(res.skipReason).toBe('DISTRIBUTED_LOCK_UNAVAILABLE');
+      expect(centralModel.updateMany).not.toHaveBeenCalled();
+
+      process.env.NODE_ENV = origEnv;
+      if (origRedis) process.env.REDIS_HOST = origRedis;
     });
   });
 });

@@ -10,6 +10,7 @@ import {
   UseGuards,
   Req,
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
@@ -121,8 +122,8 @@ export class RfqController implements OnModuleInit {
           }))
         : [],
       notes: body.notes,
-      createdBy: req.user?.id || req.user?._id || 'ADMIN',
-      createdByName: req.user?.name || req.user?.username || 'Quản lý thu mua',
+      createdBy: req.user?.sub || req.user?.id || req.user?._id || 'ADMIN',
+      createdByName: req.user?.fullName || req.user?.name || req.user?.username || 'Quản lý thu mua',
       branchId: req.user?.branchId || 'CENTRAL_WH',
     };
     return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.create', payload);
@@ -130,18 +131,62 @@ export class RfqController implements OnModuleInit {
 
   @Get()
   @ApiOperation({ summary: 'Lấy danh sách RFQ' })
-  async listRfqs(@Query('status') status?: string, @Query('branchId') branchId?: string) {
+  async listRfqs(
+    @Query('status') status?: string,
+    @Query('branchId') branchId?: string,
+    @Req() req?: any,
+  ) {
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isGlobal = !role || ['admin', 'director'].includes(role);
+    const effectiveBranchId = isGlobal ? branchId : req?.user?.branchId || branchId;
     return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.list', {
       status,
-      branchId,
+      branchId: effectiveBranchId,
     });
+  }
+
+  /**
+   * Kiểm tra quyền chi nhánh trên RFQ (chặn IDOR chéo chi nhánh qua tham số :id)
+   */
+  private assertBranchMatches(rfq: any, req?: any) {
+    const user = req?.user || {};
+    const role = String(user.role || '').toLowerCase();
+    const userBranch = String(user.branchId || '').trim();
+    const isGlobal = !role || ['admin', 'director'].includes(role);
+    const isCentralWh =
+      ['warehouse', 'warehouse_manager'].includes(role) &&
+      (!userBranch || userBranch === 'CENTRAL_WH');
+    if (isGlobal || isCentralWh) {
+      return;
+    }
+    if (!userBranch || (rfq?.branchId && String(rfq.branchId) !== userBranch)) {
+      throw new ForbiddenException('Bạn không có quyền truy cập hoặc thao tác RFQ của chi nhánh khác');
+    }
+  }
+
+  private async loadAndAuthorizeRfq(id: string, req?: any) {
+    const user = req?.user || {};
+    const role = String(user.role || '').toLowerCase();
+    const userBranch = String(user.branchId || '').trim();
+    const isGlobal = !role || ['admin', 'director'].includes(role);
+    const isCentralWh =
+      ['warehouse', 'warehouse_manager'].includes(role) &&
+      (!userBranch || userBranch === 'CENTRAL_WH');
+    if (isGlobal || isCentralWh) {
+      return null;
+    }
+    const rfq = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.get_by_id', id);
+    this.assertBranchMatches(rfq, req);
+    return rfq;
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Lấy chi tiết RFQ và ma trận so sánh bảng báo giá' })
-  async getRfqById(@Param('id') id: string) {
+  async getRfqById(@Param('id') id: string, @Req() req?: any) {
     assertValidObjectId(id, 'ID RFQ');
-    return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.get_by_id', id);
+    const rfq = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.get_by_id', id);
+    this.assertBranchMatches(rfq, req);
+    return rfq;
   }
 
   @Post(':id/send')
@@ -153,8 +198,9 @@ export class RfqController implements OnModuleInit {
     eventType: 'UPDATE',
     entityType: 'RequestForQuotation',
   })
-  async sendRfq(@Param('id') id: string) {
+  async sendRfq(@Param('id') id: string, @Req() req?: any) {
     assertValidObjectId(id, 'ID RFQ');
+    await this.loadAndAuthorizeRfq(id, req);
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.send', id);
     if (this.websocketGateway?.server) {
       this.websocketGateway.server.to('admin').emit('rfq_sent', { rfqId: id });
@@ -179,6 +225,7 @@ export class RfqController implements OnModuleInit {
     assertValidObjectId(id, 'ID RFQ');
     const userId = String(req?.user?.sub || req?.user?.id || req?.user?._id || 'staff');
     this.enforceQuoteRateLimit(userId);
+    await this.loadAndAuthorizeRfq(id, req);
     const sanitizedQuotation = pickWhitelistedRfqQuotation(quotationDto);
     const result = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.submit_quote', {
       id,
@@ -211,17 +258,24 @@ export class RfqController implements OnModuleInit {
     @Req() req: any,
   ) {
     assertValidObjectId(id, 'ID RFQ');
+    await this.loadAndAuthorizeRfq(id, req);
     const awardPayload = {
       quotationId: body.quotationId,
       supplierId: body.supplierId,
       reason: body.reason,
       adjustToMoq: body.adjustToMoq,
-      createdBy: req.user?.id || req.user?._id || 'ADMIN',
+      createdBy: req.user?.sub || req.user?.id || req.user?._id || 'ADMIN',
     };
-    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.award', {
-      id,
-      award: awardPayload,
-    });
+    // Tắt retry cho thao tác tạo PO không idempotent
+    const result = await sendKafkaMessage(
+      this.inventoryClient,
+      'inventory.rfq.award',
+      {
+        id,
+        award: awardPayload,
+      },
+      { retries: 0 },
+    );
 
     if (this.websocketGateway?.server) {
       this.websocketGateway.server.to('admin').emit('rfq_awarded', {

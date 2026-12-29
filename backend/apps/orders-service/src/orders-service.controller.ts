@@ -43,9 +43,9 @@ export class OrdersServiceController {
   }
 
   @MessagePattern('orders.get_by_code')
-  async getOrderSummaryByCode(@Payload() data: { orderCode: number }) {
+  async getOrderSummaryByCode(@Payload() data: { orderCode: unknown }) {
     try {
-      return await this.ordersServiceService.getOrderSummaryByCode(Number(data?.orderCode));
+      return await this.ordersServiceService.getOrderSummaryByCode(data?.orderCode);
     } catch (error) {
       if (error instanceof RpcException) throw error;
       throw new RpcException({

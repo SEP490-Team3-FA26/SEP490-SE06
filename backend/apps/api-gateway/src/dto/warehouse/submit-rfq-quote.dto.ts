@@ -40,12 +40,14 @@ export class RfqQuoteItemDto {
   @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(1_000_000_000)
   quotedPrice: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(1)
+  @Max(10_000_000)
   moq?: number;
 
   @IsOptional()
@@ -65,14 +67,14 @@ export class RfqQuoteItemDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @Min(0)
+  @Min(1)
   @Max(120)
   offeredShelfLifeMonths?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @Min(0)
+  @Min(1)
   @Max(120)
   committedShelfLifeMonths?: number;
 
@@ -80,6 +82,7 @@ export class RfqQuoteItemDto {
   @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(10_000_000)
   availableQuantity?: number;
 
   @IsOptional()
@@ -324,7 +327,6 @@ export function pickWhitelistedRfqQuotation(dto: SubmitRfqQuoteDto) {
     paymentTermsDays: dto?.paymentTermsDays !== undefined ? Number(dto.paymentTermsDays) : undefined,
     deliveryDays: dto?.deliveryDays !== undefined ? Number(dto.deliveryDays) : undefined,
     items,
-    totalAmount: dto?.totalAmount !== undefined ? Number(dto.totalAmount) : undefined,
     notes: dto?.notes,
   };
 }

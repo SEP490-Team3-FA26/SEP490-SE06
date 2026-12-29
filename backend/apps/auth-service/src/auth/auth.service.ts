@@ -63,7 +63,19 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   /**
-   * Xác thực mã OTP đã hash, chống brute-force tối đa 5 lần nhập sai rồi vô hiệu hóa token
+   * Escape HTML ngăn ngừa HTML/Phishing injection khi chèn tên người dùng vào email template
+   */
+  private escapeHtml(raw: string): string {
+    return String(raw || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /**
+   * Xác thực mã OTP đã hash & tiêu thụ nguyên tử (atomic) bằng findOneAndUpdate để chặn TOCTOU brute-force / replay
    */
   private async verifyAndConsumeOtp(
     email: string,
@@ -72,37 +84,88 @@ export class AuthService implements OnApplicationBootstrap {
     invalidMessage: string,
     expiredMessage: string,
   ): Promise<VerificationToken> {
-    const record = await this.tokenModel.findOne({
+    const query: any = this.tokenModel.findOne({
       userId: email,
       type,
       isUsed: false,
     });
+    const record: any =
+      query && typeof query.sort === 'function' ? await query.sort({ createdAt: -1 }) : await query;
 
     if (!record) {
       throw new UnauthorizedException(invalidMessage);
     }
 
-    if (new Date() > record.expiresAt) {
-      record.isUsed = true;
-      await record.save();
+    const now = new Date();
+    if (now > record.expiresAt) {
+      if (typeof this.tokenModel.updateOne === 'function' && record._id) {
+        await this.tokenModel.updateOne({ _id: record._id }, { $set: { isUsed: true } });
+      } else {
+        record.isUsed = true;
+        if (typeof record.save === 'function') await record.save();
+      }
       throw new UnauthorizedException(expiredMessage);
     }
 
     const candidateHash = this.hashOtp(email, type, rawOtp);
     if (!this.safeEqualHex(record.token, candidateHash)) {
-      const nextAttempts = (record.failedAttempts || 0) + 1;
-      record.failedAttempts = nextAttempts;
+      let nextAttempts = (record.failedAttempts || 0) + 1;
+      if (typeof this.tokenModel.findOneAndUpdate === 'function' && record._id) {
+        // Tăng failedAttempts nguyên tử ở tầng DB và khóa isUsed=true ngay khi chạm ngưỡng 5 lần
+        const updated: any = await this.tokenModel.findOneAndUpdate(
+          { _id: record._id, isUsed: false },
+          [
+            {
+              $set: {
+                failedAttempts: { $add: [{ $ifNull: ['$failedAttempts', 0] }, 1] },
+              },
+            },
+            {
+              $set: {
+                isUsed: { $gte: ['$failedAttempts', AuthService.MAX_OTP_FAILED_ATTEMPTS] },
+              },
+            },
+          ],
+          { new: true },
+        );
+        if (updated) {
+          nextAttempts = Number(updated.failedAttempts || nextAttempts);
+        }
+      } else {
+        record.failedAttempts = nextAttempts;
+        if (nextAttempts >= AuthService.MAX_OTP_FAILED_ATTEMPTS) {
+          record.isUsed = true;
+        }
+        if (typeof record.save === 'function') await record.save();
+      }
       if (nextAttempts >= AuthService.MAX_OTP_FAILED_ATTEMPTS) {
-        record.isUsed = true;
-        await record.save();
         throw new UnauthorizedException(
           'Bạn đã nhập sai mã OTP quá 5 lần. Mã đã bị vô hiệu hóa, vui lòng yêu cầu mã mới!',
         );
       }
-      await record.save();
       throw new UnauthorizedException(invalidMessage);
     }
 
+    // Tiêu thụ OTP nguyên tử 1 lần duy nhất (chặn replay song song)
+    if (typeof this.tokenModel.findOneAndUpdate === 'function' && record._id) {
+      const consumed: any = await this.tokenModel.findOneAndUpdate(
+        {
+          _id: record._id,
+          isUsed: false,
+          expiresAt: { $gt: now },
+          failedAttempts: { $lt: AuthService.MAX_OTP_FAILED_ATTEMPTS },
+        },
+        { $set: { isUsed: true } },
+        { new: true },
+      );
+      if (!consumed) {
+        throw new UnauthorizedException(invalidMessage);
+      }
+      return consumed;
+    }
+
+    record.isUsed = true;
+    if (typeof record.save === 'function') await record.save();
     return record;
   }
 
@@ -439,6 +502,20 @@ export class AuthService implements OnApplicationBootstrap {
       throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa!');
     }
 
+    // Bắt buộc đi qua bước xác thực 2FA nếu tài khoản Google đã bật bảo mật 2 lớp
+    if (userFromDb.isTwoFactorEnabled) {
+      await this.generateAndSendTwoFactorOtp(userFromDb._id.toString(), userFromDb.email);
+      const tempToken = this.jwtService.sign(
+        { sub: userFromDb._id.toString(), email: userFromDb.email, is2faPending: true },
+        { expiresIn: '5m' },
+      );
+      return {
+        is2faRequired: true,
+        tempToken,
+        message: 'Tài khoản đã bật 2FA. Vui lòng nhập mã OTP gửi về email!',
+      } as any;
+    }
+
     const payload = {
       sub: userFromDb._id.toString(),
       email: userFromDb.email,
@@ -665,15 +742,15 @@ export class AuthService implements OnApplicationBootstrap {
       });
     }
 
-    // Sinh mã OTP 6 chữ số an toàn bằng CSPRNG thay cho Math.random()
-    const otp = crypto.randomInt(100000, 1000000).toString();
+    // Sinh token kích hoạt mật khẩu nhân sự độ entropy cao (32 byte CSPRNG) thay vì OTP 6 số gắn trên URL
+    const resetSecretToken = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date();
     // Hạn dùng 24 giờ cho nhân sự mới kích hoạt
     expiresAt.setHours(expiresAt.getHours() + 24);
 
     await this.tokenModel.deleteMany({ userId: email, type: TokenType.PASSWORD_RESET });
     await this.tokenModel.create({
-      token: this.hashOtp(email, TokenType.PASSWORD_RESET, otp),
+      token: this.hashOtp(email, TokenType.PASSWORD_RESET, resetSecretToken),
       type: TokenType.PASSWORD_RESET,
       expiresAt,
       userId: email,
@@ -684,9 +761,10 @@ export class AuthService implements OnApplicationBootstrap {
     try {
       if (this.emailService.isEnabled) {
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-        const resetLink = `${frontendUrl}/reset-password?email=${encodeURIComponent(email)}&token=${otp}`;
+        const resetLink = `${frontendUrl}/reset-password?email=${encodeURIComponent(email)}&token=${encodeURIComponent(resetSecretToken)}`;
         const roleName = role === 'pharmacist' ? 'Dược sĩ' : role === 'branch' ? 'Quản lý cơ sở' : 'Nhân sự';
-        const branchLabel = branchId ? `Chi nhánh ${branchId}` : 'Hệ thống ABC Pharmacy';
+        const safeFullName = this.escapeHtml(fullName || 'Đồng nghiệp');
+        const safeBranchLabel = this.escapeHtml(branchId ? `Chi nhánh ${branchId}` : 'Hệ thống ABC Pharmacy');
 
         await this.emailService.sendEmail({
           to: email,
@@ -701,19 +779,12 @@ export class AuthService implements OnApplicationBootstrap {
                 <div style="padding: 36px 32px;">
                   <h2 style="color: #0f172a; font-size: 20px; font-weight: 700; margin-top: 0; margin-bottom: 16px; text-align: center;">Kích hoạt tài khoản nhân viên</h2>
                   <p style="color: #334155; font-size: 15px; line-height: 1.6; margin-bottom: 20px;">
-                    Xin chào <strong>${fullName || 'Đồng nghiệp'}</strong>,<br>
-                    Tài khoản nhân sự của bạn đã được quản lý khởi tạo thành công tại <strong>${branchLabel}</strong> với vai trò <strong>${roleName}</strong>.
+                    Xin chào <strong>${safeFullName}</strong>,<br>
+                    Tài khoản nhân sự của bạn đã được quản lý khởi tạo thành công tại <strong>${safeBranchLabel}</strong> với vai trò <strong>${roleName}</strong>.
                   </p>
                   <p style="color: #334155; font-size: 15px; line-height: 1.6; margin-bottom: 24px;">
-                    Để bắt đầu làm việc và bảo mật tài khoản, vui lòng thiết lập mật khẩu cá nhân của bạn bằng mã xác nhận dưới đây hoặc nhấp trực tiếp vào nút thiết lập:
+                    Để bắt đầu làm việc và bảo mật tài khoản, vui lòng nhấp trực tiếp vào nút bên dưới để thiết lập mật khẩu cá nhân (liên kết dùng 1 lần và có hiệu lực 24 giờ):
                   </p>
-                  <div style="text-align: center; margin-bottom: 28px;">
-                    <div style="display: inline-block; padding: 4px; border-radius: 12px; background: #e0f2fe;">
-                      <span style="display: block; letter-spacing: 8px; color: #1d4ed8; font-size: 36px; font-weight: 800; padding: 14px 28px; background-color: #ffffff; border-radius: 10px;">
-                        ${otp}
-                      </span>
-                    </div>
-                  </div>
                   <div style="text-align: center; margin-bottom: 28px;">
                     <a href="${resetLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 15px; padding: 12px 28px; border-radius: 8px;">
                       Thiết lập mật khẩu ngay

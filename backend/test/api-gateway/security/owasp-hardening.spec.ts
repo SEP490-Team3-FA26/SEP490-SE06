@@ -3,9 +3,11 @@ import {
   ConflictException,
   ForbiddenException,
   HttpException,
+  HttpStatus,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { createHmac } from 'crypto';
 import { of } from 'rxjs';
 import { SseService } from '../../../apps/api-gateway/src/modules/websocket/sse.service';
@@ -13,6 +15,10 @@ import { RfqPortalController } from '../../../apps/api-gateway/src/controllers/p
 import { EmailNewsletterController } from '../../../apps/api-gateway/src/controllers/public/email-newsletter.controller';
 import { TranslationService } from '../../../apps/api-gateway/src/modules/ai-clinical/translation.service';
 import { MedicineController } from '../../../apps/api-gateway/src/controllers/warehouse/inventory/medicine.controller';
+import { RfqController } from '../../../apps/api-gateway/src/controllers/warehouse/procurement/rfq.controller';
+import { ReportController } from '../../../apps/api-gateway/src/controllers/admin-director/report.controller';
+import { JwtAuthGuard } from '../../../apps/api-gateway/src/core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../../apps/api-gateway/src/core/guards/roles.guard';
 
 describe('OWASP API Security Hardening Suite', () => {
   const originalEnv = process.env;
@@ -23,36 +29,71 @@ describe('OWASP API Security Hardening Suite', () => {
   });
 
   describe('SSE Room Isolation & RFQ Magic-Link Protection', () => {
-    it('[Normal Values] admin nhận sự kiện room admin/staff/all; guest không nhận broadcast nội bộ', () => {
+    it('[Normal Values] cô lập chặt room: customer/guest không nhận broadcast nội bộ, admin không nhận warehouse, manager nhận branch-manager-{id}', () => {
       const sse = new SseService();
       const guestEvents: any[] = [];
+      const customerEvents: any[] = [];
       const adminEvents: any[] = [];
+      const branchMgrEvents: any[] = [];
+      const pharmacistEvents: any[] = [];
+
       const guestSub = sse
         .registerClient({ userId: 'anonymous', email: 'anon', role: 'guest' })
         .subscribe((e) => guestEvents.push(e));
+      const customerSub = sse
+        .registerClient({ userId: 'c1', email: 'cust@test', role: 'customer' })
+        .subscribe((e) => customerEvents.push(e));
       const adminSub = sse
         .registerClient({ userId: 'a1', email: 'admin@test', role: 'admin' })
         .subscribe((e) => adminEvents.push(e));
+      const mgrSub = sse
+        .registerClient({ userId: 'm1', email: 'mgr@test', role: 'branch', branchId: 'BR-001' })
+        .subscribe((e) => branchMgrEvents.push(e));
+      const pharmSub = sse
+        .registerClient({ userId: 'p1', email: 'p@test', role: 'pharmacist', branchId: 'BR-001' })
+        .subscribe((e) => pharmacistEvents.push(e));
 
       sse.emit('global_notice', { ok: true });
       sse.emitTo('staff', 'staff_notice', { ok: true });
       sse.emitTo('admin', 'rfq_quote_submitted', { source: 'portal' });
+      sse.emitTo('warehouse', 'new_pr_notification', { pr: 'PR-1' });
+      sse.emitTo('branch-manager-BR-001', 'fire_alarm', { temp: 60 });
+
       guestSub.unsubscribe();
+      customerSub.unsubscribe();
       adminSub.unsubscribe();
+      mgrSub.unsubscribe();
+      pharmSub.unsubscribe();
 
       expect(guestEvents).toHaveLength(0);
-      expect(adminEvents).toHaveLength(3);
+      expect(customerEvents).toHaveLength(0);
+      expect(adminEvents).toHaveLength(3); // all, staff, admin (KHÔNG có warehouse!)
+      expect(branchMgrEvents.some((e) => e.type === 'fire_alarm')).toBe(true);
+      expect(pharmacistEvents.some((e) => e.type === 'fire_alarm')).toBe(false);
+    });
+
+    it('[Abnormal Values] gắn đầy đủ JwtAuthGuard & RolesGuard trên các endpoint nhạy cảm (RfqController, ReportController, expiry-scan)', () => {
+      const rfqGuards = Reflect.getMetadata(GUARDS_METADATA, RfqController) || [];
+      const reportGuards = Reflect.getMetadata(GUARDS_METADATA, ReportController) || [];
+      const scanGuards = Reflect.getMetadata(
+        GUARDS_METADATA,
+        MedicineController.prototype.triggerExpiryScan,
+      ) || [];
+      expect(rfqGuards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      expect(reportGuards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
+      expect(scanGuards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
     });
 
     it('[Abnormal Values] rfq-portal không được phát magic-link token ra Socket.IO/SSE và lọc sạch trường mass assignment', async () => {
       const emitted: any[] = [];
+      const globalEmit = jest.fn();
       const sendMock = jest.fn().mockReturnValue(of({ success: true }));
       const toMock = jest.fn().mockReturnValue({
         emit: jest.fn((event, payload) => emitted.push({ event, payload })),
       });
       const ctrl = new RfqPortalController(
         { send: sendMock } as any,
-        { server: { to: toMock, emit: jest.fn() } } as any,
+        { server: { to: toMock, emit: globalEmit } } as any,
       );
 
       const validToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -71,6 +112,7 @@ describe('OWASP API Security Hardening Suite', () => {
       expect(sentPayload.quotation.supplierId).toBeUndefined();
       expect(sentPayload.quotation.submittedViaToken).toBeUndefined();
       expect(sentPayload.quotation.isSelected).toBeUndefined();
+      expect(globalEmit).not.toHaveBeenCalled();
       expect(toMock).toHaveBeenCalledWith('admin');
       expect(toMock).toHaveBeenCalledWith('warehouse');
       expect(emitted).toHaveLength(2);
@@ -97,13 +139,18 @@ describe('OWASP API Security Hardening Suite', () => {
           { ip: '10.0.0.3' },
         );
       }
-      await expect(
-        ctrl.submitQuoteByToken(
+      let rateErr: any;
+      try {
+        await ctrl.submitQuoteByToken(
           validToken,
           { items: [{ medicineId: 'm1', quotedPrice: 10000 }] },
           { ip: '10.0.0.3' },
-        ),
-      ).rejects.toBeInstanceOf(HttpException);
+        );
+      } catch (err) {
+        rateErr = err;
+      }
+      expect(rateErr).toBeInstanceOf(HttpException);
+      expect(rateErr.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
     });
   });
 
@@ -182,6 +229,67 @@ describe('OWASP API Security Hardening Suite', () => {
       );
     });
 
+    it('[Abnormal Values] từ chối webhook thiếu rawBody, thiếu tiền tố v1, hoặc timestamp tương lai +301s', async () => {
+      process.env = { ...originalEnv, RESEND_WEBHOOK_SECRET: `whsec_${rawSecret}` };
+      const ctrl = new EmailNewsletterController({ emit: jest.fn() } as any);
+      const body = { type: 'email.bounced' };
+      const rawBodyBuf = Buffer.from(JSON.stringify(body), 'utf8');
+      const nowTs = String(Math.floor(Date.now() / 1000));
+      const futureTs = String(Math.floor(Date.now() / 1000) + 301);
+
+      // Thiếu rawBody (không fallback JSON.stringify)
+      await expect(
+        ctrl.resendWebhook(body, {
+          headers: {
+            'svix-id': 'msg_noraw',
+            'svix-timestamp': nowTs,
+            'svix-signature': `v1,${sign('msg_noraw', nowTs, JSON.stringify(body))}`,
+          },
+        }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      // Sai tiền tố v1,
+      await expect(
+        ctrl.resendWebhook(body, {
+          rawBody: rawBodyBuf,
+          headers: {
+            'svix-id': 'msg_nov1',
+            'svix-timestamp': nowTs,
+            'svix-signature': sign('msg_nov1', nowTs, rawBodyBuf.toString('utf8')),
+          },
+        }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      // Timestamp tương lai quá 5 phút
+      await expect(
+        ctrl.resendWebhook(body, {
+          rawBody: rawBodyBuf,
+          headers: {
+            'svix-id': 'msg_future',
+            'svix-timestamp': futureTs,
+            'svix-signature': `v1,${sign('msg_future', futureTs, rawBodyBuf.toString('utf8'))}`,
+          },
+        }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('[Normal Values] chấp nhận Buffer rawBody chuẩn từ Express middleware', async () => {
+      process.env = { ...originalEnv, RESEND_WEBHOOK_SECRET: `whsec_${rawSecret}` };
+      const emitMock = jest.fn();
+      const ctrl = new EmailNewsletterController({ emit: emitMock } as any);
+      const body = { type: 'email.delivered', data: { email_id: 'buf-1' } };
+      const rawBodyStr = JSON.stringify(body);
+      const rawBodyBuf = Buffer.from(rawBodyStr, 'utf8');
+      const id = 'msg_buf_ok';
+      const ts = String(Math.floor(Date.now() / 1000));
+      const res = await ctrl.resendWebhook(body, {
+        rawBody: rawBodyBuf,
+        headers: { 'svix-id': id, 'svix-timestamp': ts, 'svix-signature': `v1,${sign(id, ts, rawBodyStr)}` },
+      });
+      expect(res).toEqual({ received: true });
+      expect(emitMock).toHaveBeenCalledTimes(1);
+    });
+
     it('[Boundary Values] dedup svix-id chống xử lý trùng webhook trong cửa sổ hiệu lực', async () => {
       process.env = { ...originalEnv, RESEND_WEBHOOK_SECRET: `whsec_${rawSecret}` };
       const emitMock = jest.fn();
@@ -206,10 +314,37 @@ describe('OWASP API Security Hardening Suite', () => {
   });
 
   describe('TranslationService Branch Isolation & Atomic linkOrder', () => {
+    it('[Abnormal Values] fail-closed 503 khi thiếu ORDER_SERVICE và chặn oracle (check session trước orders.get_by_code)', async () => {
+      const noOrderClientSvc = new TranslationService(
+        { findOne: jest.fn(), findOneAndUpdate: jest.fn() } as any,
+        {} as any,
+      );
+      await expect(
+        noOrderClientSvc.linkOrder('TR-001', 10001, { role: 'pharmacist', branchId: 'BR-001' }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+      const orderSend = jest.fn();
+      const svcWithMissingSession = new TranslationService(
+        {
+          findOne: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }) }),
+          findOneAndUpdate: jest.fn(),
+        } as any,
+        {} as any,
+        undefined,
+        { send: orderSend } as any,
+      );
+      await expect(
+        svcWithMissingSession.linkOrder('TR-MISSING', 10001, { role: 'pharmacist', branchId: 'BR-001' }),
+      ).rejects.toThrow('Không tìm thấy phiên dịch');
+      expect(orderSend).not.toHaveBeenCalled();
+    });
+
     it('[Abnormal Values] ném ForbiddenException khi user không phải admin nhưng thiếu branchId (cấm fallback BR-001)', async () => {
       const service = new TranslationService(
         { findOne: jest.fn(), findOneAndUpdate: jest.fn() } as any,
         {} as any,
+        undefined,
+        { send: jest.fn() } as any,
       );
       await expect(
         service.createSession({ customerLanguage: 'en' } as any, { role: 'pharmacist' }),
@@ -219,67 +354,87 @@ describe('OWASP API Security Hardening Suite', () => {
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
-    it('[Abnormal Values] chặn ghi đè phiên dịch đã liên kết với đơn hàng khác bằng findOneAndUpdate nguyên tử', async () => {
+    it('[Abnormal Values] chặn ghi đè phiên dịch đã liên kết với đơn hàng khác', async () => {
       const existingDoc = {
         sessionId: 'TR-001',
         branchId: 'BR-001',
         orderCode: 10001,
         status: 'LINKED_TO_ORDER',
       };
+      const orderSend = jest.fn();
       const service = new TranslationService(
         {
-          findOneAndUpdate: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+          findOneAndUpdate: jest.fn(),
           findOne: jest.fn().mockReturnValue({
             lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(existingDoc) }),
           }),
         } as any,
         {} as any,
+        undefined,
+        { send: orderSend } as any,
       );
 
       await expect(
         service.linkOrder('TR-001', 99999, { role: 'pharmacist', branchId: 'BR-001' }),
       ).rejects.toBeInstanceOf(ConflictException);
+      expect(orderSend).not.toHaveBeenCalled();
     });
 
-    it('[Abnormal Values] chặn liên kết đơn hàng thuộc chi nhánh khác (IDOR)', async () => {
+    it('[Abnormal Values] chặn liên kết đơn hàng thuộc chi nhánh khác hoặc thiếu branchId (null -> 403)', async () => {
       const findOneAndUpdate = jest.fn();
-      const orderClient = {
+      const sessionMock = {
+        findOne: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue({ sessionId: 'TR-001', branchId: 'BR-001', status: 'ACTIVE' }),
+          }),
+        }),
+        findOneAndUpdate,
+      };
+      const orderClientOther = {
         send: jest.fn().mockReturnValue(of({ orderCode: 55555, branchId: 'BR-999' })),
       };
-      const service = new TranslationService(
-        { findOneAndUpdate } as any,
-        {} as any,
-        undefined,
-        orderClient as any,
-      );
-
+      const svcOther = new TranslationService(sessionMock as any, {} as any, undefined, orderClientOther as any);
       await expect(
-        service.linkOrder('TR-001', 55555, { role: 'pharmacist', branchId: 'BR-001' }),
+        svcOther.linkOrder('TR-001', 55555, { role: 'pharmacist', branchId: 'BR-001' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(findOneAndUpdate).not.toHaveBeenCalled();
+
+      const orderClientNull = {
+        send: jest.fn().mockReturnValue(of({ orderCode: 55556, branchId: null })),
+      };
+      const svcNull = new TranslationService(sessionMock as any, {} as any, undefined, orderClientNull as any);
+      await expect(
+        svcNull.linkOrder('TR-001', 55556, { role: 'pharmacist', branchId: 'BR-001' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('[Normal Values] liên kết đơn hàng nguyên tử thành công khi đúng chi nhánh', async () => {
-      const updatedDoc = {
-        sessionId: 'TR-002',
-        branchId: 'BR-001',
-        orderCode: 20002,
-        status: 'LINKED_TO_ORDER',
-        toObject: () => ({
+      const findOneAndUpdate = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
           sessionId: 'TR-002',
           branchId: 'BR-001',
           orderCode: 20002,
           status: 'LINKED_TO_ORDER',
+          toObject: () => ({
+            sessionId: 'TR-002',
+            branchId: 'BR-001',
+            orderCode: 20002,
+            status: 'LINKED_TO_ORDER',
+          }),
         }),
-      };
+      });
       const orderClient = {
         send: jest.fn().mockReturnValue(of({ orderCode: 20002, branchId: 'BR-001' })),
       };
       const service = new TranslationService(
         {
-          findOneAndUpdate: jest
-            .fn()
-            .mockReturnValue({ exec: jest.fn().mockResolvedValue(updatedDoc) }),
+          findOne: jest.fn().mockReturnValue({
+            lean: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue({ sessionId: 'TR-002', branchId: 'BR-001', status: 'ACTIVE' }),
+            }),
+          }),
+          findOneAndUpdate,
         } as any,
         {} as any,
         undefined,
@@ -292,11 +447,20 @@ describe('OWASP API Security Hardening Suite', () => {
       });
       expect(res.success).toBe(true);
       expect(res.data.orderCode).toBe(20002);
+      expect(findOneAndUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'TR-002',
+          branchId: 'BR-001',
+          $or: expect.any(Array),
+        }),
+        { $set: { orderCode: 20002, status: 'LINKED_TO_ORDER' } },
+        { new: true },
+      );
     });
   });
 
   describe('MedicineController.triggerExpiryScan Branch Scope & Rate Limit', () => {
-    it('[Abnormal Values] chặn quét vượt chi nhánh (403) và giới hạn tối đa 3 lần/phút (429)', async () => {
+    it('[Abnormal Values] chặn quét vượt chi nhánh (403) và giới hạn đúng mã 429 khi vượt 3 lần/phút', async () => {
       const sendMock = jest.fn().mockReturnValue(of({ expiredCount: 0 }));
       const ctrl = new MedicineController(
         { send: sendMock, emit: jest.fn() } as any,
@@ -314,7 +478,14 @@ describe('OWASP API Security Hardening Suite', () => {
       await ctrl.triggerExpiryScan({}, reqAdmin);
       await ctrl.triggerExpiryScan({}, reqAdmin);
       await ctrl.triggerExpiryScan({}, reqAdmin);
-      await expect(ctrl.triggerExpiryScan({}, reqAdmin)).rejects.toBeInstanceOf(HttpException);
+      let err429: any;
+      try {
+        await ctrl.triggerExpiryScan({}, reqAdmin);
+      } catch (err) {
+        err429 = err;
+      }
+      expect(err429).toBeInstanceOf(HttpException);
+      expect(err429.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
     });
   });
 });

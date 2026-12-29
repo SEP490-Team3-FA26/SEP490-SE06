@@ -10,8 +10,8 @@ export class RunExpiryScanDto {
 
   @IsOptional()
   @IsString({ message: 'branchId phải là chuỗi hợp lệ' })
-  @Matches(/^[A-Za-z0-9_-]{2,40}$/, {
-    message: 'branchId chỉ chấp nhận ký tự chữ, số, gạch nối hoặc gạch dưới (2-40 ký tự)',
+  @Matches(/^(?![Aa][Ll][Ll]$)[A-Za-z0-9_-]{2,40}$/, {
+    message: 'branchId chỉ chấp nhận mã chi nhánh hợp lệ (2-40 ký tự, không nhận giá trị "all")',
   })
   branchId?: string;
 }

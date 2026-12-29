@@ -48,15 +48,12 @@ export class SseService {
       "marketing",
     ]);
 
-    if (role && role !== "guest") {
-      userRooms.add("all");
-    }
     if (staffRoles.has(role)) {
+      userRooms.add("all");
       userRooms.add("staff");
     }
     if (role === "admin" || role === "head_branch" || role === "director") {
       userRooms.add("admin");
-      userRooms.add("warehouse");
     }
     if (
       role === "warehouse" ||

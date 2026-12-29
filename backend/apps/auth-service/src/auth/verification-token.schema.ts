@@ -29,3 +29,6 @@ export class VerificationToken extends Document {
 }
 
 export const VerificationTokenSchema = SchemaFactory.createForClass(VerificationToken);
+// TTL index tự dọn token hết hạn và composite index tối ưu tra cứu OTP mới nhất
+VerificationTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+VerificationTokenSchema.index({ userId: 1, type: 1, isUsed: 1, createdAt: -1 });

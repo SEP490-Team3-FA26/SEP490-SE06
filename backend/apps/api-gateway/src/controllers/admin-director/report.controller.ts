@@ -92,7 +92,14 @@ export class ReportController implements OnModuleInit {
     const user = req?.user || {};
     const role = String(user.role || "").toLowerCase();
     const userBranchId = String(user.branchId || "").trim();
-    const cleanedRequested = requestedBranchId?.trim() || undefined;
+    const rawRequested = requestedBranchId?.trim() || "";
+    if (rawRequested && !/^[A-Za-z0-9_-]{2,40}$/.test(rawRequested)) {
+      throw new BadRequestException(
+        "branchId chỉ chấp nhận ký tự chữ, số, gạch nối hoặc gạch dưới (2-40 ký tự)",
+      );
+    }
+    const cleanedRequested =
+      rawRequested && rawRequested.toLowerCase() !== "all" ? rawRequested : undefined;
     const isGlobal = ["admin", "head_branch", "director"].includes(role);
     const isCentralWarehouse =
       ["warehouse", "warehouse_manager"].includes(role) &&
@@ -180,6 +187,11 @@ export class ReportController implements OnModuleInit {
         this.inFlightKafkaRequests.delete(cacheKey);
       });
 
+    // Giới hạn trần bộ nhớ Map single-flight tránh phình RAM
+    if (this.inFlightKafkaRequests.size >= 200) {
+      const oldestKey = this.inFlightKafkaRequests.keys().next().value;
+      if (oldestKey) this.inFlightKafkaRequests.delete(oldestKey);
+    }
     this.inFlightKafkaRequests.set(cacheKey, requestPromise);
     return requestPromise;
   }
@@ -745,25 +757,29 @@ export class ReportController implements OnModuleInit {
     const days = this.parseForecastPeriodDays(periodDays);
     const internalToken = this.getInternalServiceToken();
 
+    // Cache Redis 5 phút + Single-Flight để tránh storm nhiều request đồng thời
+    // Fail-closed (503) khi Kafka lỗi để tuyệt đối không gửi dataset rỗng kích hoạt fallback chéo chi nhánh
+    const forecastCacheKey = `forecast:dataset:${targetBranchId || "all"}:${days}`;
+    let rawDataset: any[] = [];
     try {
-      // Cache Redis 5 phút + Single-Flight để tránh storm nhiều request inventory.reports.forecast_dataset đồng thời
-      const forecastCacheKey = `forecast:dataset:${targetBranchId || "all"}:${days}`;
-      let rawDataset: any = [];
-      try {
-        const fetchedDataset = await this.getCachedOrSingleFlightKafka<any[]>(
-          forecastCacheKey,
-          300000,
-          "inventory.reports.forecast_dataset",
-          {
-            periodDays: days,
-            branchId: targetBranchId,
-          },
-        );
-        rawDataset = Array.isArray(fetchedDataset) ? fetchedDataset : [];
-      } catch (kafkaErr) {
-        console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
-      }
+      const fetchedDataset = await this.getCachedOrSingleFlightKafka<any[]>(
+        forecastCacheKey,
+        300000,
+        "inventory.reports.forecast_dataset",
+        {
+          periodDays: days,
+          branchId: targetBranchId,
+        },
+      );
+      rawDataset = Array.isArray(fetchedDataset) ? fetchedDataset : [];
+    } catch (kafkaErr) {
+      console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
+      throw new ServiceUnavailableException(
+        "Không thể truy vấn dữ liệu tồn kho để dự báo AI lúc này. Vui lòng thử lại sau.",
+      );
+    }
 
+    try {
       const baseUrl = this.getAiServiceBaseUrl();
       let aiUrl = `${baseUrl}/api/ai/forecast`;
       try {
@@ -774,7 +790,11 @@ export class ReportController implements OnModuleInit {
             "X-Internal-Token": internalToken,
           },
           signal: AbortSignal.timeout(4000),
-          body: JSON.stringify({ dataset: rawDataset || [], periodDays: days }),
+          body: JSON.stringify({
+            dataset: rawDataset,
+            periodDays: days,
+            branchId: targetBranchId,
+          }),
         });
 
         if (response.ok) {

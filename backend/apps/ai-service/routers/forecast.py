@@ -3,7 +3,7 @@ import os
 import json
 import threading
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 from services.forecaster import TorchGPUForecaster, ForecastResult
 
@@ -12,10 +12,10 @@ def verify_internal_forecast_token(
     x_internal_token: str | None = Header(None, alias="X-Internal-Token"),
 ) -> None:
     """Xác thực X-Internal-Token để chặn truy cập trực tiếp trái phép vào API AI Forecast/Train (fail-closed)."""
-    expected_token = os.getenv("INTERNAL_SERVICE_TOKEN")
+    expected_token = (os.getenv("INTERNAL_SERVICE_TOKEN") or "").strip()
     if not expected_token:
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Server misconfigured: missing INTERNAL_SERVICE_TOKEN",
         )
     if not x_internal_token or not hmac.compare_digest(x_internal_token, expected_token):
@@ -143,9 +143,9 @@ def trigger_gpu_training(config: TrainConfig = TrainConfig(), background_tasks: 
     }
 
 class ForecastBatchRequest(BaseModel):
-    dataset: Optional[List[dict]] = None
-    periodDays: Optional[int] = 30
-    branchId: Optional[str] = None
+    dataset: Optional[List[dict]] = Field(default=None, max_length=5000)
+    periodDays: Optional[int] = Field(default=30, ge=1, le=365)
+    branchId: Optional[str] = Field(default=None, max_length=64)
 
 @router.post("")
 @router.post("/")
@@ -159,48 +159,17 @@ def batch_forecast_demand(req: ForecastBatchRequest):
     period_days = req.periodDays if req.periodDays and req.periodDays > 0 else 30
     raw_dataset = req.dataset or []
 
-    # Nếu không có dataset từ Gateway, thử lấy từ MongoDB thực tế
+    # Tuân thủ Zero Mock Data & cô lập chi nhánh: không tự ý quét MongoDB toàn chuỗi hay bịa averageDailySales=0.5
     if not raw_dataset:
-        try:
-            from services.db_service import get_mongo_db
-            mongo_db = get_mongo_db()
-            meds = []
-            if mongo_db is not None:
-                # Tự động nạp danh mục thuốc đang hoạt động từ collection medicines (giới hạn trần 2500 bản ghi)
-                meds = list(
-                    mongo_db["medicines"]
-                    .find(
-                        {"status": {"$ne": "INACTIVE"}},
-                        {
-                            "_id": 1,
-                            "name": 1,
-                            "category": 1,
-                            "unit": 1,
-                            "stock": 1,
-                            "price": 1,
-                            "reorderPoint": 1,
-                            "safetyStock": 1,
-                        },
-                    )
-                    .limit(2500)
-                )
-            raw_dataset = [
-                {
-                    "medicineId": str(m.get("_id")),
-                    "name": m.get("name", "Dược phẩm"),
-                    "category": m.get("category", "Dược phẩm"),
-                    "unit": m.get("unit", "Hộp"),
-                    "currentStock": float(m.get("stock", 0)),
-                    "price": float(m.get("price", 0)),
-                    "reorderPoint": float(m.get("reorderPoint", 30)),
-                    "safetyStock": float(m.get("safetyStock", 20)),
-                    "expectedIncoming": 0,
-                    "averageDailySales": 0.5
-                }
-                for m in meds
-            ]
-        except Exception as e:
-            print(f"[WARN] Không thể nạp tự động thuốc từ DB: {e}")
+        return {
+            "success": True,
+            "periodDays": period_days,
+            "summary": "Chưa có dữ liệu tồn kho đầu vào cho chi nhánh được yêu cầu.",
+            "totalMedicines": 0,
+            "urgentCount": 0,
+            "shortageCount": 0,
+            "recommendations": [],
+        }
 
     recommendations = []
     urgent_count = 0
@@ -324,7 +293,6 @@ def batch_forecast_demand(req: ForecastBatchRequest):
         "urgentCount": urgent_count,
         "shortageCount": shortage_count,
         "recommendations": recommendations,
-        "enriched_dataset": recommendations
     }
 
 @router.post("/predict")
