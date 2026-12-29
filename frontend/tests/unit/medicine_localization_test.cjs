@@ -82,6 +82,9 @@ assert.strictEqual(loc.translateDosageForm('Viên nén bao phim', 'en'), 'Film-c
 assert.strictEqual(loc.translateDosageForm('Viên nén phân tán', 'en'), 'Dispersible tablet');
 assert.strictEqual(loc.translateDosageForm('Bột pha hỗn dịch uống', 'en'), 'Powder for oral suspension');
 assert.strictEqual(loc.translateDosageForm('Viên đặt âm đạo', 'en'), 'Vaginal suppository');
+assert.strictEqual(loc.translateDosageForm('Dạng bột', 'en'), 'Powder');
+assert.strictEqual(loc.translateDosageForm('Dung dịch súc họng súc miệng', 'en'), 'Gargle & mouthwash solution');
+assert.strictEqual(loc.translateDosageForm('Dung dịch nhỏ', 'en'), 'Oral drops');
 assert.strictEqual(loc.translateUnit('Hộp', 'en'), 'Box');
 assert.strictEqual(loc.translateUnit('Vỉ', 'en'), 'Blister');
 assert.strictEqual(loc.translateUnit('Viên', 'en'), 'Tablet');
@@ -101,6 +104,10 @@ assert.strictEqual(loc.translatePackagingSpec('Hộp 50 chiếc', 'en'), 'Box of
 assert.strictEqual(loc.translatePackagingSpec('Hộp 20 viên nang mềm', 'en'), 'Box of 20 soft capsules');
 assert.strictEqual(loc.translatePackagingSpec('Chai 100ml', 'en'), 'Bottle 100ml');
 assert.strictEqual(loc.translatePackagingSpec('Hộp x 11ml', 'en'), 'Box 11ml');
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 2 Vỉ x 10 Ống X 5ml', 'en'),
+  'Box of 2 blisters x 10 ampoules x 5ml',
+);
 assert.strictEqual(loc.translateUnitOrPackaging('Hộp', 'en'), 'Box');
 assert.strictEqual(loc.translateUnitOrPackaging('Hộp 15 vỉ', 'en'), 'Box of 15 blisters');
 assert.strictEqual(loc.translateUnitOrPackaging('Tuýp 10 viên', 'en'), 'Tube of 10 tablets');
@@ -113,6 +120,9 @@ assert.strictEqual(loc.translateCategory('Thuốc tiêu hóa', 'en'), 'Digestive
 assert.strictEqual(loc.translateCategory('Thuốc giảm đau hạ sốt', 'en'), 'Pain & fever relief');
 assert.strictEqual(loc.translateCategory('Thuốc dạ dày, tiêu hóa', 'en'), 'Stomach & digestive care');
 assert.strictEqual(loc.translateCategory('Thuốc bổ sung vitamin và khoáng chất', 'en'), 'Vitamins & minerals');
+assert.strictEqual(loc.translateCategory('Thuốc trị tiêu chảy', 'en'), 'Diarrhea relief');
+assert.strictEqual(loc.translateCategory('Thuốc sát khuẩn', 'en'), 'Antiseptics');
+assert.strictEqual(loc.translateCategory('Viên ngậm trị ho, viêm họng', 'en'), 'Cough & sore throat lozenges');
 console.log('PASS [Normal] Bản EN đã APPROVED và bảng ánh xạ chung hoạt động chính xác.');
 
 // =========================================================================

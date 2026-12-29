@@ -4,6 +4,7 @@
  * [Normal Values], [Boundary Values], [Abnormal Values].
  */
 import { MedicineMapper } from '../../../apps/inventory-service/src/medicine/medicine.mapper';
+import { MedicineService } from '../../../apps/inventory-service/src/medicine/medicine.service';
 
 describe('MedicineMapper - translation_en (optional & approval-gated)', () => {
   const baseMed = {
@@ -96,5 +97,56 @@ describe('MedicineMapper - translation_en (optional & approval-gated)', () => {
       translation_en: null,
     });
     expect(dtoNull.translation_en).toBeUndefined();
+  });
+
+  it('[Abnormal Values] getMedicineById không rò rỉ translation_en khi DRAFT hoặc REJECTED và vẫn trả APPROVED', async () => {
+    const makeService = (docData: any) => {
+      const medModel = {
+        findById: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            _id: { toString: () => docData._id },
+            ...docData,
+            toObject: () => ({ ...docData }),
+          }),
+        }),
+      };
+      const batchModel = {
+        find: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      };
+      const svc = Object.create(MedicineService.prototype);
+      svc.medicineModel = medModel;
+      svc.batchModel = batchModel;
+      svc.logger = { debug: jest.fn(), warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+      return svc;
+    };
+
+    const svcDraft = makeService({
+      ...baseMed,
+      translation_en: { name: 'Should Hide', status: 'DRAFT' },
+    });
+    const detailDraft = await svcDraft.getMedicineById(baseMed._id);
+    expect(detailDraft.name).toBe('Panadol Extra Đỏ');
+    expect(detailDraft.translation_en).toBeUndefined();
+
+    const svcRejected = makeService({
+      ...baseMed,
+      translation_en: { name: 'Should Hide Too', status: 'REJECTED' },
+    });
+    const detailRejected = await svcRejected.getMedicineById(baseMed._id);
+    expect(detailRejected.translation_en).toBeUndefined();
+
+    const svcApproved = makeService({
+      ...baseMed,
+      translation_en: {
+        name: 'Panadol Extra Red',
+        status: 'APPROVED',
+        reviewedBy: 'pharmacist-01',
+      },
+    });
+    const detailApproved = await svcApproved.getMedicineById(baseMed._id);
+    expect(detailApproved.translation_en?.status).toBe('APPROVED');
+    expect(detailApproved.translation_en?.name).toBe('Panadol Extra Red');
   });
 });

@@ -1,0 +1,267 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-29T04:40:00.000Z",
+  "sourceDatabase": "WDP201.medicines (read-only snapshot)",
+  "statusSummary": {
+    "total": 10,
+    "draft": 10,
+    "approved": 0,
+    "rejected": 0
+  },
+  "reviewInstructions": [
+    "Đây là bản nháp dịch tiếng Anh dựa 100% trên dữ liệu gốc tiếng Việt đang lưu trong DB (chỉ đọc).",
+    "Các trường thiếu dữ liệu gốc (như chong_chi_dinh hoặc canh_bao) được để chuỗi rỗng '' và ghi rõ trong missingSourceFields / notes — không tự thêm nội dung y khoa.",
+    "Dược sĩ duyệt từng mục: kiểm tra nội dung, chỉnh sửa nếu cần, đổi translation_en.status từ 'DRAFT' sang 'APPROVED' (hoặc 'REJECTED'), điền reviewedBy và reviewedAt (ISO-8601).",
+    "Chạy script backend/scripts/import-medicine-translations.js: mặc định dry-run, chỉ ghi trường translation_en, và chỉ nạp các mục có status === 'APPROVED' kèm reviewedBy."
+  ],
+  "items": [
+    {
+      "_id": "6a21fb415c7da3137a16c8a6",
+      "sku": "MED-16C8A6",
+      "registration_number": "893100313923",
+      "originalNameVi": "Viên nén bao phim Telfast BD 60mg Sanofi giảm hiệu quả triệu chứng dị ứng (3 vỉ x 10 viên)",
+      "category": "Thuốc dị ứng",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có trường chong_chi_dinh và canh_bao riêng (cũng không có 'Trường hợp không dùng' trong thong_tin_chi_tiet), nên để trống để dược sĩ bổ sung khi duyệt.",
+      "translation_en": {
+        "name": "Telfast BD 60mg Film-Coated Tablets (3 blisters x 10 tablets)",
+        "active_ingredient": "Each tablet contains: Fexofenadine hydrochloride 60 mg",
+        "cong_dung": "Indications:\n- Seasonal allergic rhinitis in adults and children aged 12 years and older.\n- Chronic idiopathic urticaria: relief of uncomplicated skin manifestations in adults and children aged 12 years and older, significantly reducing itching and the number of hives.\n\nPharmacodynamics:\nFexofenadine is a second-generation selective peripheral histamine H1 receptor antagonist. It is the active metabolite of terfenadine without cardiotoxicity (does not inhibit potassium channels involved in cardiac repolarization). It has no significant anticholinergic or dopaminergic activity, no alpha-1 or beta-adrenergic blockade, and at therapeutic doses does not cause drowsiness or central nervous system effects. Onset is rapid and duration is prolonged.\n\nPharmacokinetics:\n- Absorption: Well absorbed orally; onset begins after 60 minutes, peak plasma concentration at 2–3 hours. High-fat meals reduce AUC by 21% and Cmax by 20%.\n- Distribution: About 60–70% plasma protein bound (mainly albumin and alpha-1 acid glycoprotein). Does not cross the blood-brain barrier. Unknown whether it crosses the placenta or is excreted in breast milk.\n- Metabolism: Minimally metabolized (~5%, mainly in the intestinal mucosa; ~0.5–1.5% in the liver via CYP450 to inactive metabolites).\n- Elimination: Mean half-life ~14.4 hours (prolonged by 31–72% in renal impairment). Excreted unchanged mainly in feces (~80%) and urine (11%).",
+        "cach_dung": "Administration:\nTake orally with water before meals. Do not take with fruit juices (such as orange, grapefruit, or apple juice).\n\nDosage:\n- Adults and children aged 12 years and older: 1 tablet twice daily.\n- Renal impairment: recommended starting dose is 1 tablet (60 mg) once daily.\n- Hepatic impairment: no dose adjustment required.\n- Elderly: no dose adjustment required unless renal function is impaired.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual dosing.\n\nOverdose:\nIn case of emergency, call Emergency Center 115 or go to the nearest local medical facility.\n\nMissed dose:\nTake as soon as remembered. If it is nearly time for the next dose, skip the missed dose and continue the regular schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "Clinical placebo-controlled studies show adverse event rates with fexofenadine were similar to placebo and independent of dose, age, sex, or race.\n- Common (> 1/100): Nervous system (drowsiness 1.3–2.2%, fatigue, headache, insomnia, dizziness); Digestive (nausea, dyspepsia); Other (viral infections such as cold/flu, dysmenorrhea, upper respiratory tract infection, throat irritation, cough, fever, otitis media, sinusitis, back pain).\n- Uncommon (> 1/1,000, < 1/100): Nervous system (fear, sleep disorders, nightmares); Digestive (dry mouth, abdominal pain).\n- Rare (< 1/1,000): Skin (rash, urticaria, pruritus); Hypersensitivity (angioedema, chest tightness, dyspnea, flushing, anaphylaxis).\n- Not known: Cardiovascular (tachycardia, palpitations); Digestive (diarrhea).\n\nManagement: Inform your doctor of any adverse effects experienced while using this medicine.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21a9a84f7acd1b57259765",
+      "sku": "MED-SALONPAS-20M",
+      "registration_number": "893100105223",
+      "originalNameVi": "Cao dán Salonpas Hisamitsu giảm đau vai, đau lưng, đau cơ (2 gói x 10 miếng)",
+      "category": "Miếng dán giảm đau",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng; phần Dược lực học và Dược động học trong DB ghi 'Chưa có báo cáo'.",
+      "translation_en": {
+        "name": "Salonpas Hisamitsu Medicated Patch (2 pouches x 10 patches)",
+        "active_ingredient": "Methyl salicylate (6.29%), L-menthol (5.71%), DL-camphor (1.24%), Tocopheryl acetate (2%)",
+        "cong_dung": "Indications:\nFor pain relief and anti-inflammatory support in shoulder pain, backache, muscle pain, muscle fatigue, bruises, sprains, strains, headache, and toothache.\n\nPharmacodynamics: No data reported in source record.\nPharmacokinetics: No data reported in source record.",
+        "cach_dung": "Administration:\nClean and dry the affected area. Peel the patch from the backing film and apply to the painful area.\n\nDosage:\n- Adults and children aged 12 years and older: Apply to the affected area no more than 3 times daily and for no more than 7 days. Remove the patch after 8 hours.\n- Children under 12 years: Consult a doctor before use.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nUnusual symptoms such as nausea or vomiting may occur. If a large amount is used and unusual symptoms occur, stop use, wash the applied skin area with clean water, and consult a doctor or pharmacist.\n\nMissed dose:\nSalonpas is used only as needed.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "Skin reactions such as redness, itching, rash, swelling, or blistering may occur. If symptoms become excessive, discontinue Salonpas Hisamitsu and inform a doctor or pharmacist.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21ae5d3f850e1d8be5e916",
+      "sku": "MED-E5E916",
+      "registration_number": "899100177223",
+      "originalNameVi": "Viên sủi Berocca Bayer bổ sung vitamin và khoáng chất (10 viên)",
+      "category": "Thuốc bổ",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng; lưu ý dữ liệu gốc ghi 'Vitamin B8 (0.15mg)' (biotin) — dược sĩ kiểm tra lại tên gọi chuẩn khi duyệt.",
+      "translation_en": {
+        "name": "Berocca Bayer Effervescent Tablets (10 tablets)",
+        "active_ingredient": "Each tablet contains: Vitamin B1 (15 mg), Vitamin B2 (15 mg), Vitamin B6 (10 mg), Vitamin B12 (0.01 mg), Vitamin B3 (50 mg), Vitamin B5 (23 mg), Magnesium (100 mg), Vitamin C (500 mg), Calcium (100 mg), Vitamin B8 (0.15 mg), Zinc (10 mg)",
+        "cong_dung": "Indications:\n- Deficiency and increased demand for Vitamin C and B-complex vitamins.\n- Deficiency and increased demand for zinc.\n\nPharmacodynamics: No data available in source record.\nPharmacokinetics: No data available in source record.",
+        "cach_dung": "Administration:\nEffervescent tablet for oral use. Dissolve one tablet in a glass of about 200 ml of water.\n\nDosage:\n- Adults and adolescents: 1 effervescent tablet daily. Do not exceed the recommended daily dose.\n- Not for children under 12 years as safety and efficacy data are not available for this age group.\n\nOverdose:\nAt recommended doses, there is no evidence Berocca causes overdose. Account for vitamins and minerals from other sources. Typical overdose manifestations include confusion and gastrointestinal disturbances (constipation, diarrhea, vomiting, nausea). Acute or chronic excessive dosing (e.g., 10x recommended dose) may cause specific toxicity related to Vitamin C, Vitamin B6, or zinc. If overdose is suspected, stop use and seek medical advice.\n\nMissed dose:\nTake as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "Frequency not known (spontaneous reports):\n- Gastrointestinal: Diarrhea, nausea, vomiting, abdominal/gastrointestinal pain, constipation.\n- Immune system: Allergic reactions, anaphylactic reactions, anaphylactic shock. Hypersensitivity manifestations may include asthma syndrome, mild to moderate reactions affecting skin, respiratory, gastrointestinal, and/or cardiovascular systems (rash, urticaria, edema, itching, cardiorespiratory distress, and severe reactions including anaphylactic shock).\n- Nervous system: Headache, dizziness, insomnia, nervousness.\n- Renal/urinary: Mild yellow discoloration of urine (harmless, caused by Vitamin B2).\n\nInform your doctor of any adverse effects experienced while using this medicine.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21ae6a3f850e1d8be5e91e",
+      "sku": "MED-E5E91E",
+      "registration_number": "893100095423",
+      "originalNameVi": "Bột pha uống Oresol 245 DHG Pharma bù nước, bổ sung chất điện giải, điều trị mất nước do tiêu chảy (20 gói x 4.1g)",
+      "category": "Thuốc bù điện giải",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "canh_bao"
+      ],
+      "notes": "chong_chi_dinh được dịch từ thong_tin_chi_tiet['Trường hợp không dùng'] ('Bệnh tim mạch'). Lưu ý trong DB gốc ghi 'Glucose (2.7)' không kèm đơn vị — dược sĩ kiểm tra lại đơn vị (g) khi duyệt.",
+      "translation_en": {
+        "name": "Oresol 245 DHG Pharma Oral Rehydration Powder (20 sachets x 4.1g)",
+        "active_ingredient": "Each sachet contains: Sodium chloride (520 mg), Sodium citrate (580 mg), Glucose (2.7; unit not specified in source DB), Potassium chloride (300 mg)",
+        "cong_dung": "Indications:\n- Oral correction of dehydration and electrolyte imbalance in infants, children, and adults.\n- Treatment of dehydration caused by diarrhea of various origins, including gastroenteritis, across all age groups.\n\nPharmacodynamics:\nOral rehydration therapy combining electrolytes to stimulate absorption of water and electrolytes from the gastrointestinal tract, preventing or reversing dehydration in diarrhea.\n\nPharmacokinetics:\nSodium and glucose are actively co-transported into intestinal epithelial cells; sodium enters intercellular spaces, creating an osmotic gradient that promotes water and electrolyte absorption into circulation.",
+        "cach_dung": "Administration:\nDissolve 1 sachet in 200 ml (~7 fl oz) of drinking water (purified water for adults and children; boiled and cooled water for infants or where clean drinking water is unavailable). Prepare immediately before use; store refrigerated for up to 24 hours, otherwise discard unused solution after 1 hour. Do not boil the prepared solution.\n\nDosage:\nBase daily volume on 150 ml/kg body weight for infants up to 2 years and 20–40 ml/kg for adults and children:\n- Infants up to 2 years: 1 to 1.5 times normal feed volume over 24 hours.\n- Children: 1 sachet dissolved in 200 ml water after each loose stool.\n- Adults (including elderly): 1 to 2 sachets after each loose stool (each dissolved in 200 ml water).\nInitially, severe dehydration may require intravenous therapy followed by oral maintenance if indicated. If diarrhea dehydration is excessive, seek medical care. In early diarrhea management, avoid other foods including cow's milk or formula, while continuing breastfeeding; after 24–48 hours when symptoms improve, gradually resume normal diet. If vomiting accompanies diarrhea, give small frequent sips. If no improvement within 24–48 hours, see a doctor.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nIn significant overdose, evaluate serum electrolytes promptly and correct abnormalities until normalized, especially in very young children and patients with severe hepatic or renal impairment.\n\nMissed dose:\nUsed only as needed rather than on a fixed schedule, so missed doses rarely occur.",
+        "chong_chi_dinh": "Cardiovascular disease.",
+        "tac_dung_phu": "Adverse reactions to oral rehydration therapy are rarely reported.\n- Common (ADR > 1/100): Mild vomiting.\n- Uncommon (1/1,000 < ADR < 1/100): Hypernatremia; overhydration (puffy eyelids).\n- Rare (ADR < 1/1,000): Heart failure due to overhydration.\n\nManagement: If mild vomiting occurs early, continue by giving small sips slowly and frequently. If significant eyelid puffiness occurs, temporarily pause treatment. Offer breast milk or extra plain water between ORS doses to avoid hypernatremia. Inform your doctor of any adverse effects.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21aef63f850e1d8be5e99b",
+      "sku": "MED-E5E99B",
+      "registration_number": "400200006124",
+      "originalNameVi": "Siro ho Prospan Engelhard điều trị viêm phế quản mạn tính (100ml)",
+      "category": "Siro trị ho cảm",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng; phần Dược lực học/Dược động học ghi 'Không có báo cáo'. Dược sĩ kiểm tra kỹ phân nhóm tuổi trẻ em/trẻ sơ sinh trước khi duyệt.",
+      "translation_en": {
+        "name": "Prospan Engelhard Cough Syrup (100ml)",
+        "active_ingredient": "Each 2.5 ml contains: Dried ivy leaf extract (17.5 mg)",
+        "cong_dung": "Indications:\n- Acute respiratory tract inflammation accompanied by cough.\n- Symptomatic treatment of chronic bronchitis.\n\nPharmacodynamics: No data reported in source record.\nPharmacokinetics: No data reported in source record.",
+        "cach_dung": "Administration:\nOral syrup; shake the bottle well before use.\n\nDosage:\n- Infants and young children (under 6 years): 2.5 ml, 3 times daily.\n- School-age children (6–9 years) and adolescents (> 10 years): 5 ml, 3 times daily.\n- Adults: 5–7.5 ml, 3 times daily.\n\nDuration depends on symptom severity, but use for at least 1 week even for mild respiratory tract infections. To ensure successful treatment, continue for 2–3 days after symptoms subside. If illness persists or dyspnea, fever, or purulent/bloody sputum occur, consult a doctor immediately.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nIn case of emergency, call Emergency Center 115 or go to the nearest local medical facility.\n\nMissed dose:\nTake as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "- Very rare: Allergic reactions such as shortness of breath, swelling, skin redness, or itching after using preparations containing dried ivy leaf extract.\n- Uncommon: In sensitive patients, gastrointestinal disturbances such as nausea or diarrhea may occur; a laxative effect may occur due to sorbitol content.\n\nInform your doctor or pharmacist of any adverse effects experienced while using this medicine.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21af063f850e1d8be5e9a6",
+      "sku": "MED-E5E9A6",
+      "registration_number": "893100512124",
+      "originalNameVi": "Thuốc Eugica MEGA We care điều trị ho đờm, cảm cúm, sổ mũi (10 vỉ x 10 viên)",
+      "category": "Thuốc trị ho cảm",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "canh_bao"
+      ],
+      "notes": "chong_chi_dinh được dịch từ thong_tin_chi_tiet['Trường hợp không dùng'] ('Hen phế quản'). DB gốc không có trường canh_bao riêng; Dược động học ghi 'Chưa có báo cáo'.",
+      "translation_en": {
+        "name": "Eugica MEGA We Care Soft Capsules (10 blisters x 10 capsules)",
+        "active_ingredient": "Each capsule contains: Eucalyptol (100 mg), Coleus aromaticus essential oil (0.18 mg), Ginger essential oil (0.5 mg), Natural menthol (0.5 mg)",
+        "cong_dung": "Indications:\n- Treatment of cough, sore throat, runny nose, and flu symptoms.\n- Helps thin mucus and soothe cough.\n\nPharmacodynamics:\nCombines herbal extracts and essential oils traditionally used for cough and flu (mint, Coleus aromaticus, ginger) in soft capsules for rapid release after oral intake:\n- Eucalyptol: antiseptic properties, used for cough and digestive stimulation; mainly eliminated via the respiratory tract.\n- Menthol: soothes cough and thins mucus; small oral doses may promote sweating and reduce body temperature; excreted as glucuronide in urine and bile.\n- Ginger: reported anti-allergic smooth-muscle antispasmodic effect, antibacterial activity against several strains, mucus-thinning, antitussive, anti-inflammatory, and analgesic effects.\n- Coleus aromaticus essential oil: reported antibacterial activity against Staphylococcus, Salmonella typhi, Shigella species, E. coli, Streptococcus, and Pneumococcus in source reference.\n\nPharmacokinetics: No data reported in source record.",
+        "cach_dung": "Administration:\nTake orally.\n\nDosage:\n- Children over 30 months old: 1 capsule, 3 times daily.\n- Adults: 2 capsules, 3 times daily.\n- Or as directed by a doctor.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nIn case of emergency, call Emergency Center 115 or go to the nearest local medical facility.\n\nMissed dose:\nTake as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "Bronchial asthma.",
+        "tac_dung_phu": "High oral doses of menthol have been reported to cause abdominal pain, vomiting, dizziness, and drowsiness.\n\nManagement: Inform your doctor of any adverse effects experienced while using this medicine.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21afbc3f850e1d8be5ea2b",
+      "sku": "MED-E5EA2B",
+      "registration_number": "529100078823",
+      "originalNameVi": "Thuốc súc họng, súc miệng Betadine Gargle and Mouthwash điều trị viêm và nhiễm khuẩn miệng, họng (125ml)",
+      "category": "Dung dịch súc miệng",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng (như lưu ý tuyến giáp/dị ứng iod), nên để trống để dược sĩ bổ sung nếu cần khi duyệt.",
+      "translation_en": {
+        "name": "Betadine Gargle and Mouthwash 1% w/v (125ml)",
+        "active_ingredient": "Povidone-iodine (1% w/v)",
+        "cong_dung": "Indications:\n- Inflammation and infections of the mouth and throat such as pharyngitis, tonsillitis, oral ulceration, gingivitis, aphthous ulcers, Candida infection, cold, and flu.\n- Prophylaxis during and after surgery (e.g., tonsillectomy and dental procedures).\n- Routine oral hygiene.\n\nPharmacodynamics:\nPovidone-iodine releases free iodine (I2), a broad-spectrum antiseptic effective in vitro against bacteria, viruses, fungi, and some protozoa by oxidizing -SH and -OH groups of amino acids in microbial enzymes and proteins. Most vegetative microorganisms are killed within under 1 minute in vitro (many in 15–30 seconds). Loss of brown color indicates reduced activity; repeat dosing may be considered when decolorized. No drug resistance has been reported.\n\nPharmacokinetics:\n- Absorption: Topical iodine generally leads to very low systemic absorption; this product is for gargling and mouth rinsing. Povidone (PVP) absorption and renal excretion depend on molecular weight (retention expected if MW > 35,000–50,000). Apparent volume of distribution of iodine/iodide is ~38% of body weight (kg).\n- Elimination: Primarily renal, clearance 15–60 ml plasma/min depending on serum iodine and creatinine clearance.",
+        "cach_dung": "Administration:\nFor gargling and mouth rinsing only.\n\nDosage:\n1 bottle cap equals 15 ml. Use 20–30 ml undiluted or diluted with up to 2 parts water.\n- For prophylaxis: gargle or rinse for at least 30 seconds; repeat 4 times daily if needed.\n- For active lesions: gargle or rinse for 2 minutes, 4 times daily, especially after meals.\n- Usual duration (unless otherwise directed by a doctor): approximately 14 days.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nAcute iodine toxicity may manifest as abdominal pain, urinary retention, circulatory collapse, laryngeal edema causing dyspnea, pulmonary edema, and metabolic abnormalities. Treatment is symptomatic and supportive.\n\nMissed dose:\nUse as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "- Rare: Skin hypersensitivity reactions (e.g., delayed contact allergic reactions presenting as itching, redness, small blisters, or similar symptoms).\n- Very rare: Acute systemic allergic reactions such as hypotension and/or dyspnea.\n- After absorption of large amounts of povidone-iodine: electrolyte imbalance and abnormal serum osmolarity, renal impairment with acute renal failure, and metabolic acidosis have been mentioned.\n\nManagement: Discontinue use and inform a doctor or visit the nearest medical facility promptly if adverse effects occur.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21b0713f850e1d8be5eab4",
+      "sku": "MED-E5EAB4",
+      "registration_number": "500100792324",
+      "originalNameVi": "Hỗn dịch Gaviscon Dual Action Reckitt Benckiser điều trị trào ngược dạ dày, thực quản (24 gói x 10ml)",
+      "category": "Thuốc dạ dày",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng. Ghi chú trong dữ liệu gốc có nhắc mức trung hòa acid của liều thấp nhất '2 viên nén (~10 mEq H+)' — dược sĩ rà lại chi tiết này khi duyệt dạng hỗn dịch gói.",
+      "translation_en": {
+        "name": "Gaviscon Dual Action Oral Suspension (24 sachets x 10ml)",
+        "active_ingredient": "Each sachet contains: Alginic acid (500 mg), Sodium bicarbonate (213 mg), Calcium carbonate (325 mg)",
+        "cong_dung": "Indications:\nTreatment of gastroesophageal reflux symptoms such as heartburn, indigestion, and acid regurgitation related to reflux (e.g., after meals or during pregnancy), or symptoms of excess stomach acid.\n\nPharmacodynamics:\nCombines two antacids (calcium carbonate, sodium bicarbonate) with alginate. Upon ingestion, reacts rapidly with gastric acid to form a near-neutral alginic acid gel raft floating atop stomach contents, effectively impeding gastroesophageal reflux for up to 4 hours. Calcium carbonate and sodium bicarbonate neutralize gastric acid for rapid relief. Source record reports total neutralizing capacity of approximately 10 mEq H+ at the lowest tablet dose (2 tablets), symptom relief within 5 minutes in up to 74% of patients, and heartburn relief in up to 84% of patients for up to 4 hours.\n\nPharmacokinetics:\nPhysical mechanism of action; independent of systemic absorption.",
+        "cach_dung": "Administration:\nOral use. Shake well before use.\n\nDosage:\n- Adults and children aged 12 years and older: 1–2 sachets, 4 times daily (after meals and at bedtime).\n- Children under 12 years: Use only on medical advice.\n- Elderly: No dose adjustment required.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nSymptomatic treatment if overdose occurs; abdominal distension may occur.\n\nMissed dose:\nTake as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "- Very rare (≤ 1/10,000): Patients hypersensitive to ingredients may experience allergic reactions such as urticaria, bronchospasm, anaphylactic or anaphylactoid reactions.\n- High doses of calcium carbonate may cause alkalosis, hypercalcemia, acid rebound, milk-alkali syndrome, or constipation (typically after large doses).\n\nManagement: Discontinue use and inform a doctor or visit the nearest medical facility promptly if adverse effects occur.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21b08b3f850e1d8be5eac3",
+      "sku": "MED-E5EAC3",
+      "registration_number": "VN-19485-15",
+      "originalNameVi": "Thuốc bột pha hỗn dịch uống Smecta Ipsen hương cam & vani điều trị tiêu chảy, bảo vệ niêm mạc tiêu hoá (10 gói)",
+      "category": "Thuốc trị tiêu chảy",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng (lưu ý: phần Dược lực học trích nghiên cứu trên trẻ 1–36 tháng, nhưng Chỉ định ghi trẻ trên 2 tuổi — dược sĩ rà lại trước khi duyệt).",
+      "translation_en": {
+        "name": "Smecta Ipsen Orange & Vanilla Powder for Oral Suspension (10 sachets)",
+        "active_ingredient": "Each sachet contains: Diosmectite (3 g)",
+        "cong_dung": "Indications:\n- Symptomatic treatment of acute diarrhea in children over 2 years old and adults, combined with oral rehydration and electrolytes.\n- Symptomatic treatment of chronic diarrhea.\n- Symptomatic treatment of pain associated with functional bowel disorders in adults.\n\nPharmacodynamics:\nDiosmectite adsorbs intestinal gas in adults and restores normal gastrointestinal mucosal permeability in children with acute diarrhea. Its layered, high-viscosity structure provides strong mucosal coating and protection. Combined results from two randomized double-blind placebo-controlled trials in 602 patients aged 1–36 months with acute diarrhea showed significantly reduced stool output during the first 72 hours when combined with oral rehydration.\n\nPharmacokinetics:\nNot absorbed or metabolized; eliminated in feces via normal intestinal motility.",
+        "cach_dung": "Administration:\nMix with water to form a suspension (for children, may be kept in a bottle and taken gradually during the day), or mix with semi-liquid foods (broth, pureed vegetables, fruit compote, baby food).\n\nDosage:\n- Acute diarrhea:\n  * Children over 2 years: 4 sachets/day for the first 3 days, then 2 sachets/day for 4 days.\n  * Adults: average 3 sachets/day for 7 days (in practice, daily dose may be doubled during the initial days of treatment).\n- Other indications (adults): average 3 sachets/day.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nOverdose may cause severe constipation or bezoar. In an emergency, call Emergency Center 115 or visit the nearest local medical facility.\n\nMissed dose:\nTake as soon as remembered. If close to the next dose, skip the missed dose and resume normal schedule. Do not double the dose.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "Most commonly reported adverse reaction is constipation (~7% in adults and ~1% in children). If constipation occurs, discontinue diosmectite; if continued use is deemed necessary, restart at a lower dose.\n- Gastrointestinal disorders: Common (≥ 1/100 to < 1/10): constipation. Uncommon (≥ 1/1,000 to < 1/100): vomiting.\n- Skin and subcutaneous tissue disorders: Uncommon: rash. Rare (≥ 1/10,000 to < 1/1,000): urticaria. Not known: angioedema, pruritus.\n- Immune system disorders: Not known: hypersensitivity.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    },
+    {
+      "_id": "6a21b0973f850e1d8be5ead9",
+      "sku": "MED-E5EAD9",
+      "registration_number": "800400108124",
+      "originalNameVi": "Hỗn dịch uống men vi sinh Enterogermina 4 tỷ/5ml trị rối loạn tiêu hóa cấp và mạn tính (2 vỉ x 10 ống)",
+      "category": "Thuốc tiêu hoá",
+      "prescription_status": 0,
+      "missingSourceFields": [
+        "chong_chi_dinh",
+        "canh_bao"
+      ],
+      "notes": "DB gốc không có chong_chi_dinh và canh_bao riêng; lưu ý dòng 'Chỉ dùng thuốc bằng đường uống. Không được tiêm...' nằm trong trường cach_dung gốc.",
+      "translation_en": {
+        "name": "Enterogermina 4 Billion/5ml Oral Suspension (2 blisters x 10 ampoules)",
+        "active_ingredient": "Polyantibiotic-resistant Bacillus clausii spores (4 billion CFU)",
+        "cong_dung": "Indications:\n- Treatment and prevention of intestinal flora imbalance and endogenous vitamin malabsorption.\n- Supportive treatment to restore intestinal flora affected by antibiotics or chemotherapy.\n- Treatment of acute and chronic digestive disorders in children caused by intoxication, intestinal flora imbalance, or vitamin malabsorption.\n\nPharmacodynamics:\nAntidiarrheal microorganisms (ATC: A07FA49). Oral suspension containing non-pathogenic Bacillus clausii spores resistant to chemical and physical agents; survives gastric acid to reach the digestive tract and convert into metabolically active vegetative cells. Helps restore disrupted intestinal flora, contributes B-complex vitamins, supports non-specific antibody production and detoxification, and resists multiple antibiotic classes (penicillins, cephalosporins, tetracyclines, macrolides, aminoglycosides, novobiocin, chloramphenicol, thiamphenicol, lincomycin, isoniazid, cycloserine, rifampicin, nalidixic acid, pipemidic acid), allowing administration between antibiotic doses.\n\nPharmacokinetics:\nClassical ADME studies are not applicable to Bacillus clausii spores. Studies confirm Bacillus clausii appears in feces peaking after 1 day of treatment, stays relatively constant during treatment, and declines exponentially afterward (50% of peak by days 3–4, returning to baseline around day 10). Intestinal counts (duodenum, jejunum, ileum, colon) in treated animals were ~100-fold higher than controls.",
+        "cach_dung": "Administration:\nShake the ampoule well before use. Twist off the top to open. Drink directly or mix with milk, tea, or orange juice. Use promptly after opening to avoid degradation. For oral use only — do NOT inject or administer by any other route.\n\nDosage:\n- Adults: 1 ampoule/day.\n- Infants and children: 1 ampoule/day.\n- During antibiotic therapy, take between antibiotic doses.\n- Important: Use for short-term treatment only; do not exceed recommended dose without consulting a doctor. Seek medical advice if symptoms recur or change.\n\nNote: Dosage above is for reference only. Consult a doctor or healthcare professional for individual advice.\n\nOverdose:\nNo clinical overdose cases reported to date. In case of emergency, call Emergency Center 115 or visit the nearest local medical facility.\n\nMissed dose:\nNo special issue from a missed dose, though regular use improves treatment effectiveness. Discontinuing Enterogermina 4B has no special reported issues apart from reduced efficacy.",
+        "chong_chi_dinh": "",
+        "tac_dung_phu": "Frequency not known:\n- General/systemic: Allergic reactions (rash, urticaria).\n\nManagement: Discontinue use and inform a doctor or visit the nearest medical facility promptly if adverse effects occur.",
+        "canh_bao": "",
+        "status": "DRAFT",
+        "reviewedBy": "",
+        "reviewedAt": null
+      }
+    }
+  ]
+}

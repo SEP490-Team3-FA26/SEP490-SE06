@@ -1,0 +1,131 @@
+/**
+ * Kiểm thử script nạp bản dịch tiếng Anh đã duyệt (import-medicine-translations.js)
+ * và kiểm tra cấu trúc file nháp medicine_translation_en_draft.json.
+ * Tuân thủ Test-Coupled Mandate với đầy đủ 3 nhóm giá trị:
+ * [Normal Values], [Boundary Values], [Abnormal Values].
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const importer = require('../../../scripts/import-medicine-translations.js');
+
+const DRAFT_JSON_PATH = path.resolve(
+  __dirname,
+  '../../../scripts/data/medicine_translation_en_draft.json',
+);
+
+describe('import-medicine-translations script & draft JSON', () => {
+  const approvedItem = {
+    _id: '6a21fb415c7da3137a16c8a6',
+    sku: 'MED-16C8A6',
+    originalNameVi: 'Viên nén bao phim Telfast BD 60mg',
+    translation_en: {
+      name: 'Telfast BD 60mg Film-Coated Tablets',
+      active_ingredient: 'Fexofenadine HCl 60 mg',
+      cong_dung: 'Seasonal allergic rhinitis.',
+      cach_dung: '1 tablet twice daily.',
+      chong_chi_dinh: '',
+      tac_dung_phu: 'Drowsiness, headache.',
+      canh_bao: '',
+      status: 'APPROVED',
+      reviewedBy: 'pharmacist.qa',
+      reviewedAt: '2026-12-29T05:00:00.000Z',
+    },
+  };
+
+  // 1. [Normal Values]
+  it('[Normal Values] mặc định dry-run và chỉ lập kế hoạch $set.translation_en cho mục APPROVED', async () => {
+    const argsDefault = importer.parseCliArgs(['--file', 'sample.json']);
+    expect(argsDefault.apply).toBe(false);
+
+    const plan = importer.planTranslationImport({ items: [approvedItem] });
+    expect(plan.total).toBe(1);
+    expect(plan.approvedCount).toBe(1);
+    expect(plan.skippedCount).toBe(0);
+
+    const updateDoc = plan.toUpdate[0].updateDoc;
+    // Đảm bảo chỉ cập nhật duy nhất nhánh translation_en, không đụng dữ liệu gốc
+    expect(Object.keys(updateDoc)).toEqual(['$set']);
+    expect(Object.keys(updateDoc.$set)).toEqual(['translation_en']);
+    expect(updateDoc.$set.translation_en.status).toBe('APPROVED');
+    expect(updateDoc.$set.translation_en.reviewedBy).toBe('pharmacist.qa');
+    expect(updateDoc.$set.translation_en.chong_chi_dinh).toBeUndefined();
+    expect(updateDoc.$set.translation_en.canh_bao).toBeUndefined();
+
+    const mockCollection = { updateOne: jest.fn() };
+    const drySummary = await importer.executeTranslationPlan(mockCollection, plan, {
+      apply: false,
+    });
+    expect(drySummary.mode).toBe('DRY_RUN');
+    expect(mockCollection.updateOne).not.toHaveBeenCalled();
+
+    const applySummary = await importer.executeTranslationPlan(mockCollection, plan, {
+      apply: true,
+    });
+    expect(applySummary.mode).toBe('APPLY');
+    expect(mockCollection.updateOne).toHaveBeenCalledTimes(1);
+  });
+
+  // 2. [Boundary Values]
+  it('[Boundary Values] file nháp medicine_translation_en_draft.json có đúng 10 thuốc OTC, gồm Telfast BD 60mg và đều DRAFT', () => {
+    const raw = JSON.parse(fs.readFileSync(DRAFT_JSON_PATH, 'utf8'));
+    expect(Array.isArray(raw.items)).toBe(true);
+    expect(raw.items).toHaveLength(10);
+
+    const hasTelfastBd60 = raw.items.some((item: any) =>
+      /Telfast BD 60mg/i.test(item.originalNameVi),
+    );
+    expect(hasTelfastBd60).toBe(true);
+
+    for (const item of raw.items) {
+      expect(item._id).toMatch(/^[0-9a-fA-F]{24}$/);
+      expect(item.prescription_status).toBe(0);
+      expect(item.translation_en.status).toBe('DRAFT');
+      expect(item.translation_en.reviewedBy).toBe('');
+      expect(item.translation_en.reviewedAt).toBeNull();
+    }
+
+    // Chạy dry-run trên chính file nháp phải bỏ qua toàn bộ 10 mục chưa duyệt
+    const plan = importer.planTranslationImport(raw);
+    expect(plan.approvedCount).toBe(0);
+    expect(plan.skippedCount).toBe(10);
+  });
+
+  it('[Boundary Values] bỏ qua _id trùng lặp trong cùng một file JSON', () => {
+    const plan = importer.planTranslationImport({ items: [approvedItem, approvedItem] });
+    expect(plan.approvedCount).toBe(1);
+    expect(plan.skippedCount).toBe(1);
+    expect(plan.skipped[0].status).toBe('DUPLICATE');
+  });
+
+  // 3. [Abnormal Values]
+  it('[Abnormal Values] chặn DRAFT, REJECTED, thiếu reviewedBy, ObjectId sai, ngày sai và payload rỗng', () => {
+    const plan = importer.planTranslationImport({
+      items: [
+        { ...approvedItem, translation_en: { ...approvedItem.translation_en, status: 'DRAFT' } },
+        { ...approvedItem, translation_en: { ...approvedItem.translation_en, status: 'REJECTED' } },
+        { ...approvedItem, translation_en: { ...approvedItem.translation_en, reviewedBy: '   ' } },
+        { ...approvedItem, _id: 'invalid-id' },
+        {
+          ...approvedItem,
+          translation_en: { ...approvedItem.translation_en, reviewedAt: 'not-a-date' },
+        },
+        {
+          ...approvedItem,
+          translation_en: {
+            status: 'APPROVED',
+            reviewedBy: 'pharmacist.qa',
+            name: '   ',
+            cong_dung: '',
+          },
+        },
+        null,
+      ],
+    });
+    expect(plan.approvedCount).toBe(0);
+    expect(plan.skippedCount).toBe(7);
+
+    expect(() => importer.planTranslationImport({ wrong: true })).toThrow();
+  });
+});

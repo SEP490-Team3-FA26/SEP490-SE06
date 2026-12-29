@@ -122,6 +122,9 @@ export const DOSAGE_FORM_EN_MAP: Record<string, string> = {
   'Dung dịch nhỏ tai': 'Ear drops',
   'Dung dịch tiêm': 'Injection solution',
   'Dung dịch súc miệng': 'Mouthwash',
+  'Dung dịch súc họng súc miệng': 'Gargle & mouthwash solution',
+  'Dung dịch nhỏ': 'Oral drops',
+  'Dạng bột': 'Powder',
   'Dung dịch vệ sinh': 'Intimate wash',
   'Thuốc tiêm': 'Injection',
   'Thuốc bột': 'Powder',
@@ -248,6 +251,9 @@ export const CATEGORY_EN_MAP: Record<string, string> = {
   'Thuốc tiểu đường': 'Diabetes care',
   'Thuốc bảo vệ gan': 'Liver support',
   'Thuốc bù điện giải': 'Electrolyte rehydration',
+  'Thuốc trị tiêu chảy': 'Diarrhea relief',
+  'Thuốc sát khuẩn': 'Antiseptics',
+  'Viên ngậm trị ho, viêm họng': 'Cough & sore throat lozenges',
   'Thuốc bôi ngoài da': 'Topical dermatology',
   'Thuốc bôi sẹo - liền sẹo': 'Scar care topical',
   'Thuốc nhỏ mắt': 'Eye drops',
@@ -466,6 +472,26 @@ function resolvePackagingUnitEn(rawUnit: string): string | undefined {
 export function translatePackagingSpec(raw: string | undefined | null, lng?: string): string {
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (!value || !isEnglishMode(lng)) return value;
+
+  // Mẫu 0: Quy cách 3 tầng, ví dụ "Hộp 2 Vỉ x 10 Ống x 5ml"
+  const mTriple = value.match(
+    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|khay|túi)\s*[x×]\s*(\d+)\s+(ống|tép|chai|lọ|tuýp|viên|gói|miếng)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(ml|g|mg|l|viên)?$/i,
+  );
+  if (mTriple) {
+    const container = lookupCaseInsensitive(UNIT_EN_MAP, mTriple[1]) || mTriple[1];
+    const outerQty = Number(mTriple[2]);
+    const outerUnit = resolvePackagingUnitEn(mTriple[3]) || mTriple[3];
+    const midQty = Number(mTriple[4]);
+    const midUnit = resolvePackagingUnitEn(mTriple[5]) || mTriple[5];
+    const innerQty = mTriple[6].replace(',', '.');
+    const innerUnitRaw = mTriple[7] || '';
+    const innerUnit = innerUnitRaw
+      ? /^(ml|g|mg|l)$/i.test(innerUnitRaw)
+        ? innerUnitRaw.toLowerCase()
+        : ` ${pluralizeEnUnit((resolvePackagingUnitEn(innerUnitRaw) || innerUnitRaw).toLowerCase(), Number(innerQty))}`
+      : '';
+    return `${container} of ${outerQty} ${pluralizeEnUnit(outerUnit.toLowerCase(), outerQty)} x ${midQty} ${pluralizeEnUnit(midUnit.toLowerCase(), midQty)} x ${innerQty}${innerUnit}`;
+  }
 
   // Mẫu 1: "Hộp 10 vỉ x 10 viên" / "Hộp 20 gói x 3g" / "Hộp 10 tép x 5ml" / "Lọ 2 vỉ x 10 viên"
   const mFull = value.match(

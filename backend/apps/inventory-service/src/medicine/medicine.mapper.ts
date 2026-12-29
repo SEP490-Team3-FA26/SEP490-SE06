@@ -218,6 +218,33 @@ export class MedicineMapper {
   /**
    * Chuyển đổi dữ liệu thuốc thô + danh sách lô hàng sang DTO phản hồi chuẩn hóa cho Client
    */
+  /**
+   * Chỉ trích xuất bản dịch tiếng Anh khi đã được duyệt (status === 'APPROVED').
+   * Dùng chung cho cả danh sách và chi tiết thuốc để tránh rò rỉ bản nháp/bị từ chối.
+   */
+  public static pickApprovedTranslationEn(
+    rawTranslationEn: any,
+  ): MedicineEnglishTranslationDto | undefined {
+    if (!rawTranslationEn || typeof rawTranslationEn !== 'object') {
+      return undefined;
+    }
+    if (rawTranslationEn.status !== 'APPROVED') {
+      return undefined;
+    }
+    return {
+      name: rawTranslationEn.name,
+      active_ingredient: rawTranslationEn.active_ingredient,
+      cong_dung: rawTranslationEn.cong_dung,
+      cach_dung: rawTranslationEn.cach_dung,
+      chong_chi_dinh: rawTranslationEn.chong_chi_dinh,
+      tac_dung_phu: rawTranslationEn.tac_dung_phu,
+      canh_bao: rawTranslationEn.canh_bao,
+      status: 'APPROVED',
+      reviewedBy: rawTranslationEn.reviewedBy,
+      reviewedAt: rawTranslationEn.reviewedAt,
+    };
+  }
+
   public static toListItemDto(
     med: any,
     medBatches: any[] = [],
@@ -314,22 +341,9 @@ export class MedicineMapper {
     });
 
     // Chỉ gắn bản dịch tiếng Anh vào DTO danh sách khi đã được duyệt (APPROVED)
-    const rawTranslationEn = med.translation_en || dbMed?.translation_en;
-    const approvedTranslationEn: MedicineEnglishTranslationDto | undefined =
-      rawTranslationEn && rawTranslationEn.status === 'APPROVED'
-        ? {
-            name: rawTranslationEn.name,
-            active_ingredient: rawTranslationEn.active_ingredient,
-            cong_dung: rawTranslationEn.cong_dung,
-            cach_dung: rawTranslationEn.cach_dung,
-            chong_chi_dinh: rawTranslationEn.chong_chi_dinh,
-            tac_dung_phu: rawTranslationEn.tac_dung_phu,
-            canh_bao: rawTranslationEn.canh_bao,
-            status: 'APPROVED',
-            reviewedBy: rawTranslationEn.reviewedBy,
-            reviewedAt: rawTranslationEn.reviewedAt,
-          }
-        : undefined;
+    const approvedTranslationEn = MedicineMapper.pickApprovedTranslationEn(
+      med.translation_en || dbMed?.translation_en,
+    );
 
     return {
       id: medId,

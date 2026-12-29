@@ -132,7 +132,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const localizedUses = getLocalizedMedicineField(med, 'cong_dung', currentLng);
   const localizedDosage = getLocalizedMedicineField(med, 'cach_dung', currentLng);
   const localizedSideEffects = getLocalizedMedicineField(med, 'tac_dung_phu', currentLng);
-  const localizedContra = getLocalizedMedicineField(med, 'chong_chi_dinh', currentLng);
+  const viContraFallback =
+    med.chong_chi_dinh || med.thong_tin_chi_tiet?.['Trường hợp không dùng'] || '';
+  const localizedContra = getLocalizedMedicineField(
+    viContraFallback && !med.chong_chi_dinh
+      ? { ...med, chong_chi_dinh: viContraFallback }
+      : med,
+    'chong_chi_dinh',
+    currentLng,
+  );
   const localizedWarnings = getLocalizedMedicineField(med, 'canh_bao', currentLng);
   const manufacturerName =
     med.manufacturer ||
