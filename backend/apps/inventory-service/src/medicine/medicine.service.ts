@@ -369,8 +369,8 @@ export class MedicineService implements OnModuleInit {
       const earliestExpiryStr = MedicineMapper.calculateEarliestExpiry(batches);
 
       const medObj = medicine.toObject();
-      // Chỉ trả về translation_en khi status === 'APPROVED' để không rò rỉ bản nháp/từ chối ở trang chi tiết
-      const approvedTranslationEn = MedicineMapper.pickApprovedTranslationEn(medObj.translation_en);
+      // Chỉ trả về translation_en đã APPROVED hoặc bản demo gắn nhãn DEMO-UNREVIEWED (chặn DRAFT thường/REJECTED)
+      const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEn(medObj.translation_en);
       delete medObj.translation_en;
       const result = {
         ...medObj,

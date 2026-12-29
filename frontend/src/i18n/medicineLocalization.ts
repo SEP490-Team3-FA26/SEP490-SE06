@@ -25,6 +25,11 @@ export const EN_UNAVAILABLE_NOTE =
 export const EN_FIELD_NOT_AVAILABLE =
   'Not available, please ask our pharmacist';
 
+export const DEMO_UNREVIEWED_MARKER = 'DEMO-UNREVIEWED';
+
+export const EN_DEMO_DISCLAIMER =
+  'Sample translation for a student project, not reviewed by a pharmacist.';
+
 // Bảng ánh xạ chung: Xuất xứ / Nước sản xuất
 export const ORIGIN_EN_MAP: Record<string, string> = {
   'Việt Nam': 'Vietnam',
@@ -345,37 +350,67 @@ export function getApprovedEnglishTranslation(med: any): MedicineEnglishTranslat
 }
 
 /**
+ * Kiểm tra xem thuốc có đang dùng bản dịch mẫu demo đồ án (chưa có dược sĩ duyệt) hay không.
+ */
+export function isDemoEnglishTranslation(med: any): boolean {
+  const tr = med?.translation_en;
+  return Boolean(
+    tr &&
+      typeof tr === 'object' &&
+      tr.status === 'DRAFT' &&
+      tr.reviewedBy === DEMO_UNREVIEWED_MARKER,
+  );
+}
+
+/**
+ * Trả về bản dịch tiếng Anh có thể hiển thị trên UI khách hàng:
+ * - Bản đã duyệt (APPROVED)
+ * - Bản demo đồ án (DRAFT + reviewedBy === 'DEMO-UNREVIEWED') — bắt buộc hiện kèm cảnh báo EN_DEMO_DISCLAIMER.
+ */
+export function getDisplayableEnglishTranslation(med: any): MedicineEnglishTranslation | null {
+  const approved = getApprovedEnglishTranslation(med);
+  if (approved) return approved;
+  if (isDemoEnglishTranslation(med)) return med.translation_en as MedicineEnglishTranslation;
+  return null;
+}
+
+/**
  * Lấy giá trị hiển thị cho các trường nội dung y khoa tùy chọn:
  * - Bản VI: giữ nguyên giá trị gốc như hiện tại.
- * - Bản EN: chỉ trả về bản EN khi đã APPROVED & có nội dung; nếu không, fallback bản VI kèm cờ isFallback.
+ * - Bản EN: ưu tiên bản APPROVED hoặc bản DEMO-UNREVIEWED (kèm cờ isDemo); nếu không, fallback bản VI kèm cờ isFallbackToVi.
  */
 export function getLocalizedMedicineField(
   med: any,
   field: Exclude<keyof MedicineEnglishTranslation, 'status' | 'reviewedBy' | 'reviewedAt'>,
   lng?: string,
-): { text: string; isFallbackToVi: boolean } {
+): { text: string; isFallbackToVi: boolean; isDemo: boolean } {
   const viText = typeof med?.[field] === 'string' ? med[field].trim() : '';
   if (!isEnglishMode(lng)) {
-    return { text: viText, isFallbackToVi: false };
+    return { text: viText, isFallbackToVi: false, isDemo: false };
   }
 
-  const approvedEn = getApprovedEnglishTranslation(med);
-  const enText = typeof approvedEn?.[field] === 'string' ? approvedEn[field]!.trim() : '';
-  if (enText) {
-    return { text: enText, isFallbackToVi: false };
+  const displayableEn = getDisplayableEnglishTranslation(med);
+  if (displayableEn) {
+    const isDemo = isDemoEnglishTranslation(med);
+    const enText = typeof displayableEn[field] === 'string' ? displayableEn[field]!.trim() : '';
+    if (enText) {
+      return { text: enText, isFallbackToVi: false, isDemo };
+    }
+    // Khi bản EN đã APPROVED/DEMO nhưng trường này để trống (thiếu dữ liệu gốc), không fallback tiếng Việt
+    return { text: '', isFallbackToVi: false, isDemo };
   }
 
-  return { text: viText, isFallbackToVi: true };
+  return { text: viText, isFallbackToVi: true, isDemo: false };
 }
 
 /**
- * Lấy tên phụ tiếng Anh (chỉ khi đã duyệt và đang ở chế độ EN).
+ * Lấy tên phụ tiếng Anh (chỉ khi đã APPROVED hoặc gắn nhãn DEMO-UNREVIEWED và đang ở chế độ EN).
  * Không bao giờ thay thế tên gốc sản phẩm.
  */
 export function getEnglishSubtitle(med: any, lng?: string): string | null {
   if (!isEnglishMode(lng)) return null;
-  const approvedEn = getApprovedEnglishTranslation(med);
-  const enName = typeof approvedEn?.name === 'string' ? approvedEn.name.trim() : '';
+  const displayableEn = getDisplayableEnglishTranslation(med);
+  const enName = typeof displayableEn?.name === 'string' ? displayableEn.name.trim() : '';
   return enName || null;
 }
 

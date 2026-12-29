@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 
 const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
+const DEMO_UNREVIEWED_MARKER = 'DEMO-UNREVIEWED';
 const ALLOWED_TRANSLATION_FIELDS = [
   'name',
   'active_ingredient',
@@ -109,9 +110,83 @@ function buildApprovedTranslationPayload(item) {
 }
 
 /**
- * Lập kế hoạch nạp (không tác động Database) từ mảng items hoặc object `{ items: [...] }`.
+ * Tạo payload `translation_en` hợp lệ cho chế độ DEMO đồ án (cờ `--demo`).
+ * Chỉ nhận các mục `status === 'DRAFT'`, gắn rõ `reviewedBy = 'DEMO-UNREVIEWED'`
+ * và tuyệt đối không ghi đè mục đã `APPROVED` hay `REJECTED`.
  */
-function planTranslationImport(rawJson) {
+function buildDemoTranslationPayload(item) {
+  if (!item || typeof item !== 'object') {
+    return { ok: false, reason: 'Mục không hợp lệ (không phải object)' };
+  }
+
+  const tr = item.translation_en;
+  if (!tr || typeof tr !== 'object') {
+    return { ok: false, reason: 'Thiếu trường translation_en' };
+  }
+
+  if (tr.status !== 'DRAFT') {
+    return {
+      ok: false,
+      reason: `Bỏ qua ở chế độ --demo vì trạng thái là '${tr.status || 'MISSING'}' (chỉ nạp DRAFT, không ghi đè APPROVED/REJECTED)`,
+    };
+  }
+
+  const id = typeof item._id === 'string' ? item._id.trim() : '';
+  if (!OBJECT_ID_REGEX.test(id)) {
+    return {
+      ok: false,
+      reason: `Mã _id không hợp lệ (cần ObjectId 24 ký tự hex): '${id}'`,
+    };
+  }
+
+  const payload = {
+    status: 'DRAFT',
+    reviewedBy: DEMO_UNREVIEWED_MARKER,
+    reviewedAt: new Date(),
+  };
+
+  for (const field of ALLOWED_TRANSLATION_FIELDS) {
+    const cleaned = normalizeOptionalText(tr[field]);
+    if (cleaned) {
+      payload[field] = cleaned;
+    }
+  }
+
+  const hasAnyContent = ALLOWED_TRANSLATION_FIELDS.some((field) => Boolean(payload[field]));
+  if (!hasAnyContent) {
+    return {
+      ok: false,
+      reason: 'Mục DRAFT không có trường nội dung tiếng Anh nào để nạp demo',
+    };
+  }
+
+  return { ok: true, id, payload };
+}
+
+/**
+ * Trích xuất tên server (host) an toàn từ MongoDB URI, tuyệt đối không in tài khoản/mật khẩu.
+ */
+function extractSafeDbHost(uri) {
+  if (!uri || typeof uri !== 'string') return '(chưa cấu hình)';
+  try {
+    const withoutScheme = uri.replace(/^mongodb(?:\+srv)?:\/\//i, '');
+    const afterAuth = withoutScheme.includes('@')
+      ? withoutScheme.slice(withoutScheme.lastIndexOf('@') + 1)
+      : withoutScheme;
+    const hostPart = afterAuth.split('/')[0].split('?')[0];
+    return hostPart || '(không xác định)';
+  } catch {
+    return '(không xác định)';
+  }
+}
+
+/**
+ * Lập kế hoạch nạp (không tác động Database) từ mảng items hoặc object `{ items: [...] }`.
+ * - Mặc định (`demo: false`): chỉ nạp mục `APPROVED` có `reviewedBy`.
+ * - Khi `demo: true`: chỉ nạp mục `DRAFT` và gắn `reviewedBy = 'DEMO-UNREVIEWED'`.
+ */
+function planTranslationImport(rawJson, options = {}) {
+  const isDemo = Boolean(options.demo);
   const items = Array.isArray(rawJson)
     ? rawJson
     : Array.isArray(rawJson?.items)
@@ -129,7 +204,9 @@ function planTranslationImport(rawJson) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const label = item?.sku || item?._id || `index:${i}`;
-    const res = buildApprovedTranslationPayload(item);
+    const res = isDemo
+      ? buildDemoTranslationPayload(item)
+      : buildApprovedTranslationPayload(item);
 
     if (!res.ok) {
       skipped.push({ index: i, label, status: item?.translation_en?.status || 'MISSING', reason: res.reason });
@@ -157,6 +234,7 @@ function planTranslationImport(rawJson) {
   }
 
   return {
+    mode: isDemo ? 'DEMO' : 'APPROVED_ONLY',
     total: items.length,
     approvedCount: toUpdate.length,
     skippedCount: skipped.length,
@@ -205,12 +283,15 @@ function parseCliArgs(argv) {
   const args = {
     file: path.resolve(__dirname, 'data/medicine_translation_en_draft.json'),
     apply: false,
+    demo: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--apply') {
       args.apply = true;
+    } else if (token === '--demo') {
+      args.demo = true;
     } else if (token === '--dry-run') {
       args.apply = false;
     } else if (token === '--file' && argv[i + 1]) {
@@ -230,13 +311,29 @@ async function runCli(argv = process.argv.slice(2)) {
     throw new Error(`Không tìm thấy file JSON đầu vào: ${args.file}`);
   }
 
+  // Nạp biến môi trường để in thông tin DB & server an toàn cả ở chế độ dry-run
+  require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+  const uri =
+    process.env.MONGODB_URI ||
+    process.env.MONGO_URI ||
+    process.env.INVENTORY_MONGO_URI ||
+    process.env.INVENTORY_DB_URI;
+  const dbName =
+    process.env.INVENTORY_DB_NAME ||
+    process.env.MONGODB_DB_NAME ||
+    process.env.MONGO_DB_NAME ||
+    (uri ? (uri.replace(/^mongodb(?:\+srv)?:\/\/[^/]+\/?/i, '').split('?')[0] || undefined) : undefined);
+
   const rawContent = fs.readFileSync(args.file, 'utf8');
   const parsed = JSON.parse(rawContent);
-  const plan = planTranslationImport(parsed);
+  const plan = planTranslationImport(parsed, { demo: args.demo });
 
   console.log(`📄 File: ${args.file}`);
-  console.log(`🧭 Chế độ: ${args.apply ? 'APPLY (GHI DB - CHỈ trường translation_en)' : 'DRY-RUN (CHỈ MÔ PHỎNG, KHÔNG GHI DB)'}`);
-  console.log(`📊 Tổng số mục: ${plan.total} | Hợp lệ để nạp (APPROVED): ${plan.approvedCount} | Bỏ qua: ${plan.skippedCount}`);
+  console.log(`🗄️  Database: ${dbName || '(mặc định từ URI)'} | Server: ${extractSafeDbHost(uri)}`);
+  console.log(
+    `🧭 Chế độ: ${args.apply ? 'APPLY (GHI DB - CHỈ trường translation_en)' : 'DRY-RUN (CHỈ MÔ PHỎNG, KHÔNG GHI DB)'} | Nguồn: ${args.demo ? `DEMO (DRAFT -> reviewedBy='${DEMO_UNREVIEWED_MARKER}')` : 'APPROVED_ONLY'}`,
+  );
+  console.log(`📊 Tổng số mục: ${plan.total} | Hợp lệ để nạp: ${plan.approvedCount} | Bỏ qua: ${plan.skippedCount}`);
 
   if (plan.skipped.length > 0) {
     console.log('\n--- Danh sách bỏ qua ---');
@@ -246,7 +343,7 @@ async function runCli(argv = process.argv.slice(2)) {
   }
 
   if (plan.toUpdate.length > 0) {
-    console.log('\n--- Danh sách mục APPROVED sẽ cập nhật ($set.translation_en) ---');
+    console.log(`\n--- Danh sách mục ${args.demo ? 'DEMO DRAFT' : 'APPROVED'} sẽ cập nhật ($set.translation_en) ---`);
     for (const u of plan.toUpdate) {
       console.log(`  - ${u.id} (${u.sku || 'no-sku'}) | ${u.name}`);
     }
@@ -254,33 +351,23 @@ async function runCli(argv = process.argv.slice(2)) {
 
   if (!args.apply) {
     console.log('\n✅ Hoàn tất DRY-RUN. Không có thay đổi nào được ghi vào Database.');
-    console.log('💡 Để nạp thực tế các mục APPROVED sau khi dược sĩ duyệt, chạy lại kèm cờ --apply.');
+    console.log(
+      args.demo
+        ? '💡 Để nạp thực tế bản DEMO đồ án, chạy lại kèm cờ --demo --apply.'
+        : '💡 Để nạp thực tế các mục APPROVED sau khi dược sĩ duyệt, chạy lại kèm cờ --apply.',
+    );
     return;
   }
 
   if (plan.toUpdate.length === 0) {
-    console.log('\nℹ️ Không có mục APPROVED hợp lệ nào để ghi. Kết thúc an toàn (không mở kết nối DB).');
+    console.log('\nℹ️ Không có mục hợp lệ nào để ghi. Kết thúc an toàn (không mở kết nối DB).');
     return;
   }
 
-  // Nạp biến môi trường và kết nối MongoDB chỉ khi có cờ --apply và có ít nhất 1 mục APPROVED
-  require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
   const { MongoClient, ObjectId } = require('mongodb');
-  const uri =
-    process.env.MONGODB_URI ||
-    process.env.MONGO_URI ||
-    process.env.INVENTORY_MONGO_URI ||
-    process.env.INVENTORY_DB_URI;
-
   if (!uri) {
     throw new Error('Thiếu biến môi trường MONGODB_URI để kết nối Database.');
   }
-
-  const dbName =
-    process.env.INVENTORY_DB_NAME ||
-    process.env.MONGODB_DB_NAME ||
-    process.env.MONGO_DB_NAME ||
-    undefined;
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
   try {
@@ -306,8 +393,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEMO_UNREVIEWED_MARKER,
   ALLOWED_TRANSLATION_FIELDS,
   buildApprovedTranslationPayload,
+  buildDemoTranslationPayload,
+  extractSafeDbHost,
   planTranslationImport,
   executeTranslationPlan,
   parseCliArgs,

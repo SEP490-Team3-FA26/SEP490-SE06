@@ -3,10 +3,12 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatVND } from '../../i18n/format';
 import {
+  EN_DEMO_DISCLAIMER,
   EN_FIELD_NOT_AVAILABLE,
   EN_UNAVAILABLE_NOTE,
   getEnglishSubtitle,
   getLocalizedMedicineField,
+  isDemoEnglishTranslation,
   translateDosageForm,
   translateOrigin,
   translatePackagingSpec,
@@ -130,6 +132,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     ? translatePackagingSpec(packSpec, currentLng)
     : formatUnitLabel(med.unit || t('detail.defaultBox'));
   const englishSubtitle = getEnglishSubtitle(med, currentLng);
+  const isDemoTranslation = isEnglish && isDemoEnglishTranslation(med);
   const localizedIngredient = getLocalizedMedicineField(med, 'active_ingredient', currentLng);
   const localizedUses = getLocalizedMedicineField(med, 'cong_dung', currentLng);
   const localizedDosage = getLocalizedMedicineField(med, 'cach_dung', currentLng);
@@ -289,6 +292,12 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               <p className="text-sm sm:text-base font-semibold text-slate-500 italic mt-1">
                 {englishSubtitle}
               </p>
+            )}
+            {isDemoTranslation && (
+              <div className="mt-2 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-semibold inline-flex items-center gap-1.5">
+                <Info size={13} className="shrink-0 text-[#0057cd]" />
+                <span>{EN_DEMO_DISCLAIMER}</span>
+              </div>
             )}
           </div>
 
@@ -567,6 +576,12 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
         {/* Nội dung theo từng Tab */}
         <div className="text-slate-700 text-xs sm:text-sm leading-relaxed space-y-4">
+          {isDemoTranslation && (
+            <div className="px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold flex items-center gap-2">
+              <Info size={14} className="shrink-0 text-[#0057cd]" />
+              <span>{EN_DEMO_DISCLAIMER}</span>
+            </div>
+          )}
           {activeTab === 'info' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.usesHeading')}</h3>

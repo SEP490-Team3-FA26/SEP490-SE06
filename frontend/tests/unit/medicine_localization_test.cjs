@@ -66,6 +66,11 @@ assert.strictEqual(
   loc.EN_FIELD_NOT_AVAILABLE,
   'Not available, please ask our pharmacist',
 );
+assert.strictEqual(
+  loc.EN_DEMO_DISCLAIMER,
+  'Sample translation for a student project, not reviewed by a pharmacist.',
+);
+assert.strictEqual(loc.DEMO_UNREVIEWED_MARKER, 'DEMO-UNREVIEWED');
 assert.strictEqual(loc.getEnglishSubtitle(approvedMedicine, 'en'), 'Panadol Extra Red');
 assert.strictEqual(loc.getEnglishSubtitle(approvedMedicine, 'vi'), null);
 const resEn = loc.getLocalizedMedicineField(approvedMedicine, 'cong_dung', 'en');
@@ -141,11 +146,35 @@ const draftMedicine = {
     status: 'DRAFT',
   },
 };
+assert.strictEqual(loc.isDemoEnglishTranslation(draftMedicine), false);
 assert.strictEqual(loc.getEnglishSubtitle(draftMedicine, 'en'), null);
 const resDraft = loc.getLocalizedMedicineField(draftMedicine, 'cong_dung', 'en');
 assert.strictEqual(resDraft.text, 'Giảm đau, hạ sốt');
 assert.strictEqual(resDraft.isFallbackToVi, true);
+assert.strictEqual(resDraft.isDemo, false);
 assert.strictEqual(loc.hasMissingApprovedEnglishInfo(draftMedicine, 'en'), true);
+
+// Bản demo đồ án: DRAFT + reviewedBy === 'DEMO-UNREVIEWED' được hiển thị kèm cờ isDemo
+const demoMedicine = {
+  ...approvedMedicine,
+  translation_en: {
+    ...approvedMedicine.translation_en,
+    chong_chi_dinh: '',
+    status: 'DRAFT',
+    reviewedBy: 'DEMO-UNREVIEWED',
+  },
+};
+assert.strictEqual(loc.isDemoEnglishTranslation(demoMedicine), true);
+assert.strictEqual(loc.getApprovedEnglishTranslation(demoMedicine), null);
+assert.strictEqual(loc.getEnglishSubtitle(demoMedicine, 'en'), 'Panadol Extra Red');
+const resDemo = loc.getLocalizedMedicineField(demoMedicine, 'cong_dung', 'en');
+assert.strictEqual(resDemo.text, 'Relieves mild to moderate pain and fever.');
+assert.strictEqual(resDemo.isFallbackToVi, false);
+assert.strictEqual(resDemo.isDemo, true);
+const resDemoEmpty = loc.getLocalizedMedicineField(demoMedicine, 'chong_chi_dinh', 'en');
+assert.strictEqual(resDemoEmpty.text, '');
+assert.strictEqual(resDemoEmpty.isFallbackToVi, false);
+assert.strictEqual(resDemoEmpty.isDemo, true);
 assert.strictEqual(loc.translatePackagingSpec('Hộp 1 vỉ x 1 viên', 'en'), 'Box of 1 blister x 1 tablet');
 assert.strictEqual(loc.translatePackagingSpec('Hộp 20 gói x 3g', 'en'), 'Box of 20 sachets x 3g');
 assert.strictEqual(loc.translateOrigin('pháp', 'en'), 'France');
@@ -284,6 +313,10 @@ assert.ok(preLineMatches.length >= 6, 'Phải có whitespace-pre-line trên cả
 assert.ok(
   detailViewSrc.includes('EN_FIELD_NOT_AVAILABLE'),
   'ProductDetailView phải dùng EN_FIELD_NOT_AVAILABLE cho trường trống ở bản EN',
+);
+assert.ok(
+  detailViewSrc.includes('EN_DEMO_DISCLAIMER') && detailViewSrc.includes('isDemoEnglishTranslation'),
+  'ProductDetailView phải hiện EN_DEMO_DISCLAIMER cho bản DEMO-UNREVIEWED',
 );
 console.log(`PASS [ProductDetailView] Đã xác minh ${preLineMatches.length} khối whitespace-pre-line và fallback trường trống EN.`);
 

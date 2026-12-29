@@ -148,5 +148,30 @@ describe('MedicineMapper - translation_en (optional & approval-gated)', () => {
     const detailApproved = await svcApproved.getMedicineById(baseMed._id);
     expect(detailApproved.translation_en?.status).toBe('APPROVED');
     expect(detailApproved.translation_en?.name).toBe('Panadol Extra Red');
+
+    // Bản demo đồ án: chỉ trả về khi DRAFT kèm đúng marker DEMO-UNREVIEWED
+    const svcDemo = makeService({
+      ...baseMed,
+      translation_en: {
+        name: 'Panadol Extra Red Demo',
+        status: 'DRAFT',
+        reviewedBy: 'DEMO-UNREVIEWED',
+      },
+    });
+    const detailDemo = await svcDemo.getMedicineById(baseMed._id);
+    expect(detailDemo.translation_en?.status).toBe('DRAFT');
+    expect(detailDemo.translation_en?.reviewedBy).toBe('DEMO-UNREVIEWED');
+
+    // REJECTED kể cả có gắn DEMO-UNREVIEWED vẫn phải bị chặn hoàn toàn
+    const svcRejectedDemo = makeService({
+      ...baseMed,
+      translation_en: {
+        name: 'Blocked Rejected Demo',
+        status: 'REJECTED',
+        reviewedBy: 'DEMO-UNREVIEWED',
+      },
+    });
+    const detailRejectedDemo = await svcRejectedDemo.getMedicineById(baseMed._id);
+    expect(detailRejectedDemo.translation_en).toBeUndefined();
   });
 });

@@ -132,4 +132,41 @@ describe('import-medicine-translations script & draft JSON', () => {
 
     expect(() => importer.planTranslationImport({ wrong: true })).toThrow();
   });
+
+  it('[Normal Values] cờ --demo nạp đủ 10 mục DRAFT với reviewedBy = DEMO-UNREVIEWED và chỉ ghi translation_en', () => {
+    const argsDemo = importer.parseCliArgs(['--demo', '--file', 'sample.json']);
+    expect(argsDemo.demo).toBe(true);
+    expect(argsDemo.apply).toBe(false);
+
+    const raw = JSON.parse(fs.readFileSync(DRAFT_JSON_PATH, 'utf8'));
+    const plan = importer.planTranslationImport(raw, { demo: true });
+    expect(plan.mode).toBe('DEMO');
+    expect(plan.approvedCount).toBe(10);
+    expect(plan.skippedCount).toBe(0);
+
+    for (const entry of plan.toUpdate) {
+      expect(Object.keys(entry.updateDoc)).toEqual(['$set']);
+      expect(Object.keys(entry.updateDoc.$set)).toEqual(['translation_en']);
+      expect(entry.updateDoc.$set.translation_en.status).toBe('DRAFT');
+      expect(entry.updateDoc.$set.translation_en.reviewedBy).toBe('DEMO-UNREVIEWED');
+    }
+
+    // Đảm bảo --demo không ghi đè APPROVED hay REJECTED
+    const mixedPlan = importer.planTranslationImport(
+      {
+        items: [
+          approvedItem,
+          { ...approvedItem, _id: '6a21fb415c7da3137a16c8a7', translation_en: { ...approvedItem.translation_en, status: 'REJECTED' } },
+        ],
+      },
+      { demo: true },
+    );
+    expect(mixedPlan.approvedCount).toBe(0);
+    expect(mixedPlan.skippedCount).toBe(2);
+
+    // Đảm bảo extractSafeDbHost không bao giờ lộ tài khoản/mật khẩu
+    expect(importer.extractSafeDbHost('mongodb+srv://user:secretpass@cluster0.example.mongodb.net/WDP201?retryWrites=true')).toBe(
+      'cluster0.example.mongodb.net',
+    );
+  });
 });
