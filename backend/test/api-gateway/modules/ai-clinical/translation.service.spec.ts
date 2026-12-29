@@ -54,6 +54,7 @@ describe('TranslationService', () => {
       }));
       ctor.find = jest.fn();
       ctor.findOne = jest.fn();
+      ctor.findOneAndUpdate = jest.fn();
       ctor.countDocuments = jest.fn();
       return ctor;
     };
@@ -177,20 +178,30 @@ describe('TranslationService', () => {
       expect(res.data.ragContextUsed).toBe(true);
     });
 
-    it('liên kết mã đơn hàng vào phiên dịch thành công', async () => {
-      const activeSession: any = {
+    it('liên kết mã đơn hàng vào phiên dịch thành công (atomic findOneAndUpdate)', async () => {
+      const updatedSession: any = {
         sessionId: 'TR-100',
         branchId: 'BR-001',
-        status: 'ACTIVE',
-        save: jest.fn().mockResolvedValue(true),
+        status: 'LINKED_TO_ORDER',
+        orderCode: 123456,
         toObject: jest.fn().mockReturnValue({ sessionId: 'TR-100', status: 'LINKED_TO_ORDER', orderCode: 123456 }),
       };
-      sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(updatedSession),
+      });
 
       const res = await service.linkOrder('TR-100', 123456, mockPharmacist);
       expect(res.success).toBe(true);
-      expect(activeSession.orderCode).toBe(123456);
-      expect(activeSession.status).toBe('LINKED_TO_ORDER');
+      expect(res.data.orderCode).toBe(123456);
+      expect(res.data.status).toBe('LINKED_TO_ORDER');
+      expect(sessionModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'TR-100',
+          branchId: 'BR-001',
+        }),
+        { $set: { orderCode: 123456, status: 'LINKED_TO_ORDER' } },
+        { new: true },
+      );
     });
   });
 
