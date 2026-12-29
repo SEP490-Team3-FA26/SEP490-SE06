@@ -260,6 +260,16 @@ assert.ok(underBarMatch[0].includes('setSearchQuery(tag)'), 'Phải giữ nguyê
 assert.ok(underBarMatch[0].includes('handleSearchSubmit(undefined, tag)'), 'Phải giữ nguyên từ khóa tiếng Việt khi submit');
 assert.ok(underBarMatch[0].includes('{trMenu(tag)}'), 'Phải hiển thị nhãn đã dịch bằng trMenu(tag)');
 
+// Hàng tag dưới ô tìm kiếm phải dùng flex-wrap (không cắt tag cuối ở màn hình hẹp)
+assert.ok(
+  headerSrc.includes('min-h-4 shrink-0 flex flex-wrap items-center gap-x-2'),
+  'Hàng tag dưới ô tìm kiếm phải dùng flex-wrap để không bị cắt tag như Vitamin C',
+);
+assert.ok(
+  !headerSrc.includes('h-4 shrink-0 flex items-center gap-2 overflow-x-auto scrollbar-none'),
+  'Không được giữ class h-4 overflow-x-auto cũ làm cắt tag trên màn hình hẹp',
+);
+
 // Cả 2 nút mic (desktop & mobile) phải được ẩn khi ở bản EN
 const micButtonMatches = headerSrc.match(/\{!isEnglish && \(\s*<button[\s\S]*?<Mic size=/g) || [];
 assert.strictEqual(micButtonMatches.length, 2, 'Cả 2 nút mic (desktop & mobile) phải được bọc điều kiện !isEnglish');
