@@ -3,7 +3,7 @@
  * Tuân thủ Test-Coupled Mandate với đầy đủ 3 nhóm giá trị:
  * [Normal Values], [Boundary Values], [Abnormal Values].
  */
-import { MedicineMapper } from './medicine.mapper';
+import { MedicineMapper } from '../../../apps/inventory-service/src/medicine/medicine.mapper';
 
 describe('MedicineMapper - translation_en (optional & approval-gated)', () => {
   const baseMed = {
