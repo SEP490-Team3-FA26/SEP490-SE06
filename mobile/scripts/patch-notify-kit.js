@@ -12,6 +12,8 @@
 const fs = require('fs');
 const path = require('path');
 
+let patchMissCount = 0;
+
 function patchFile(relativePath, patchName, transformFn, verifyMarker) {
   const fullPath = path.resolve(__dirname, relativePath);
   if (!fs.existsSync(fullPath)) {
@@ -26,6 +28,7 @@ function patchFile(relativePath, patchName, transformFn, verifyMarker) {
   } else if (!verifyMarker || original.includes(verifyMarker)) {
     console.log(`[patch-notify-kit] Da duoc patch tu truoc: ${patchName}`);
   } else {
+    patchMissCount += 1;
     console.warn(`[patch-notify-kit] CANH BAO PATCH MISS (khong tim thay pattern): ${patchName}`);
   }
 }
@@ -349,7 +352,7 @@ patchFile(
 
     const newCancelLine = `                      // Cancel a notification created with notifee
                       notificationManagerCompat.cancel(tag, id.hashCode());
-                      if ("fire_emergency_active_alert".equals(id)) {
+                      if (id != null && id.startsWith("fire_emergency_")) {
                         stopNativeEmergencyVibration(getApplicationContext());
                       }`;
 
@@ -373,11 +376,18 @@ patchFile(
       NotificationManagerCompat.from(context).notify(tag, id, notification);
     } catch (RuntimeException e) {
       Logger.w(TAG, "CallStyle notify() rejected by OS, retrying with standard high-priority template", e);
-      if (notification != null && notification.extras != null) {
-        notification.extras.remove("android.template");
-        notification.extras.remove("android.callType");
+      try {
+        if (notification != null && notification.extras != null) {
+          notification.extras.remove("android.template");
+          notification.extras.remove("android.callType");
+          notification.extras.remove("android.callPerson");
+          notification.extras.remove("android.answerIntent");
+          notification.extras.remove("android.declineIntent");
+        }
+        NotificationManagerCompat.from(context).notify(tag, id, notification);
+      } catch (RuntimeException fallbackErr) {
+        Logger.e(TAG, "Fallback notify() also failed", fallbackErr);
       }
-      NotificationManagerCompat.from(context).notify(tag, id, notification);
     }
   }
 `;
@@ -420,11 +430,18 @@ patchFile(
       NotificationManagerCompat.from(context).notify(tag, id, notification);
     } catch (RuntimeException e) {
       Logger.w(TAG, "CallStyle notify() rejected by OS, retrying with standard high-priority template", e);
-      if (notification != null && notification.extras != null) {
-        notification.extras.remove("android.template");
-        notification.extras.remove("android.callType");
+      try {
+        if (notification != null && notification.extras != null) {
+          notification.extras.remove("android.template");
+          notification.extras.remove("android.callType");
+          notification.extras.remove("android.callPerson");
+          notification.extras.remove("android.answerIntent");
+          notification.extras.remove("android.declineIntent");
+        }
+        NotificationManagerCompat.from(context).notify(tag, id, notification);
+      } catch (RuntimeException fallbackErr) {
+        Logger.e(TAG, "Fallback notify() also failed", fallbackErr);
       }
-      NotificationManagerCompat.from(context).notify(tag, id, notification);
     }
   }
 
@@ -499,10 +516,22 @@ patchFile(
       }
       String deviceId =
           data.get("deviceId") != null ? data.get("deviceId") : "KHO-TONG-GSP";
+      String stationName =
+          data.get("stationName") != null && !data.get("stationName").isEmpty()
+              ? data.get("stationName")
+              : deviceId;
+      String facilityName =
+          data.get("facilityName") != null && !data.get("facilityName").isEmpty()
+              ? data.get("facilityName")
+              : "Kho Tổng GSP";
+      String threshold =
+          data.get("threshold") != null && !data.get("threshold").isEmpty()
+              ? data.get("threshold")
+              : "50.0";
       String temp = data.get("temp") != null ? data.get("temp") : "N/A";
       String isTest = data.get("isTest") != null ? data.get("isTest") : "false";
       if (body == null || body.isEmpty()) {
-        body = "Nhiệt độ " + temp + "°C • Trạm " + deviceId;
+        body = "Nhiệt độ " + temp + "°C (≥ " + threshold + "°C) • " + stationName;
       }
 
       String alertId = data.get("alertId");
@@ -540,14 +569,17 @@ patchFile(
       Bundle notificationBundle = new Bundle();
       notificationBundle.putString("id", notifId);
       notificationBundle.putString("title", title);
-      notificationBundle.putString("subtitle", "Kho Tổng GSP • ABC Pharmacy");
-      notificationBundle.putString("body", "Nhiệt độ " + temp + "°C • Trạm " + deviceId);
+      notificationBundle.putString("subtitle", facilityName + " • ABC Pharmacy");
+      notificationBundle.putString("body", "Nhiệt độ " + temp + "°C (≥ " + threshold + "°C) • " + stationName);
 
       Bundle dataBundle = new Bundle();
       dataBundle.putString("type", "FIRE_EMERGENCY");
       dataBundle.putString("title", title);
       dataBundle.putString("body", body);
       dataBundle.putString("deviceId", deviceId);
+      dataBundle.putString("stationName", stationName);
+      dataBundle.putString("facilityName", facilityName);
+      dataBundle.putString("threshold", threshold);
       dataBundle.putString("temp", temp);
       dataBundle.putString("isTest", isTest);
       dataBundle.putString("alertId", alertId);
@@ -891,23 +923,28 @@ patchFile(
         .addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);`;
-    const replacement = `    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-      setShowWhenLocked(true);
-      setTurnScreenOn(true);
-    }
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-      android.app.KeyguardManager km =
-          (android.app.KeyguardManager) getSystemService(android.content.Context.KEYGUARD_SERVICE);
-      if (km != null) {
-        km.requestDismissKeyguard(this, null);
+    const replacement = `    try {
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+        setShowWhenLocked(true);
+        setTurnScreenOn(true);
       }
-    }
-    getWindow()
-        .addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);`;
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        android.app.KeyguardManager km =
+            (android.app.KeyguardManager) getSystemService(android.content.Context.KEYGUARD_SERVICE);
+        if (km != null) {
+          km.requestDismissKeyguard(this, null);
+        }
+      }
+      if (getWindow() != null) {
+        getWindow()
+            .addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+      }
+    } catch (Throwable ignored) {
+    }`;
     if (content.includes(target) && !content.includes('requestDismissKeyguard')) {
       return content.replace(target, replacement);
     }
@@ -934,3 +971,20 @@ patchFile(
   },
   'CMAKE_OBJECT_PATH_MAX 210'
 );
+
+// 11. Bổ sung rule giữ nguyên NotificationManager.triggerNativeFireEmergencyCall trước R8/ProGuard cho Release APK
+patchFile(
+  '../node_modules/react-native-notify-kit/android/proguard-rules.pro',
+  'react-native-notify-kit/android/proguard-rules.pro (Keep FireEmergency reflection)',
+  (content) => {
+    const marker = 'triggerNativeFireEmergencyCall';
+    if (content.includes(marker)) return content;
+    return `${content.trimEnd()}\n\n# Keep native FCM fire emergency reflection target in R8 Release builds\n-keep class app.notifee.core.NotificationManager {\n  public static void triggerNativeFireEmergencyCall(android.content.Context, java.util.Map);\n  public static void stopNativeEmergencyVibration(android.content.Context);\n}\n`;
+  },
+  'triggerNativeFireEmergencyCall'
+);
+
+if (patchMissCount > 0 && (process.env.CI === 'true' || process.env.CI === '1')) {
+  console.error(`[patch-notify-kit] LOI NGHIEM TRONG: Co ${patchMissCount} patch khong khop trong moi truong CI!`);
+  process.exit(1);
+}

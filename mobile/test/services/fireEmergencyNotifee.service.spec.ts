@@ -83,12 +83,13 @@ describe('FireEmergencyNotifeeService (Cảnh Báo Hỏa Hoạn Full-Screen APK 
       await FireEmergencyNotifeeService.triggerFireEmergencyAlarm(payload);
 
       expect(FireEmergencyNotifeeService.getIsAlarmActive()).toBe(true);
-      expect(FireEmergencyNotifeeService.getCurrentPayload()).toEqual(payload);
+      expect(FireEmergencyNotifeeService.getCurrentPayload()).toEqual(expect.objectContaining(payload));
       expect(Vibration.vibrate).toHaveBeenCalledWith([0, 1000, 500, 1000, 500, 1000], true);
       expect(mockCreateChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           id: FIRE_CHANNEL_ID,
           sound: 'content://settings/system/ringtone',
+          vibrationPattern: [100, 1000, 500, 1000, 500, 1000],
           bypassDnd: true,
         })
       );
@@ -102,7 +103,7 @@ describe('FireEmergencyNotifeeService (Cảnh Báo Hỏa Hoạn Full-Screen APK 
             lightUpScreen: true,
             category: 'call',
             sound: 'content://settings/system/ringtone',
-            asForegroundService: true,
+            asForegroundService: false,
             actions: [
               { title: 'TẮT CÒI', pressAction: { id: 'stop_alarm' } },
               { title: 'TIẾP NHẬN', pressAction: { id: 'answer_alarm', launchActivity: 'default' } },
@@ -192,19 +193,22 @@ describe('FireEmergencyNotifeeService (Cảnh Báo Hỏa Hoạn Full-Screen APK 
   // 2. [Boundary Values] Giá trị biên và fallback Android 14+
   // =========================================================================
   describe('[Boundary Values] - Chống trùng lặp và fallback ForegroundService', () => {
-    it('Tự động fallback sang asForegroundService: false nếu Android 14+ từ chối khởi chạy ForegroundService từ nền', async () => {
-      mockDisplayNotification
-        .mockRejectedValueOnce(new Error('ForegroundServiceStartNotAllowedException'))
-        .mockResolvedValueOnce(FIRE_NOTIFICATION_ID);
-
+    it('Hiển thị thông báo khẩn cấp với asForegroundService: false và chống trùng lặp theo cùng alertId (Socket + FCM)', async () => {
       await FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
         title: 'CHÁY KHO',
         temp: '70.0',
+        alertId: 'fire_ESP32_1001',
+      });
+      await FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
+        title: 'CHÁY KHO',
+        temp: '71.0',
+        alertId: 'fire_ESP32_1001',
       });
 
-      expect(mockDisplayNotification).toHaveBeenCalledTimes(2);
-      expect(mockDisplayNotification.mock.calls[0][0].android.asForegroundService).toBe(true);
-      expect(mockDisplayNotification.mock.calls[1][0].android.asForegroundService).toBe(false);
+      expect(mockDisplayNotification).toHaveBeenCalledTimes(1);
+      expect(mockDisplayNotification.mock.calls[0][0].android.asForegroundService).toBe(false);
+      expect(Vibration.vibrate).toHaveBeenCalledTimes(1);
+      expect(FireEmergencyNotifeeService.getCurrentPayload()?.temp).toBe('71.0');
     });
 
     it('Dập tắt báo động khi chưa kích hoạt không phát sinh lỗi ngoại lệ', async () => {

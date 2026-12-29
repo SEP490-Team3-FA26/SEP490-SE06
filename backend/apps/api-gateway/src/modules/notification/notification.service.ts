@@ -57,7 +57,7 @@ export class NotificationService {
     if (role === "admin" || role === "head_branch" || role === "director") {
       rooms.push("admin");
     }
-    if (role === "warehouse") {
+    if (role === "warehouse" || role === "warehouse_manager" || role === "warehouse_staff") {
       rooms.push("warehouse");
     }
     if (role === "pharmacist" && isBranchPIC) {
@@ -121,12 +121,27 @@ export class NotificationService {
   }
 
   /**
-   * Đánh dấu đã đọc (thêm userId vào readBy array)
+   * Đánh dấu đã đọc (chỉ cho phép đánh dấu và trả về thông báo thuộc phòng của người dùng hiện tại, chống IDOR)
    */
-  async markAsRead(notificationId: string, userId: string) {
+  async markAsRead(
+    notificationId: string,
+    userId: string,
+    role?: string,
+    branchId?: string,
+    isBranchPIC?: boolean,
+  ) {
+    const filter: Record<string, any> = { _id: notificationId };
+    if (role) {
+      const normalizedRole = String(role).toLowerCase();
+      if (normalizedRole !== 'admin' && normalizedRole !== 'director' && normalizedRole !== 'head_branch') {
+        const rooms = this.getUserRooms(role, branchId, isBranchPIC);
+        if (rooms.length === 0) return null;
+        filter.targetRoom = { $in: rooms };
+      }
+    }
     return this.notificationModel
-      .findByIdAndUpdate(
-        notificationId,
+      .findOneAndUpdate(
+        filter,
         { $addToSet: { readBy: userId } },
         { new: true },
       )
@@ -159,8 +174,12 @@ export class NotificationService {
     isBranchPIC?: boolean,
   ) {
     const normalizedRole = String(role || '').toLowerCase();
-    if (normalizedRole === 'admin' || normalizedRole === 'director') {
+    if (normalizedRole === 'admin' || normalizedRole === 'director' || normalizedRole === 'head_branch') {
       return this.notificationModel.findByIdAndDelete(notificationId).exec();
+    }
+    // Chặn nhân viên cấp thấp (pharmacist, warehouse_staff) xóa vật lý cảnh báo dùng chung của cả cơ sở (như báo cháy / quá nhiệt GSP)
+    if (!['branch', 'warehouse', 'warehouse_manager'].includes(normalizedRole)) {
+      return null;
     }
     const rooms = this.getUserRooms(role, branchId, isBranchPIC);
     if (rooms.length === 0) return null;

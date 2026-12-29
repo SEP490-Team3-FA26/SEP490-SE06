@@ -39,6 +39,7 @@ export function DirectorLayout() {
       icon: <PackageSearch size={20} />,
       subItems: [
         { name: "Giám sát Kho & Lô", href: "/director/lot-tracking" },
+        { name: "Giám sát IoT Toàn chuỗi", href: "/director/telemetry" },
         { name: "Kho hàng Chi nhánh", href: "/director/branch-inventory" },
         { name: "Biên bản kiểm kê", href: "/director/inventory/checks" },
         { name: "Yêu cầu nhập thuốc", href: "/director/requisitions" },

@@ -8,7 +8,7 @@ export class TelemetryController {
 
   constructor(private readonly telemetryService: TelemetryService) {}
 
-  // Lắng nghe sự kiện Ingest Telemetry từ API Gateway (Event-Driven phi chặn)
+  // Lắng nghe sự kiện Ingest Telemetry từ API Gateway (kèm stationMeta đã xác thực mTLS)
   @EventPattern('sensor.telemetry.ingest')
   async handleIngest(@Payload() payload: any) {
     try {
@@ -19,13 +19,22 @@ export class TelemetryController {
     }
   }
 
-  // Lấy chỉ số quan trắc mới nhất
+  // Lấy chỉ số quan trắc mới nhất theo deviceId đã được API Gateway xác thực quyền
   @MessagePattern('inventory.sensor.get_latest')
-  async getLatest(@Payload() payload: { deviceId?: string }) {
-    return await this.telemetryService.getLatest(payload?.deviceId);
+  async getLatest(
+    @Payload()
+    payload: {
+      deviceId?: string;
+      trustedByGateway?: boolean;
+    },
+  ) {
+    return await this.telemetryService.getLatest(
+      payload?.deviceId,
+      payload?.trustedByGateway,
+    );
   }
 
-  // Lấy dữ liệu chuỗi thời gian lịch sử (5m, 1h, 24h, 7d hoặc theo khoảng thời gian quá khứ)
+  // Lấy dữ liệu chuỗi thời gian lịch sử theo deviceId đã được API Gateway xác thực quyền
   @MessagePattern('inventory.sensor.get_history')
   async getHistory(
     @Payload()
@@ -34,6 +43,7 @@ export class TelemetryController {
       range?: string;
       from?: string | number;
       to?: string | number;
+      trustedByGateway?: boolean;
     },
   ) {
     return await this.telemetryService.getHistory(
@@ -41,12 +51,7 @@ export class TelemetryController {
       payload?.range || '1h',
       payload?.from,
       payload?.to,
+      payload?.trustedByGateway,
     );
-  }
-
-  // Lấy danh sách các trạm cảm biến
-  @MessagePattern('inventory.sensor.get_stations')
-  async getStations() {
-    return await this.telemetryService.getStations();
   }
 }

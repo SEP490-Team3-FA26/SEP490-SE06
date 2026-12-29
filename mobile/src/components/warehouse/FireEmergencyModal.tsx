@@ -19,6 +19,9 @@ import {
 
 interface EmergencyData {
   deviceId: string;
+  stationName: string;
+  facilityName: string;
+  threshold: string;
   temp: string;
   title?: string;
   isTest?: boolean;
@@ -37,10 +40,14 @@ export const FireEmergencyModal: React.FC = () => {
   useEffect(() => {
     const unsubscribe = FireEmergencyNotifeeService.subscribe((alertPayload) => {
       if (alertPayload) {
+        const facility = String(alertPayload.facilityName || 'Kho Tổng GSP');
         setData({
           deviceId: String(alertPayload.deviceId || 'KHO-TONG-GSP'),
+          stationName: String(alertPayload.stationName || alertPayload.deviceId || 'Trạm Quan Trắc GSP'),
+          facilityName: facility,
+          threshold: String(alertPayload.threshold || '50.0'),
           temp: String(alertPayload.temp || 'N/A'),
-          title: alertPayload.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG',
+          title: alertPayload.title || `BÁO ĐỘNG HỎA HOẠN • ${facility.toUpperCase()}`,
           isTest: alertPayload.isTest ?? false,
         });
         setCallState(FireEmergencyNotifeeService.getCallState());
@@ -220,7 +227,7 @@ export const FireEmergencyModal: React.FC = () => {
                 </View>
               </View>
 
-              <Text style={styles.callerName}>Kho Tổng GSP</Text>
+              <Text style={styles.callerName}>{data.facilityName}</Text>
               <Text style={styles.callerSubtitle}>
                 ABC Pharmacy • Báo động cháy khẩn cấp
               </Text>
@@ -306,7 +313,7 @@ export const FireEmergencyModal: React.FC = () => {
 
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Ngưỡng kích hoạt cháy</Text>
-                <Text style={styles.detailValue}>&gt;= 60.0°C (Cấp độ Khẩn cấp)</Text>
+                <Text style={styles.detailValue}>&gt;= {data.threshold}°C (Cấp độ Khẩn cấp)</Text>
               </View>
               <View style={styles.detailDivider} />
 
@@ -318,7 +325,7 @@ export const FireEmergencyModal: React.FC = () => {
 
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Vị trí lắp đặt</Text>
-                <Text style={styles.detailValue}>Kho Tổng GSP (Trung Tâm)</Text>
+                <Text style={styles.detailValue}>{data.facilityName}</Text>
               </View>
 
               <View style={styles.protocolBox}>

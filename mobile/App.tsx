@@ -65,9 +65,12 @@ TaskManager.defineTask(BACKGROUND_FIRE_TASK, async ({ data, error }) => {
 
   if (payload?.type === 'FIRE_EMERGENCY') {
     await FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-      title: String(payload.alertTitle || payload.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG'),
+      title: String(payload.alertTitle || payload.title || 'BÁO ĐỘNG HỎA HOẠN KHẨN CẤP'),
       body: String(payload.alertBody || payload.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!'),
       deviceId: payload.deviceId ? String(payload.deviceId) : undefined,
+      stationName: payload.stationName ? String(payload.stationName) : undefined,
+      facilityName: payload.facilityName ? String(payload.facilityName) : undefined,
+      threshold: payload.threshold ? String(payload.threshold) : '50.0',
       temp: payload.temp ? String(payload.temp) : undefined,
       isTest: payload.isTest === 'true' || payload.isTest === true,
       alertId: payload.alertId ? String(payload.alertId) : undefined,
@@ -97,18 +100,8 @@ const App: React.FC = () => {
     }, 450);
 
     if (Platform.OS === 'android') {
-      Notifications.setNotificationChannelAsync(FIRE_CHANNEL_ID, {
-        name: 'Báo Động Hỏa Hoạn Khẩn Cấp (Đổ Chuông)',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 1000, 500, 1000, 500, 1000],
-        enableVibrate: true,
-        lightColor: '#DC2626',
-        enableLights: true,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        bypassDnd: true,
-        sound: 'default',
-      }).catch(() => {});
-
+      // Lưu ý: KHÔNG tạo lại FIRE_CHANNEL_ID ở đây để tránh race condition ghi đè sound:'default'
+      // lên channel 'fire_emergency_ring_v8' (nhạc chuông cuộc gọi liên tục) do Notifee khởi tạo độc quyền.
       Notifications.setNotificationChannelAsync('iot_temperature_critical', {
         name: 'Cảnh Báo Quá Nhiệt GSP',
         importance: Notifications.AndroidImportance.MAX,
@@ -125,9 +118,12 @@ const App: React.FC = () => {
       const payload = notification.request.content.data;
       if (payload?.type === 'FIRE_EMERGENCY') {
         FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-          title: String(payload.alertTitle || notification.request.content.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG'),
+          title: String(payload.alertTitle || notification.request.content.title || 'BÁO ĐỘNG HỎA HOẠN KHẨN CẤP'),
           body: String(payload.alertBody || notification.request.content.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!'),
           deviceId: payload.deviceId ? String(payload.deviceId) : undefined,
+          stationName: payload.stationName ? String(payload.stationName) : undefined,
+          facilityName: payload.facilityName ? String(payload.facilityName) : undefined,
+          threshold: payload.threshold ? String(payload.threshold) : '50.0',
           temp: payload.temp ? String(payload.temp) : undefined,
           isTest: payload.isTest === 'true' || payload.isTest === true,
           alertId: payload.alertId ? String(payload.alertId) : undefined,
@@ -140,9 +136,12 @@ const App: React.FC = () => {
       const payload = response.notification.request.content.data;
       if (payload?.type === 'FIRE_EMERGENCY') {
         FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-          title: String(payload.alertTitle || response.notification.request.content.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG'),
+          title: String(payload.alertTitle || response.notification.request.content.title || 'BÁO ĐỘNG HỎA HOẠN KHẨN CẤP'),
           body: String(payload.alertBody || response.notification.request.content.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!'),
           deviceId: payload.deviceId ? String(payload.deviceId) : undefined,
+          stationName: payload.stationName ? String(payload.stationName) : undefined,
+          facilityName: payload.facilityName ? String(payload.facilityName) : undefined,
+          threshold: payload.threshold ? String(payload.threshold) : '50.0',
           temp: payload.temp ? String(payload.temp) : undefined,
           isTest: payload.isTest === 'true' || payload.isTest === true,
           alertId: payload.alertId ? String(payload.alertId) : undefined,
@@ -193,8 +192,8 @@ const App: React.FC = () => {
             </NotificationProvider>
           </AuthProvider>
         </ThemeProvider>
+        <FireEmergencyModal />
       </SafeAreaProvider>
-      <FireEmergencyModal />
       <Toast config={toastConfig} topOffset={Platform.OS === 'ios' ? 52 : 36} />
     </GestureHandlerRootView>
   );

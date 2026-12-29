@@ -55,6 +55,7 @@ import { WarehouseInventoryHub } from "./pages/warehouse/WarehouseInventoryHub";
 import { MobileAIInspection } from "./pages/warehouse/MobileAIInspection";
 import { WarehouseMapPage } from "./pages/warehouse/WarehouseMapPage";
 import { GspTelemetryDashboard } from "./pages/warehouse/GspTelemetryDashboard";
+import { IotDeviceManagement } from "./pages/admin/IotDeviceManagement";
 import { GoodsReceiptInspectionPage } from "./pages/warehouse/GoodsReceiptInspectionPage";
 import { DispatchOrdersPage } from "./pages/warehouse/DispatchOrdersPage";
 
@@ -213,6 +214,7 @@ export default function App() {
               <Route path="branch-inventory" element={<BranchInventory />} />
               <Route path="inventory/checks" element={<InventoryCheck />} />
               <Route path="inventory/lot-tracking" element={<LotTracking />} />
+              <Route path="telemetry" element={<GspTelemetryDashboard />} />
               <Route path="transfers" element={<BranchTransfer />} />
               <Route path="payroll" element={<BranchPayroll />} />
               <Route path="kpi" element={<PharmacistKpiReport />} />
@@ -240,6 +242,8 @@ export default function App() {
               <Route path="supplier-credit" element={<SupplierCreditManagement />} />
               <Route path="reports" element={<Reports />} />
               <Route path="audit-logs" element={<AuditLogs />} />
+              <Route path="iot-devices" element={<IotDeviceManagement />} />
+              <Route path="telemetry" element={<GspTelemetryDashboard />} />
               <Route path="ai-tokens" element={<AiTokenDashboard />} />
               <Route path="data-retention" element={<DataRetentionTraceability />} />
               <Route path="supply-chain" element={<SupplyChainDashboard />} />
@@ -310,6 +314,7 @@ export default function App() {
               <Route path="requisitions" element={<BranchRequisition />} />
               <Route path="receive-transfers" element={<BranchStockReceive />} />
               <Route path="inventory" element={<BranchInventory />} />
+              <Route path="telemetry" element={<GspTelemetryDashboard />} />
               <Route path="inventory/checks" element={<InventoryCheck />} />
               <Route path="transfers" element={<BranchTransfer />} />
               <Route path="finance" element={<Finance />} />

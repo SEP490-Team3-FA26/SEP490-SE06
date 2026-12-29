@@ -36,7 +36,12 @@ RUN npm install --omit=dev --legacy-peer-deps
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/tsconfig*.json ./
 
-# Chạy container bằng user không có quyền root (least privilege)
+# Chạy container bằng user non-root (node) kèm group mosquitto (gid 1883) để ghi server.key quyền 0640
+RUN addgroup -g 1883 mosquitto && addgroup node mosquitto \
+    && mkdir -p /app/iot-pki /app/iot-pki-broker \
+    && chown -R node:node /app /app/iot-pki \
+    && chown -R node:mosquitto /app/iot-pki-broker
+
 USER node
 
 EXPOSE 4000

@@ -96,6 +96,12 @@ service_account*.json
 *google-services*.json
 *.pem
 
+# Local Dev IoT PKI & Offline OTA Signing Keys (NEVER commit)
+.iot-pki/
+**/.iot-pki/
+.ota-keys/
+**/.ota-keys/
+
 # Uploaded media and temporary audio records
 backend/public/uploads/
 public/uploads/

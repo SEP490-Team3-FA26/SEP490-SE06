@@ -25,9 +25,12 @@ class SocketServiceClass {
 
   private setupAppStateListener(): void {
     this.appStateSubscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      if (nextState === 'active') {
-        if (this.currentToken && (!this.socket || !this.isConnected)) {
+      if (nextState === 'active' && this.currentToken) {
+        if (!this.socket) {
           this.initSocket(this.currentToken);
+        } else if (!this.isConnected) {
+          // Chỉ đánh thức lại socket đang ngắt thay vì hủy tạo mới làm gián đoạn quá trình reconnect
+          this.socket.connect();
         }
       }
     });
@@ -52,10 +55,12 @@ class SocketServiceClass {
     try {
       this.socket = io(baseUrl, {
         path: '/socket.io',
-        transports: ['websocket', 'polling'],
+        // Chuẩn Engine.IO v4: bắt đầu bằng polling để kết nối tức thời rồi tự nâng cấp lên WebSocket,
+        // tránh lỗi kẹt vĩnh viễn ở polling khi handshake WebSocket đầu tiên rớt trên mạng di động
+        transports: ['polling', 'websocket'],
         reconnection: true,
-        reconnectionDelay: 2000,
-        reconnectionDelayMax: 10000,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
         reconnectionAttempts: Infinity,
         timeout: 10000,
         auth: { token },
@@ -80,9 +85,10 @@ class SocketServiceClass {
       this.isConnected = false;
     });
 
-    this.socket.on('connect_error', () => {
+    this.socket.on('connect_error', (err) => {
       if (!this.hasLoggedSocketError) {
         this.hasLoggedSocketError = true;
+        console.warn('[SocketService] Kết nối Socket.IO lỗi (sẽ tự thử lại):', err?.message || err);
       }
     });
 
@@ -105,25 +111,24 @@ class SocketServiceClass {
     this.socket.on('dispatch_action_rejected', (data) => this.handleIncomingNotification('DISPATCH_ACTION_REJECTED', data));
     this.socket.on('transfer_shipped', (data) => this.handleIncomingNotification('TRANSFER_SHIPPED', data));
 
-    // Cảnh báo cảm biến IoT và Báo cháy kho tổng
+    // Cảnh báo cảm biến IoT và Báo cháy theo đúng cơ sở sở hữu
     this.socket.on('sensor:telemetry', (data) => this.handleIncomingNotification('SENSOR_TELEMETRY', data));
     this.socket.on('sensor:alert', (data) => {
+      // Cảnh báo quá nhiệt GSP thông thường chỉ đẩy vào luồng thông báo (không bật nhầm cuộc gọi báo cháy)
       this.handleIncomingNotification('SENSOR_ALERT', data);
-      FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-        title: data?.title || 'CẢNH BÁO QUÁ NHIỆT KHO GSP',
-        body: data?.body || `Nhiệt độ cảm biến: ${data?.temp || 'N/A'}°C`,
-        deviceId: data?.deviceId || 'ESP32',
-        temp: String(data?.temp || ''),
-      });
     });
     this.socket.on('fire:emergency', (data) => {
       this.handleIncomingNotification('FIRE_EMERGENCY', data);
       FireEmergencyNotifeeService.triggerFireEmergencyAlarm({
-        title: data?.title || 'BÁO ĐỘNG HỎA HOẠN KHO TỔNG',
+        title: data?.title || 'BÁO ĐỘNG HỎA HOẠN KHẨN CẤP',
         body: data?.body || 'KÍCH HOẠT CHUÔNG BÁO ĐỘNG HỎA HOẠN KHẨN CẤP!',
         deviceId: data?.deviceId || 'ESP32',
-        temp: String(data?.temp || '65.0'),
+        stationName: data?.stationName,
+        facilityName: data?.facilityName,
+        threshold: data?.threshold ? String(data.threshold) : '50.0',
+        temp: String(data?.temp || '50.0'),
         isTest: data?.isTest ?? false,
+        alertId: data?.alertId ? String(data.alertId) : undefined,
       });
     });
   }
@@ -158,7 +163,8 @@ class SocketServiceClass {
       this.socket.removeAllListeners();
       this.socket = null;
     }
-    this.listeners = [];
+    // Giữ nguyên danh sách listeners đã đăng ký (NotificationContext, IotEnvironmentMonitorCard...)
+    // để đổi tài khoản (logout -> login) không bị mất kết nối realtime
     this.currentToken = '';
     this.isConnected = false;
   }
