@@ -155,7 +155,12 @@ class TorchGPUForecaster(IForecaster):
                     target_file = alt_file
                     
             if os.path.exists(target_file):
-                checkpoint = torch.load(target_file, map_location=TorchGPUForecaster._device)
+                # Bật weights_only=True chống lỗ hổng RCE pickle deserialization khi nạp checkpoint
+                checkpoint = torch.load(
+                    target_file,
+                    map_location=TorchGPUForecaster._device,
+                    weights_only=True,
+                )
                 hidden_size = checkpoint.get("hidden_size", 64)
                 num_layers = checkpoint.get("num_layers", 2)
                 

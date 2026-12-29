@@ -1,6 +1,7 @@
 import { Controller } from '@nestjs/common';
 import { MessagePattern, EventPattern, Payload, RpcException } from '@nestjs/microservices';
 import { MedicineService } from './medicine.service';
+import { ExpiryCronService } from './expiry-cron.service';
 import { RecommendationService } from './recommendation.service';
 import { AllergyCheckService } from './allergy-check.service';
 
@@ -8,6 +9,7 @@ import { AllergyCheckService } from './allergy-check.service';
 export class MedicineController {
   constructor(
     private readonly medicineService: MedicineService,
+    private readonly expiryCronService: ExpiryCronService,
     private readonly recommendationService: RecommendationService,
     private readonly allergyCheckService: AllergyCheckService,
   ) { }
@@ -396,6 +398,23 @@ export class MedicineController {
       await this.medicineService.quarantineBatch(payload);
     } catch (error) {
       console.error('[inventory.medicine.event.quarantine] Error:', error.message);
+    }
+  }
+
+  // POST /api/medicines/expiry-scan/run (kích hoạt thủ công cronjob quét & khóa lô hết hạn)
+  @MessagePattern('inventory.medicine.expiry_scan')
+  async runExpiryScan(@Payload() data: { lockNearExpiry?: boolean; branchId?: string }) {
+    try {
+      return await this.expiryCronService.runExpiryScan({
+        lockNearExpiry: data?.lockNearExpiry,
+        branchId: data?.branchId,
+      });
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({
+        statusCode: 500,
+        message: error?.message || 'Lỗi hệ thống khi chạy quét lô thuốc hết hạn',
+      });
     }
   }
 

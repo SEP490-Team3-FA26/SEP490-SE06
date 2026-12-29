@@ -42,6 +42,19 @@ export class OrdersServiceController {
     }
   }
 
+  @MessagePattern('orders.get_by_code')
+  async getOrderSummaryByCode(@Payload() data: { orderCode: unknown }) {
+    try {
+      return await this.ordersServiceService.getOrderSummaryByCode(data?.orderCode);
+    } catch (error) {
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({
+        message: error.message || 'Lỗi hệ thống khi tra cứu đơn hàng',
+        statusCode: 500,
+      });
+    }
+  }
+
   @MessagePattern('orders.my-orders')
   async getMyOrders(@Payload() data: { userId?: string; fullName?: string; phone?: string }) {
     try {

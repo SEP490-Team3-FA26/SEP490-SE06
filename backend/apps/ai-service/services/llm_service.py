@@ -142,7 +142,8 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
                     temperature=temperature,
                     response_format={"type": "json_object"}
                 )
-                response = raw_resp.parse()
+                # Phải await coroutine AsyncAPIResponse.parse() để tránh lỗi fail toàn bộ 5 model Groq
+                response = await raw_resp.parse()
                 content = response.choices[0].message.content
                 if content:
                     usage = getattr(response, "usage", None)
@@ -257,7 +258,8 @@ async def call_llm_json(messages: list[dict], temperature: float = 0.1) -> str:
                     temperature=temperature,
                     response_format={"type": "json_object"}
                 )
-                response = raw_resp.parse()
+                # Phải await coroutine AsyncAPIResponse.parse() để tránh lỗi fail toàn bộ 5 model Groq
+                response = await raw_resp.parse()
                 content = response.choices[0].message.content
                 if content:
                     usage = getattr(response, "usage", None)

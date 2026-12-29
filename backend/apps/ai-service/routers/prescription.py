@@ -374,13 +374,10 @@ async def transcribe_speech_only(
             "text": text or "",
             "processing_time_sec": round(time.time() - start_time, 2)
         }
-    except Exception as e:
-        return {
-            "success": False,
-            "text": "",
-            "error": str(e),
-            "processing_time_sec": round(time.time() - start_time, 2)
-        }
+    except ValueError as ve:
+        raise HTTPException(status_code=413, detail=str(ve))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Dịch vụ chuyển đổi giọng nói tạm thời gián đoạn")
 
 @router.post("/api/prescription")
 async def recommend_prescription(

@@ -666,9 +666,10 @@ export class SalesService implements OnModuleInit {
       await prescription.save();
     }
 
-    // Broadcast Real-time event cho WebSockets
+    // Broadcast Real-time event cho WebSockets (đính kèm branchId để không mất cập nhật chi nhánh)
     this.kafkaClient.emit('broadcast.inventory_updated', {
       event: 'SALE_COMPLETED',
+      branchId: salesOrder.branchId,
       timestamp: new Date().toISOString(),
       orderId: salesOrder._id.toString(),
       nationalSyncCode: salesOrder.nationalSyncCode,
@@ -872,9 +873,10 @@ export class SalesService implements OnModuleInit {
     salesOrder.markModified('returns');
     await salesOrder.save();
 
-    // Broadcast Real-time event cho WebSockets
+    // Broadcast Real-time event cho WebSockets (đính kèm branchId để không mất cập nhật chi nhánh)
     this.kafkaClient.emit('broadcast.inventory_updated', {
       event: 'RETURN_COMPLETED',
+      branchId: salesOrder.branchId,
       timestamp: new Date().toISOString(),
       orderId: salesOrder._id.toString()
     });
@@ -1092,9 +1094,10 @@ export class SalesService implements OnModuleInit {
     salesOrder.markModified('exchanges');
     await salesOrder.save();
 
-    // Broadcast Real-time event cho WebSockets
+    // Broadcast Real-time event cho WebSockets (đính kèm branchId để không mất cập nhật chi nhánh)
     this.kafkaClient.emit('broadcast.inventory_updated', {
       event: 'EXCHANGE_COMPLETED',
+      branchId: salesOrder.branchId,
       timestamp: new Date().toISOString(),
       orderId: salesOrder._id.toString()
     });

@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { of } from 'rxjs';
 import { TranslationService } from '../../../../apps/api-gateway/src/modules/ai-clinical/translation.service';
 
 describe('TranslationService', () => {
@@ -54,6 +55,7 @@ describe('TranslationService', () => {
       }));
       ctor.find = jest.fn();
       ctor.findOne = jest.fn();
+      ctor.findOneAndUpdate = jest.fn();
       ctor.countDocuments = jest.fn();
       return ctor;
     };
@@ -61,7 +63,10 @@ describe('TranslationService', () => {
     sessionModel = makeDocConstructor();
     messageModel = makeDocConstructor();
 
-    service = new TranslationService(sessionModel, messageModel, wsGateway);
+    const mockOrderClient: any = {
+      send: jest.fn().mockReturnValue(of({ orderCode: 123456, branchId: 'BR-001' })),
+    };
+    service = new TranslationService(sessionModel, messageModel, wsGateway, mockOrderClient);
     global.fetch = jest.fn();
   });
 
@@ -129,7 +134,8 @@ describe('TranslationService', () => {
       expect(res.success).toBe(true);
       expect(res.data.translatedText).toBe('Tôi bị đau đầu dữ dội');
       expect(activeSession.customerLanguage).toBe('en');
-      expect(wsGateway.server.to).toHaveBeenCalledWith('branch-BR-001');
+      expect(wsGateway.server.to).toHaveBeenCalledWith('user-pharm-001');
+      expect(wsGateway.server.to).not.toHaveBeenCalledWith('branch-BR-001');
       expect(emitMock).toHaveBeenCalledWith(
         'translation:message',
         expect.objectContaining({ sessionId: 'TR-100' }),
@@ -177,20 +183,39 @@ describe('TranslationService', () => {
       expect(res.data.ragContextUsed).toBe(true);
     });
 
-    it('liên kết mã đơn hàng vào phiên dịch thành công', async () => {
-      const activeSession: any = {
+    it('liên kết mã đơn hàng vào phiên dịch thành công (atomic findOneAndUpdate)', async () => {
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            sessionId: 'TR-100',
+            branchId: 'BR-001',
+            status: 'ACTIVE',
+          }),
+        }),
+      });
+      const updatedSession: any = {
         sessionId: 'TR-100',
         branchId: 'BR-001',
-        status: 'ACTIVE',
-        save: jest.fn().mockResolvedValue(true),
+        status: 'LINKED_TO_ORDER',
+        orderCode: 123456,
         toObject: jest.fn().mockReturnValue({ sessionId: 'TR-100', status: 'LINKED_TO_ORDER', orderCode: 123456 }),
       };
-      sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(updatedSession),
+      });
 
       const res = await service.linkOrder('TR-100', 123456, mockPharmacist);
       expect(res.success).toBe(true);
-      expect(activeSession.orderCode).toBe(123456);
-      expect(activeSession.status).toBe('LINKED_TO_ORDER');
+      expect(res.data.orderCode).toBe(123456);
+      expect(res.data.status).toBe('LINKED_TO_ORDER');
+      expect(sessionModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'TR-100',
+          branchId: 'BR-001',
+        }),
+        { $set: { orderCode: 123456, status: 'LINKED_TO_ORDER' } },
+        { new: true },
+      );
     });
   });
 
