@@ -73,7 +73,8 @@ export interface ExpiryScanResult {
 export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ExpiryCronService.name);
   private cronTask: cron.ScheduledTask | null = null;
-  private isScanning = false;
+  // Theo dõi các scope đang chạy song song (global vs branchId cụ thể) để tránh xung đột chéo
+  private readonly activeScanScopes = new Set<string>();
   private redisClient: Redis | null = null;
 
   constructor(
@@ -200,19 +201,35 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       skipReason: reason,
     });
 
-    if (this.isScanning) {
-      this.logger.warn('[ExpiryCron] Bỏ qua lượt quét vì tiến trình hiện tại đang chạy.');
+    const lockScope = branchId && BRANCH_ID_ROOM_REGEX.test(branchId) ? branchId : 'global';
+    // Chặn chạy chồng: global xung đột mọi branch; branch chỉ xung đột với chính nó hoặc global
+    const hasConflict =
+      this.activeScanScopes.has(lockScope) ||
+      this.activeScanScopes.has('global') ||
+      (lockScope === 'global' && this.activeScanScopes.size > 0);
+    if (hasConflict) {
+      this.logger.warn(`[ExpiryCron] Bỏ qua lượt quét ${lockScope} vì scope xung đột đang chạy.`);
       return buildSkipped('IN_PROCESS_LOCK_BUSY');
     }
 
     // Chiếm khóa nội bộ đồng bộ TRƯỚC khi await Redis để chặn race condition giữa 2 lời gọi song song
-    // Tách khóa theo mục tiêu (global vs branchId) để quét thủ công 1 chi nhánh không khóa cron toàn chuỗi
-    this.isScanning = true;
-    const lockScope = branchId && BRANCH_ID_ROOM_REGEX.test(branchId) ? branchId : 'global';
+    this.activeScanScopes.add(lockScope);
     const lockKey = `${EXPIRY_CRON_LOCK_KEY_PREFIX}${lockScope}`;
     const lockToken = randomUUID();
     let lockState: 'acquired' | 'busy' | 'unavailable' = 'unavailable';
     try {
+      // Nếu quét branch đơn lẻ khi replica khác đang giữ khóa global thì bỏ qua để tránh ghi đè
+      const redis = this.getRedisClient();
+      if (lockScope !== 'global' && redis) {
+        try {
+          if (redis.status === 'wait') await redis.connect();
+          const globalHeld = await redis.exists(`${EXPIRY_CRON_LOCK_KEY_PREFIX}global`);
+          if (globalHeld === 1) {
+            this.logger.warn(`[ExpiryCron] Bỏ qua quét ${lockScope} vì replica khác đang chạy cron global.`);
+            return buildSkipped('DISTRIBUTED_LOCK_BUSY');
+          }
+        } catch {}
+      }
       lockState = await this.acquireDistributedLock(lockKey, lockToken);
       if (lockState === 'busy') {
         this.logger.warn(`[ExpiryCron] Bỏ qua lượt quét vì replica khác đang giữ khóa ${lockKey}.`);
@@ -339,28 +356,97 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
         ...branchYellowBranches,
       ]);
 
-      for (const row of [...(centralExpiredSamples as any[]), ...(branchExpiredSamples as any[])]) {
-        const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
-        affectedBranchSet.add(bId);
-        const bucket = ensureBucket(bId);
-        bucket.expiredCount += 1;
-        pushUniqueSample(bucket.sampleExpiredBatches, row?.batchNo);
-      }
-      if (lockNearExpiry) {
-        for (const row of [...(centralRedSamples as any[]), ...(branchRedSamples as any[])]) {
+      // Ưu tiên $group aggregation theo branchId để số đếm chính xác tuyệt đối (không bị cắt ở 50 bản ghi mẫu)
+      const aggregateByBranch = async (
+        model: Model<any>,
+        filter: Record<string, any>,
+      ): Promise<Array<{ branchId: string; count: number; samples: string[] }> | null> => {
+        if (typeof model.aggregate !== 'function') return null;
+        const rows = await model
+          .aggregate([
+            { $match: filter },
+            {
+              $group: {
+                _id: { $ifNull: ['$branchId', 'CENTRAL_WH'] },
+                count: { $sum: 1 },
+                samples: { $push: '$batchNo' },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                branchId: '$_id',
+                count: 1,
+                samples: { $slice: ['$samples', MAX_SAMPLE_CODES] },
+              },
+            },
+          ])
+          .exec();
+        return Array.isArray(rows) ? rows : [];
+      };
+
+      const [centralExpAgg, branchExpAgg, centralRedAgg, branchRedAgg, centralYelAgg, branchYelAgg] =
+        await Promise.all([
+          aggregateByBranch(this.batchModel, expiredFilter),
+          aggregateByBranch(this.branchInventoryModel, expiredFilter),
+          lockNearExpiry ? aggregateByBranch(this.batchModel, redFilter) : Promise.resolve([]),
+          lockNearExpiry ? aggregateByBranch(this.branchInventoryModel, redFilter) : Promise.resolve([]),
+          aggregateByBranch(this.batchModel, yellowFilter),
+          aggregateByBranch(this.branchInventoryModel, yellowFilter),
+        ]);
+
+      const mergeAgg = (
+        rowsList: Array<{ branchId: string; count: number; samples: string[] }>,
+        field: 'expiredCount' | 'redLockedCount' | 'yellowAlertCount',
+        sampleField: 'sampleExpiredBatches' | 'sampleRedBatches' | 'sampleYellowBatches',
+      ) => {
+        for (const r of rowsList) {
+          const bId = String(r?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+          affectedBranchSet.add(bId);
+          const bucket = ensureBucket(bId);
+          bucket[field] += Number(r?.count || 0);
+          for (const code of Array.isArray(r?.samples) ? r.samples : []) {
+            pushUniqueSample(bucket[sampleField], code);
+          }
+        }
+      };
+
+      if (centralExpAgg !== null && branchExpAgg !== null) {
+        mergeAgg([...centralExpAgg, ...branchExpAgg], 'expiredCount', 'sampleExpiredBatches');
+      } else {
+        for (const row of [...(centralExpiredSamples as any[]), ...(branchExpiredSamples as any[])]) {
           const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
           affectedBranchSet.add(bId);
           const bucket = ensureBucket(bId);
-          bucket.redLockedCount += 1;
-          pushUniqueSample(bucket.sampleRedBatches, row?.batchNo);
+          bucket.expiredCount += 1;
+          pushUniqueSample(bucket.sampleExpiredBatches, row?.batchNo);
         }
       }
-      for (const row of [...(centralYellowSamples as any[]), ...(branchYellowSamples as any[])]) {
-        const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
-        affectedBranchSet.add(bId);
-        const bucket = ensureBucket(bId);
-        bucket.yellowAlertCount += 1;
-        pushUniqueSample(bucket.sampleYellowBatches, row?.batchNo);
+
+      if (lockNearExpiry) {
+        if (centralRedAgg !== null && branchRedAgg !== null) {
+          mergeAgg([...centralRedAgg, ...branchRedAgg], 'redLockedCount', 'sampleRedBatches');
+        } else {
+          for (const row of [...(centralRedSamples as any[]), ...(branchRedSamples as any[])]) {
+            const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+            affectedBranchSet.add(bId);
+            const bucket = ensureBucket(bId);
+            bucket.redLockedCount += 1;
+            pushUniqueSample(bucket.sampleRedBatches, row?.batchNo);
+          }
+        }
+      }
+
+      if (centralYelAgg !== null && branchYelAgg !== null) {
+        mergeAgg([...centralYelAgg, ...branchYelAgg], 'yellowAlertCount', 'sampleYellowBatches');
+      } else {
+        for (const row of [...(centralYellowSamples as any[]), ...(branchYellowSamples as any[])]) {
+          const bId = String(row?.branchId || 'CENTRAL_WH').trim() || 'CENTRAL_WH';
+          affectedBranchSet.add(bId);
+          const bucket = ensureBucket(bId);
+          bucket.yellowAlertCount += 1;
+          pushUniqueSample(bucket.sampleYellowBatches, row?.batchNo);
+        }
       }
       // Đảm bảo mọi chi nhánh từ distinct() đều có mặt dù vượt quá 50 bản ghi mẫu
       for (const bId of affectedBranchSet) {
@@ -418,7 +504,7 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`[ExpiryCron] Lỗi quét hạn dùng tự động: ${error?.message}`);
       throw error;
     } finally {
-      this.isScanning = false;
+      this.activeScanScopes.delete(lockScope);
       if (lockState === 'acquired') {
         await this.releaseDistributedLock(lockKey, lockToken);
       }

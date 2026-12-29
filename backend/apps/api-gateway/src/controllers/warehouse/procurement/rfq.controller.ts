@@ -129,6 +129,25 @@ export class RfqController implements OnModuleInit {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.create', payload);
   }
 
+  /**
+   * Chuẩn hóa phạm vi quyền RFQ từ JWT (Fail-Closed: không coi role rỗng là global)
+   */
+  private resolveRfqScope(req?: any): { isGlobal: boolean; userBranch: string } {
+    const user = req?.user || {};
+    const role = String(user.role || '').trim().toLowerCase();
+    const userBranch = String(user.branchId || '').trim();
+    if (!role) {
+      throw new ForbiddenException('Không xác định được vai trò người dùng để truy cập RFQ');
+    }
+    const isGlobal =
+      ['admin', 'director'].includes(role) ||
+      (['warehouse', 'warehouse_manager'].includes(role) && userBranch === 'CENTRAL_WH');
+    if (!isGlobal && !userBranch) {
+      throw new ForbiddenException('Tài khoản chưa được gán chi nhánh để thao tác RFQ');
+    }
+    return { isGlobal, userBranch };
+  }
+
   @Get()
   @ApiOperation({ summary: 'Lấy danh sách RFQ' })
   async listRfqs(
@@ -136,9 +155,9 @@ export class RfqController implements OnModuleInit {
     @Query('branchId') branchId?: string,
     @Req() req?: any,
   ) {
-    const role = String(req?.user?.role || '').toLowerCase();
-    const isGlobal = !role || ['admin', 'director'].includes(role);
-    const effectiveBranchId = isGlobal ? branchId : req?.user?.branchId || branchId;
+    const { isGlobal, userBranch } = this.resolveRfqScope(req);
+    const cleanedQueryBranch = branchId?.trim() || undefined;
+    const effectiveBranchId = isGlobal ? cleanedQueryBranch : userBranch;
     return await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.list', {
       status,
       branchId: effectiveBranchId,
@@ -146,33 +165,22 @@ export class RfqController implements OnModuleInit {
   }
 
   /**
-   * Kiểm tra quyền chi nhánh trên RFQ (chặn IDOR chéo chi nhánh qua tham số :id)
+   * Kiểm tra quyền chi nhánh trên RFQ (Fail-Closed: chặn IDOR khi rfq.branchId thiếu hoặc lệch)
    */
   private assertBranchMatches(rfq: any, req?: any) {
-    const user = req?.user || {};
-    const role = String(user.role || '').toLowerCase();
-    const userBranch = String(user.branchId || '').trim();
-    const isGlobal = !role || ['admin', 'director'].includes(role);
-    const isCentralWh =
-      ['warehouse', 'warehouse_manager'].includes(role) &&
-      (!userBranch || userBranch === 'CENTRAL_WH');
-    if (isGlobal || isCentralWh) {
+    const { isGlobal, userBranch } = this.resolveRfqScope(req);
+    if (isGlobal) {
       return;
     }
-    if (!userBranch || (rfq?.branchId && String(rfq.branchId) !== userBranch)) {
+    const rfqBranch = String(rfq?.branchId || '').trim();
+    if (!rfqBranch || rfqBranch !== userBranch) {
       throw new ForbiddenException('Bạn không có quyền truy cập hoặc thao tác RFQ của chi nhánh khác');
     }
   }
 
   private async loadAndAuthorizeRfq(id: string, req?: any) {
-    const user = req?.user || {};
-    const role = String(user.role || '').toLowerCase();
-    const userBranch = String(user.branchId || '').trim();
-    const isGlobal = !role || ['admin', 'director'].includes(role);
-    const isCentralWh =
-      ['warehouse', 'warehouse_manager'].includes(role) &&
-      (!userBranch || userBranch === 'CENTRAL_WH');
-    if (isGlobal || isCentralWh) {
+    const { isGlobal } = this.resolveRfqScope(req);
+    if (isGlobal) {
       return null;
     }
     const rfq = await sendKafkaMessage(this.inventoryClient, 'inventory.rfq.get_by_id', id);

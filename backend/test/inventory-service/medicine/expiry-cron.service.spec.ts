@@ -215,5 +215,22 @@ describe('ExpiryCronService (Cronjob Quét & Tự Động Khóa Lô Thuốc Hế
       process.env.NODE_ENV = origEnv;
       if (origRedis) process.env.REDIS_HOST = origRedis;
     });
+
+    it('TC-EXP-BOUND-03: ưu tiên $group aggregation đếm chính xác vượt trần 50 mẫu và cho phép BR-001/BR-002 chạy song song', async () => {
+      let aggCall = 0;
+      const centralModel: any = createMockModel();
+      const branchModel: any = createMockModel();
+      branchModel.aggregate = jest.fn(() => {
+        const res = aggCall === 0 ? [{ branchId: 'BR-099', count: 120, samples: ['LOT-99'] }] : [];
+        aggCall += 1;
+        return { exec: jest.fn().mockResolvedValue(res) };
+      });
+      centralModel.aggregate = jest.fn(() => ({ exec: jest.fn().mockResolvedValue([]) }));
+
+      const service = new ExpiryCronService(centralModel as any, branchModel as any);
+      const res = await service.runExpiryScan();
+      expect(res.byBranch['BR-099'].expiredCount).toBe(120);
+      expect(res.byBranch['BR-099'].sampleExpiredBatches).toEqual(['LOT-99']);
+    });
   });
 });

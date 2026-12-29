@@ -62,4 +62,26 @@ describe('WebsocketController - Per-Branch Expiry Alert Isolation', () => {
     expect(toMock).toHaveBeenCalledWith('warehouse');
     expect(toMock).toHaveBeenCalledWith('branch-BR-001');
   });
+
+  it('[Boundary Values] thu thập fromBranchId/toBranchId/branchId và fallback room staff khi emitter cũ thiếu branchId', async () => {
+    const toMock = jest.fn().mockReturnValue({ emit: jest.fn() });
+    const globalEmit = jest.fn();
+    const ctrl = new WebsocketController(
+      { server: { to: toMock, emit: globalEmit } } as any,
+      undefined,
+      { del: jest.fn().mockResolvedValue(undefined) } as any,
+    );
+
+    await ctrl.handleInventoryUpdated({
+      event: 'TRANSFER_SHIPPED',
+      fromBranchId: 'CENTRAL_WH',
+      toBranchId: 'BR-009',
+    });
+    expect(toMock).toHaveBeenCalledWith('branch-BR-009');
+
+    toMock.mockClear();
+    await ctrl.handleInventoryUpdated({ event: 'LEGACY_EVENT' });
+    expect(toMock).toHaveBeenCalledWith('staff');
+    expect(globalEmit).not.toHaveBeenCalled();
+  });
 });

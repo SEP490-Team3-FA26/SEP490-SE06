@@ -20,7 +20,7 @@ import {
   SubmitRfqQuoteDto,
 } from '../../dto/warehouse/submit-rfq-quote.dto';
 
-const PORTAL_TOKEN_REGEX = /^[0-9a-fA-F]{32,128}$/;
+const PORTAL_TOKEN_REGEX = /^[0-9a-fA-F]{64,128}$/;
 
 @ApiTags('🌐 Public RFQ Supplier Portal (Magic Link)')
 @Controller(['api/rfq-portal', 'api/rfqs/portal', 'api/rfq/portal'])

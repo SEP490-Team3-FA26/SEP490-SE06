@@ -157,20 +157,34 @@ export class WebsocketController {
     this.logger.log('📦 Forwarding broadcast.inventory_updated to authorized internal Socket.IO rooms');
     const server = this.websocketGateway?.server;
     const branchIdRegex = /^[A-Za-z0-9_-]{1,64}$/;
-    const affectedBranches: string[] = Array.isArray(data?.affectedBranchIds)
-      ? data.affectedBranchIds.filter(
-          (b: any) => typeof b === 'string' && branchIdRegex.test(b),
-        )
-      : [];
+    // Hợp nhất mọi định dạng branch field từ các service (expiry-cron, dispatch, purchase, sales)
+    const rawBranchCandidates: unknown[] = [
+      ...(Array.isArray(data?.affectedBranchIds) ? data.affectedBranchIds : []),
+      data?.branchId,
+      data?.fromBranchId,
+      data?.toBranchId,
+    ];
+    const affectedBranches = Array.from(
+      new Set(
+        rawBranchCandidates.filter(
+          (b): b is string => typeof b === 'string' && branchIdRegex.test(b),
+        ),
+      ),
+    );
 
-    // Không phát dữ liệu kho nội bộ tới socket khách hàng (chỉ admin, warehouse, và các chi nhánh bị ảnh hưởng)
+    // Không phát dữ liệu kho nội bộ tới socket khách hàng (chỉ admin, warehouse, và chi nhánh liên quan / staff nội bộ)
     if (typeof server?.to === 'function') {
       server.to('admin').emit('inventory_updated', data);
       server.to('warehouse').emit('inventory_updated', data);
-      for (const bId of affectedBranches) {
-        if (bId !== 'CENTRAL_WH') {
-          server.to(`branch-${bId}`).emit('inventory_updated', data);
+      if (affectedBranches.length > 0) {
+        for (const bId of affectedBranches) {
+          if (bId !== 'CENTRAL_WH') {
+            server.to(`branch-${bId}`).emit('inventory_updated', data);
+          }
         }
+      } else {
+        // Giữ tương thích cho các emitter nội bộ cũ chưa gắn branchId mà không lộ ra socket khách hàng
+        server.to('staff').emit('inventory_updated', data);
       }
     }
 

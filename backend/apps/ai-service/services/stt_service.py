@@ -78,20 +78,16 @@ async def transcribe_audio(audio_file: UploadFile) -> str:
     Chuyển đổi âm thanh thành văn bản tiếng Việt.
     Chiến lược đa tầng: Groq Whisper Large V3 -> Fallback Google Gemini Audio -> Hậu xử lý STT.
     """
-    # Giới hạn cứng dung lượng audio tối đa 25MB chống tấn công DoS cạn RAM
+    # Chiếm semaphore TRƯỚC khi đọc audio vào RAM để chặn OOM khi nhiều upload xếp hàng đồng thời
     max_audio_bytes = 25 * 1024 * 1024
-    content = await audio_file.read(max_audio_bytes + 1)
-    if len(content) > max_audio_bytes:
-        raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
-    # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về chuỗi rỗng an toàn
-    if len(content) < 500:
-        return ""
-
-    filename = audio_file.filename or "audio.webm"
-    content_type = audio_file.content_type or "audio/webm"
-
-    # Giới hạn tối đa 4 tác vụ phiên âm audio đồng thời (chống OOM do base64 Gemini)
     async with _get_stt_semaphore():
+        content = await audio_file.read(max_audio_bytes + 1)
+        if len(content) > max_audio_bytes:
+            raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
+        if len(content) < 500:
+            return ""
+        filename = audio_file.filename or "audio.webm"
+        content_type = audio_file.content_type or "audio/webm"
         return await _execute_transcribe_audio(content, filename, content_type)
 
 
@@ -214,19 +210,16 @@ async def transcribe_audio_multilingual(
     - Hỗ trợ tự động phát hiện ngôn ngữ khi `language` là None hoặc 'auto'.
     - Chiến lược đa tầng: Groq Whisper Large V3 (verbose_json) -> Dự phòng Google Gemini Audio.
     """
-    # Giới hạn cứng dung lượng audio tối đa 25MB chống tấn công DoS cạn RAM
+    # Chiếm semaphore TRƯỚC khi đọc audio vào RAM để chặn OOM khi nhiều upload xếp hàng đồng thời
     max_audio_bytes = 25 * 1024 * 1024
-    content = await audio_file.read(max_audio_bytes + 1)
-    if len(content) > max_audio_bytes:
-        raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
-    # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
-    if len(content) < 500:
-        return {"text": "", "detected_language": ""}
-
-    filename = audio_file.filename or "audio.webm"
-    content_type = audio_file.content_type or "audio/webm"
-    # Giới hạn tối đa 4 tác vụ phiên âm audio đồng thời (chống OOM do base64 Gemini)
     async with _get_stt_semaphore():
+        content = await audio_file.read(max_audio_bytes + 1)
+        if len(content) > max_audio_bytes:
+            raise ValueError("File ghi âm vượt quá giới hạn tối đa 25MB")
+        if len(content) < 500:
+            return {"text": "", "detected_language": ""}
+        filename = audio_file.filename or "audio.webm"
+        content_type = audio_file.content_type or "audio/webm"
         return await _execute_transcribe_audio_multilingual(content, filename, content_type, language)
 
 

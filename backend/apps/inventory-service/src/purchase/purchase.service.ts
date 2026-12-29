@@ -3786,12 +3786,12 @@ export class PurchaseService {
       const dateStr = this.getVietnamDateString();
       const rfqCode = await this.generateRfqCode(dateStr);
 
-      // Tự động sinh One-time Token định danh bí mật 32 bytes CSPRNG riêng cho từng Sales / NCC
+      // Luôn tự sinh One-time Token 32 bytes CSPRNG phía server (bỏ s.token từ client)
       const targetSuppliers = (payload.targetSuppliers || []).map((s: any) => ({
         ...s,
-        token: s.token || crypto.randomBytes(32).toString('hex'),
+        token: crypto.randomBytes(32).toString('hex'),
         linkExpiresAt: s.linkExpiresAt || payload.deadline || new Date(Date.now() + 7 * 86400000),
-        status: s.status || 'INVITED',
+        status: 'INVITED',
         sentAt: new Date(),
       }));
 
@@ -3938,15 +3938,18 @@ export class PurchaseService {
         isExpired,
         minShelfLifeMonths: rfq.minShelfLifeMonths || 18,
         requiredPaymentTermDays: rfq.requiredPaymentTermDays || 30,
-        notes: rfq.notes,
-        items: publicItems,
+        notes: isExpired ? undefined : rfq.notes,
+        // Ẩn danh sách mặt hàng và báo giá cũ khi liên kết đã hết hạn
+        items: isExpired ? [] : publicItems,
         supplier: {
           supplierId: targetSupplier.supplierId,
           supplierName: targetSupplier.supplierName,
           status: targetSupplier.status,
         },
         hasSubmitted: targetSupplier.status === 'SUBMITTED',
-        existingQuotation: rfq.quotations?.find((q) => q.supplierId === targetSupplier.supplierId),
+        existingQuotation: isExpired
+          ? null
+          : rfq.quotations?.find((q) => q.supplierId === targetSupplier.supplierId),
       };
     } catch (error) {
       if (error instanceof RpcException) throw error;
@@ -3975,16 +3978,23 @@ export class PurchaseService {
         throw new RpcException({ message: 'Link báo giá đã được sử dụng trước đó.', statusCode: 409 });
       }
 
-      // Chiếm slot nộp báo giá nguyên tử (atomic) bằng findOneAndUpdate để chặn TOCTOU double-submit
+      // Chiếm slot nộp báo giá nguyên tử kèm điều kiện hạn dùng deadline/linkExpiresAt > now
+      const claimNow = new Date();
       if (typeof this.rfqModel.findOneAndUpdate === 'function') {
         const claimed = await this.rfqModel
           .findOneAndUpdate(
             {
               _id: rfq._id,
+              deadline: { $gt: claimNow },
               targetSuppliers: {
                 $elemMatch: {
                   token,
                   status: { $ne: 'SUBMITTED' },
+                  $or: [
+                    { linkExpiresAt: { $exists: false } },
+                    { linkExpiresAt: null },
+                    { linkExpiresAt: { $gt: claimNow } },
+                  ],
                 },
               },
             },
@@ -3993,7 +4003,10 @@ export class PurchaseService {
           )
           .exec();
         if (!claimed) {
-          throw new RpcException({ message: 'Link báo giá đã được sử dụng trước đó.', statusCode: 409 });
+          throw new RpcException({
+            message: 'Link báo giá đã được sử dụng hoặc đã hết hạn.',
+            statusCode: 409,
+          });
         }
       }
 

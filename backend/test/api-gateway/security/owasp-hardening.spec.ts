@@ -96,7 +96,7 @@ describe('OWASP API Security Hardening Suite', () => {
         { server: { to: toMock, emit: globalEmit } } as any,
       );
 
-      const validToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+      const validToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
       await ctrl.submitQuoteByToken(
         validToken,
         {
@@ -127,11 +127,11 @@ describe('OWASP API Security Hardening Suite', () => {
         { server: { to: jest.fn().mockReturnValue({ emit: jest.fn() }) } } as any,
       );
 
-      await expect(ctrl.getRfqByToken('short-bad-token', { ip: '10.0.0.2' })).rejects.toBeInstanceOf(
+      await expect(ctrl.getRfqByToken('a1b2c3d4e5f60718293a4b5c6d7e8f90', { ip: '10.0.0.2' })).rejects.toBeInstanceOf(
         BadRequestException,
       );
 
-      const validToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+      const validToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
       for (let i = 0; i < 5; i += 1) {
         await ctrl.submitQuoteByToken(
           validToken,
@@ -456,6 +456,14 @@ describe('OWASP API Security Hardening Suite', () => {
         { $set: { orderCode: 20002, status: 'LINKED_TO_ORDER' } },
         { new: true },
       );
+
+      // Bắt lỗi duplicate key 11000 từ partial unique index -> trả 409 ConflictException thay vì 500
+      findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockRejectedValue({ code: 11000 }),
+      });
+      await expect(
+        service.linkOrder('TR-002', 20002, { role: 'pharmacist', branchId: 'BR-001' }),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
   });
 

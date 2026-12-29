@@ -72,13 +72,15 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
     );
   });
 
+  const directorReq = { user: { id: 'DIRECTOR-01', role: 'director', name: 'Ban Giám Đốc' } };
+
   // =========================================================================
   // 1. [Normal Values]: Luồng nghiệp vụ chuẩn, thành công
   // =========================================================================
   describe('1. [Normal Values] Luồng nghiệp vụ RFQ chuẩn & thành công', () => {
     it('TC-RFQ-NORM-01: Lấy chi tiết RFQ thành công với ID hợp lệ', async () => {
       const validId = '6af6f99bcaefa79c40a064c2';
-      const res = await controller.getRfqById(validId);
+      const res = await controller.getRfqById(validId, directorReq);
 
       expect(res).toBeDefined();
       expect(res._id).toBe(validId);
@@ -92,7 +94,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
         items: [{ medicineId: 'med-1', quantityRequested: 500 }],
       };
       const mockReq = {
-        user: { id: 'USER-01', name: 'Nguyễn Văn Thu Mua', branchId: 'CENTRAL_WH' },
+        user: { id: 'USER-01', role: 'warehouse', name: 'Nguyễn Văn Thu Mua', branchId: 'CENTRAL_WH' },
       };
 
       const res = await controller.createRfq(payload, mockReq);
@@ -109,7 +111,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
 
     it('TC-RFQ-NORM-03: Gửi RFQ đồng loạt qua email/portal và phát thông báo WebSocket đến admin', async () => {
       const rfqId = '6af6f99bcaefa79c40a064c2';
-      const res = await controller.sendRfq(rfqId);
+      const res = await controller.sendRfq(rfqId, directorReq);
 
       expect(res.success).toBe(true);
       expect(mockWebsocketGateway.server?.to).toHaveBeenCalledWith('admin');
@@ -122,7 +124,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
   // =========================================================================
   describe('2. [Boundary Values] Mốc biên bộ lọc & chọn thầu', () => {
     it('TC-RFQ-BOUND-01: Lấy danh sách RFQ không truyền tham số lọc (lấy toàn bộ)', async () => {
-      const res = await controller.listRfqs(undefined, undefined);
+      const res = await controller.listRfqs(undefined, undefined, directorReq);
       expect(Array.isArray(res)).toBe(true);
       expect(mockInventoryClient.send).toHaveBeenCalledWith('inventory.rfq.list', {
         status: undefined,
@@ -138,7 +140,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
         items: [{ medicineId: 'med-1', quotedPrice: 32000 }],
       };
 
-      const res = await controller.submitQuotation(rfqId, quoteDto);
+      const res = await controller.submitQuotation(rfqId, quoteDto, directorReq);
       expect(res.success).toBe(true);
       expect(mockServer.emit).toHaveBeenCalledWith(
         'rfq_quote_submitted',
@@ -152,9 +154,8 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
     it('TC-RFQ-BOUND-03: Chọn thầu NCC thành công và phát thông báo rfq_awarded', async () => {
       const rfqId = '6af6f99bcaefa79c40a064c2';
       const awardDto = { quotationId: 'Q-01', supplierId: 'SUPP-001', reason: 'Giá tốt nhất' };
-      const mockReq = { user: { id: 'DIRECTOR-01', name: 'Ban Giám Đốc' } };
 
-      const res = await controller.awardRfq(rfqId, awardDto, mockReq);
+      const res = await controller.awardRfq(rfqId, awardDto, directorReq);
       expect(res.success).toBe(true);
       expect(mockServer.emit).toHaveBeenCalledWith('rfq_awarded', {
         rfqId,
@@ -168,10 +169,10 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
   // =========================================================================
   describe('3. [Abnormal Values] Chặn triệt để chuỗi "undefined" và ID dị thường', () => {
     it('TC-RFQ-ABNORM-01: Chặn chuỗi "undefined" và ném BadRequestException thay vì để lọt gây lỗi 500', async () => {
-      await expect(controller.getRfqById('undefined')).rejects.toThrow(BadRequestException);
-      await expect(controller.sendRfq('undefined')).rejects.toThrow(BadRequestException);
-      await expect(controller.submitQuotation('undefined', { items: [] } as any)).rejects.toThrow(BadRequestException);
-      await expect(controller.awardRfq('undefined', {} as any, {})).rejects.toThrow(BadRequestException);
+      await expect(controller.getRfqById('undefined', directorReq)).rejects.toThrow(BadRequestException);
+      await expect(controller.sendRfq('undefined', directorReq)).rejects.toThrow(BadRequestException);
+      await expect(controller.submitQuotation('undefined', { items: [] } as any, directorReq)).rejects.toThrow(BadRequestException);
+      await expect(controller.awardRfq('undefined', {} as any, directorReq)).rejects.toThrow(BadRequestException);
     });
 
     it('TC-RFQ-ABNORM-03: Lọc bỏ trường lạ (mass assignment) khi nộp báo giá và chặn spam > 15 lần/phút (429)', async () => {
@@ -184,7 +185,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
           submittedViaToken: true,
           items: [{ medicineId: 'med-1', quotedPrice: 15000 }],
         } as any,
-        { user: { id: 'spammer-1' } },
+        { user: { id: 'spammer-1', role: 'director' } },
       );
       const callPayload = (mockInventoryClient.send as jest.Mock).mock.calls[0][1];
       expect(callPayload.quotation.isSelected).toBeUndefined();
@@ -194,14 +195,14 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
         await controller.submitQuotation(
           rfqId,
           { items: [{ medicineId: 'med-1', quotedPrice: 15000 }] } as any,
-          { user: { id: 'spammer-1' } },
+          { user: { id: 'spammer-1', role: 'director' } },
         );
       }
       await expect(
         controller.submitQuotation(
           rfqId,
           { items: [{ medicineId: 'med-1', quotedPrice: 15000 }] } as any,
-          { user: { id: 'spammer-1' } },
+          { user: { id: 'spammer-1', role: 'director' } },
         ),
       ).rejects.toThrow(HttpException);
     });
@@ -212,7 +213,7 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
       await expect(controller.getRfqById('   ')).rejects.toThrow(BadRequestException);
     });
 
-    it('TC-RFQ-ABNORM-04: Chặn IDOR 403 khi user chi nhánh BR-001 thao tác RFQ của chi nhánh BR-002', async () => {
+    it('TC-RFQ-ABNORM-04: Chặn IDOR 403 khi user chi nhánh BR-001 thao tác RFQ của chi nhánh BR-002 hoặc thiếu role/branchId', async () => {
       const rfqId = '6af6f99bcaefa79c40a064c2';
       (mockInventoryClient.send as jest.Mock).mockImplementation((pattern: string) => {
         if (pattern === 'inventory.rfq.get_by_id') {
@@ -222,6 +223,8 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
       });
       const branchReq = { user: { id: 'u1', role: 'head_branch', branchId: 'BR-001' } };
 
+      await expect(controller.listRfqs(undefined, 'BR-002', { user: { id: 'u2', role: 'head_branch' } })).rejects.toThrow();
+      await expect(controller.listRfqs(undefined, 'BR-002', { user: { id: 'u3' } })).rejects.toThrow();
       await expect(controller.getRfqById(rfqId, branchReq)).rejects.toThrow('không có quyền');
       await expect(controller.sendRfq(rfqId, branchReq)).rejects.toThrow('không có quyền');
       await expect(
@@ -230,6 +233,10 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
       await expect(
         controller.awardRfq(rfqId, { quotationId: 'Q-1', supplierId: 'S-1' } as any, branchReq),
       ).rejects.toThrow('không có quyền');
+
+      // Fail-closed cả khi RFQ thiếu branchId (null/empty)
+      (mockInventoryClient.send as jest.Mock).mockReturnValue(of({ _id: rfqId, branchId: null, status: 'SENT' }));
+      await expect(controller.getRfqById(rfqId, branchReq)).rejects.toThrow('không có quyền');
     });
   });
 });

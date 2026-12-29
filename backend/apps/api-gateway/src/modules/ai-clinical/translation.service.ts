@@ -187,10 +187,12 @@ export class TranslationService implements OnModuleInit {
     const server = this.wsGateway?.server;
     if (!server) return;
     try {
-      // Cô lập dữ liệu PHI hội thoại (tin nhắn/cảnh báo đỏ) về đúng dược sĩ phụ trách thay vì cả phòng chi nhánh
+      // Cô lập tuyệt đối dữ liệu PHI hội thoại: cấm fallthrough ra cả phòng chi nhánh kể cả khi thiếu pharmacistId
       const isPhiEvent = event === 'translation:message' || event === 'translation:red_flag';
-      if (isPhiEvent && pharmacistId) {
-        server.to(`user-${pharmacistId}`).emit(event, payload);
+      if (isPhiEvent) {
+        if (pharmacistId) {
+          server.to(`user-${pharmacistId}`).emit(event, payload);
+        }
         return;
       }
       server.to(`branch-${branchId}`).emit(event, payload);
@@ -602,9 +604,11 @@ export class TranslationService implements OnModuleInit {
   }
 
   async linkOrder(sessionId: string, orderCode: number, user: AuthUserContext) {
-    // Rate limit chống dò orderCode qua liên kết đơn hàng
-    const userId = this.resolveUserId(user) || 'unknown';
-    this.enforceRateLimit(`link:${userId}`);
+    // Rate limit chống dò orderCode qua liên kết đơn hàng (dùng định danh bắt buộc từ JWT)
+    const userId = this.resolveUserId(user);
+    if (userId) {
+      this.enforceRateLimit(`link:${userId}`);
+    }
 
     if (typeof orderCode !== 'number' || !Number.isSafeInteger(orderCode) || orderCode <= 0) {
       throw new BadRequestException('Mã đơn hàng không hợp lệ');
@@ -655,13 +659,24 @@ export class TranslationService implements OnModuleInit {
       ],
     };
 
-    const updated = await this.sessionModel
-      .findOneAndUpdate(
-        filter,
-        { $set: { orderCode, status: 'LINKED_TO_ORDER' } },
-        { new: true },
-      )
-      .exec();
+    let updated: any;
+    try {
+      updated = await this.sessionModel
+        .findOneAndUpdate(
+          filter,
+          { $set: { orderCode, status: 'LINKED_TO_ORDER' } },
+          { new: true },
+        )
+        .exec();
+    } catch (err: any) {
+      // Bắt lỗi duplicate key (partial unique index orderCode) để trả 409 thay vì 500
+      if (err?.code === 11000) {
+        throw new ConflictException(
+          `Đơn hàng #${orderCode} đã được liên kết với một phiên dịch khác`,
+        );
+      }
+      throw err;
+    }
 
     if (!updated) {
       const latest = await this.sessionModel.findOne({ sessionId }).lean().exec();
