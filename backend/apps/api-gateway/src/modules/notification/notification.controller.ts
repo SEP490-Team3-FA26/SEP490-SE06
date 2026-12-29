@@ -332,16 +332,7 @@ export class NotificationController {
       };
     }
 
-    const result = await this.pushService.sendToFacilityManager(targetType, targetId, {
-      title,
-      body: messageBody,
-      channelId,
-      sound,
-      severity,
-      data: dataPayload,
-    });
-
-    // Đồng bộ phát Socket.IO fire:emergency vào đúng phòng Quản lý cơ sở khi test báo cháy
+    // Phát Socket.IO fire:emergency TRƯỚC khi chờ Google FCM để cuộc gọi khẩn cấp bung tức thời (<100ms)
     if (type === 'FIRE_EMERGENCY' && this.wsGateway?.server) {
       const managerRoom = targetType === 'BRANCH' ? `branch-manager-${targetId}` : 'warehouse';
       this.wsGateway.server.to(managerRoom).emit('fire:emergency', {
@@ -350,6 +341,15 @@ export class NotificationController {
         body: messageBody,
       });
     }
+
+    const result = await this.pushService.sendToFacilityManager(targetType, targetId, {
+      title,
+      body: messageBody,
+      channelId,
+      sound,
+      severity,
+      data: dataPayload,
+    });
 
     return {
       success: true,

@@ -352,7 +352,7 @@ patchFile(
 
     const newCancelLine = `                      // Cancel a notification created with notifee
                       notificationManagerCompat.cancel(tag, id.hashCode());
-                      if ("fire_emergency_active_alert".equals(id)) {
+                      if (id != null && id.startsWith("fire_emergency_")) {
                         stopNativeEmergencyVibration(getApplicationContext());
                       }`;
 
@@ -516,10 +516,22 @@ patchFile(
       }
       String deviceId =
           data.get("deviceId") != null ? data.get("deviceId") : "KHO-TONG-GSP";
+      String stationName =
+          data.get("stationName") != null && !data.get("stationName").isEmpty()
+              ? data.get("stationName")
+              : deviceId;
+      String facilityName =
+          data.get("facilityName") != null && !data.get("facilityName").isEmpty()
+              ? data.get("facilityName")
+              : "Kho Tổng GSP";
+      String threshold =
+          data.get("threshold") != null && !data.get("threshold").isEmpty()
+              ? data.get("threshold")
+              : "50.0";
       String temp = data.get("temp") != null ? data.get("temp") : "N/A";
       String isTest = data.get("isTest") != null ? data.get("isTest") : "false";
       if (body == null || body.isEmpty()) {
-        body = "Nhiệt độ " + temp + "°C • Trạm " + deviceId;
+        body = "Nhiệt độ " + temp + "°C (≥ " + threshold + "°C) • " + stationName;
       }
 
       String alertId = data.get("alertId");
@@ -557,14 +569,17 @@ patchFile(
       Bundle notificationBundle = new Bundle();
       notificationBundle.putString("id", notifId);
       notificationBundle.putString("title", title);
-      notificationBundle.putString("subtitle", "Kho Tổng GSP • ABC Pharmacy");
-      notificationBundle.putString("body", "Nhiệt độ " + temp + "°C • Trạm " + deviceId);
+      notificationBundle.putString("subtitle", facilityName + " • ABC Pharmacy");
+      notificationBundle.putString("body", "Nhiệt độ " + temp + "°C (≥ " + threshold + "°C) • " + stationName);
 
       Bundle dataBundle = new Bundle();
       dataBundle.putString("type", "FIRE_EMERGENCY");
       dataBundle.putString("title", title);
       dataBundle.putString("body", body);
       dataBundle.putString("deviceId", deviceId);
+      dataBundle.putString("stationName", stationName);
+      dataBundle.putString("facilityName", facilityName);
+      dataBundle.putString("threshold", threshold);
       dataBundle.putString("temp", temp);
       dataBundle.putString("isTest", isTest);
       dataBundle.putString("alertId", alertId);
