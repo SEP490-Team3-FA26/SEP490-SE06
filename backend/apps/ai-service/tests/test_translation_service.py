@@ -45,7 +45,7 @@ async def test_translate_customer_english_to_vietnamese_normal():
 def test_normalize_language_aliases_normal():
     assert normalize_language_code("English") == "en"
     assert normalize_language_code("vi-VN", allow_auto=False) == "vi"
-    assert normalize_language_code("auto", allow_auto=True) == "en"
+    assert normalize_language_code("auto", allow_auto=True) == "auto"
 
 
 # =========================================================================

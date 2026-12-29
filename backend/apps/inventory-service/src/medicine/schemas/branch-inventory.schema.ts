@@ -47,3 +47,5 @@ export const BranchInventorySchema = SchemaFactory.createForClass(BranchInventor
 BranchInventorySchema.index({ branchId: 1, medicineId: 1, status: 1, expDate: 1 });
 BranchInventorySchema.index({ branchId: 1, batchNo: 1, medicineId: 1 });
 BranchInventorySchema.index({ branchId: 1, stock: 1 });
+// Index phục vụ cronjob quét tự động lô thuốc hết hạn / cận hạn hằng đêm
+BranchInventorySchema.index({ expDate: 1, status: 1 });

@@ -52,7 +52,8 @@ async def translate_text_endpoint(payload: TranslateTextRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Dịch vụ phiên dịch AI tạm gián đoạn: {exc}") from exc
+        print(f"⚠️ [Translation API] Lỗi dịch văn bản: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Dịch vụ phiên dịch AI tạm thời gián đoạn. Vui lòng thử lại sau.") from exc
 
 
 @router.post("/api/ai/translate/audio")
@@ -118,4 +119,5 @@ async def translate_audio_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Dịch vụ phiên dịch giọng nói tạm gián đoạn: {exc}") from exc
+        print(f"⚠️ [Translation API] Lỗi dịch giọng nói: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Dịch vụ phiên dịch giọng nói tạm thời gián đoạn. Vui lòng thử lại sau.") from exc

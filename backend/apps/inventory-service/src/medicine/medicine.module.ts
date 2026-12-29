@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { ClientsModule, Transport } from '@nestjs/microservices';
 import { MongooseModule } from '@nestjs/mongoose';
 import { MedicineController } from './medicine.controller';
 import { MedicineService } from './medicine.service';
+import { ExpiryCronService } from './expiry-cron.service';
 import { RecommendationService } from './recommendation.service';
 import { ProductReviewController } from './product-review.controller';
 import { ProductReviewService } from './product-review.service';
@@ -33,9 +35,28 @@ import { NationalPharmaModule } from '../national-pharma/national-pharma.module'
       { name: SearchHistory.name, schema: SearchHistorySchema },
     ]),
     NationalPharmaModule,
+    ClientsModule.register([
+      {
+        name: 'EXPIRY_KAFKA_CLIENT',
+        transport: Transport.KAFKA,
+        options: {
+          client: {
+            clientId: 'inventory-expiry-cron-client',
+            brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
+            connectionTimeout: 10000,
+            retry: { initialRetryTime: 1000, retries: 10 },
+            logLevel: 0,
+          },
+          consumer: {
+            groupId: 'inventory-expiry-cron-group',
+          },
+          producer: { allowAutoTopicCreation: true, maxMessageBytes: 10485760 },
+        },
+      },
+    ]),
   ],
   controllers: [MedicineController, ProductReviewController],
-  providers: [MedicineService, RecommendationService, ProductReviewService, AllergyCheckService],
-  exports: [MongooseModule, RecommendationService, ProductReviewService, AllergyCheckService],
+  providers: [MedicineService, ExpiryCronService, RecommendationService, ProductReviewService, AllergyCheckService],
+  exports: [MongooseModule, ExpiryCronService, RecommendationService, ProductReviewService, AllergyCheckService],
 })
 export class MedicineModule {}

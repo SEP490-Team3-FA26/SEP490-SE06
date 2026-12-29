@@ -40,26 +40,175 @@ export class WebsocketController {
     }
   }
 
+  @EventPattern('notification.expiry_scan_alert')
+  async handleExpiryScanAlert(@Payload() data: any) {
+    const expiredCount = Number(data?.expiredCount || 0);
+    const redLockedCount = Number(data?.redLockedCount || 0);
+    const yellowAlertCount = Number(data?.yellowAlertCount || 0);
+    const scannedAt = data?.scannedAt || new Date().toISOString();
+    const globalMessage = `Quét hạn dùng tự động: khóa ${expiredCount} lô hết hạn (EXPIRED), khóa ${redLockedCount} lô cận hạn đỏ <3 tháng (QUARANTINED), ${yellowAlertCount} lô cảnh báo vàng <6 tháng.`;
+    this.logger.warn(`⏰ [ExpiryScan] ${globalMessage}`);
+
+    const branchIdRegex = /^[A-Za-z0-9_-]{1,64}$/;
+    const server = this.websocketGateway?.server;
+
+    // 1. Gửi tổng hợp toàn chuỗi CHỈ tới admin và warehouse (kho tổng)
+    const globalPayload = {
+      type: 'EXPIRY_SCAN_ALERT',
+      message: globalMessage,
+      expiredCount,
+      redLockedCount,
+      yellowAlertCount,
+      sampleExpiredBatches: Array.isArray(data?.sampleExpiredBatches)
+        ? data.sampleExpiredBatches.slice(0, 50)
+        : [],
+      sampleRedBatches: Array.isArray(data?.sampleRedBatches)
+        ? data.sampleRedBatches.slice(0, 50)
+        : [],
+      sampleYellowBatches: Array.isArray(data?.sampleYellowBatches)
+        ? data.sampleYellowBatches.slice(0, 50)
+        : [],
+      scannedAt,
+    };
+    if (typeof server?.to === 'function') {
+      server.to('admin').emit('expiry_scan_alert', globalPayload);
+      server.to('warehouse').emit('expiry_scan_alert', globalPayload);
+    }
+    if (this.notificationService) {
+      await this.notificationService
+        .create({
+          type: 'EXPIRY_SCAN_ALERT',
+          targetRooms: ['admin', 'warehouse'],
+          message: globalMessage,
+        })
+        .catch((err) => this.logger.warn(`Không lưu được thông báo expiry_scan_alert: ${err?.message}`));
+    }
+
+    // 2. Gửi thông báo ĐÃ CÔ LẬP theo từng chi nhánh (tuyệt đối KHÔNG rò rỉ batchNo của CENTRAL_WH hay chi nhánh khác)
+    const byBranch: Record<string, any> =
+      data?.byBranch && typeof data.byBranch === 'object' ? data.byBranch : {};
+    const validBranchIds = Array.isArray(data?.affectedBranchIds)
+      ? data.affectedBranchIds.filter(
+          (bId: any) =>
+            typeof bId === 'string' &&
+            bId !== 'CENTRAL_WH' &&
+            branchIdRegex.test(bId),
+        )
+      : [];
+
+    for (const bId of validBranchIds) {
+      const bucket = byBranch[bId];
+      if (!bucket) continue;
+      const bExp = Number(bucket.expiredCount || 0);
+      const bRed = Number(bucket.redLockedCount || 0);
+      const bYel = Number(bucket.yellowAlertCount || 0);
+      const branchMessage = `Cảnh báo hạn dùng tại chi nhánh ${bId}: phát hiện lô hết hạn/cận hạn (mẫu: EXPIRED=${bExp}, Đỏ<3T=${bRed}, Vàng<6T=${bYel}).`;
+      const branchPayload = {
+        type: 'EXPIRY_SCAN_ALERT',
+        branchId: bId,
+        message: branchMessage,
+        expiredCount: bExp,
+        redLockedCount: bRed,
+        yellowAlertCount: bYel,
+        sampleExpiredBatches: Array.isArray(bucket.sampleExpiredBatches)
+          ? bucket.sampleExpiredBatches.slice(0, 50)
+          : [],
+        sampleRedBatches: Array.isArray(bucket.sampleRedBatches)
+          ? bucket.sampleRedBatches.slice(0, 50)
+          : [],
+        sampleYellowBatches: Array.isArray(bucket.sampleYellowBatches)
+          ? bucket.sampleYellowBatches.slice(0, 50)
+          : [],
+        scannedAt,
+      };
+      if (typeof server?.to === 'function') {
+        server.to(`branch-${bId}`).emit('expiry_scan_alert', branchPayload);
+      }
+      if (this.notificationService) {
+        await this.notificationService
+          .create({
+            type: 'EXPIRY_SCAN_ALERT',
+            targetRooms: [`branch-${bId}`],
+            message: branchMessage,
+          })
+          .catch((err) =>
+            this.logger.warn(`Không lưu được thông báo expiry_scan_alert cho ${bId}: ${err?.message}`),
+          );
+      }
+    }
+
+    if (this.cacheManager && (expiredCount > 0 || redLockedCount > 0)) {
+      const keys = [
+        'medicines:expiration_report:all',
+        'medicines:expiration_report:CENTRAL_WH',
+        'medicines:stats:all',
+        'medicines:stats:CENTRAL_WH',
+        ...validBranchIds.flatMap((bId: string) => [
+          `medicines:expiration_report:${bId}`,
+          `medicines:stats:${bId}`,
+        ]),
+      ];
+      await Promise.all(keys.map((k) => this.cacheManager.del(k).catch(() => undefined)));
+    }
+  }
+
   @EventPattern('broadcast.inventory_updated')
   async handleInventoryUpdated(@Payload() data: any) {
-    this.logger.log('📦 Forwarding broadcast.inventory_updated to Socket.IO clients');
-    this.websocketGateway.server.emit('inventory_updated', data);
+    this.logger.log('📦 Forwarding broadcast.inventory_updated to authorized internal Socket.IO rooms');
+    const server = this.websocketGateway?.server;
+    const branchIdRegex = /^[A-Za-z0-9_-]{1,64}$/;
+    // Hợp nhất mọi định dạng branch field từ các service (expiry-cron, dispatch, purchase, sales)
+    const rawBranchCandidates: unknown[] = [
+      ...(Array.isArray(data?.affectedBranchIds) ? data.affectedBranchIds : []),
+      data?.branchId,
+      data?.fromBranchId,
+      data?.toBranchId,
+    ];
+    const affectedBranches = Array.from(
+      new Set(
+        rawBranchCandidates.filter(
+          (b): b is string => typeof b === 'string' && branchIdRegex.test(b),
+        ),
+      ),
+    );
+
+    // Không phát dữ liệu kho nội bộ tới socket khách hàng (chỉ admin, warehouse, và chi nhánh liên quan / staff nội bộ)
+    if (typeof server?.to === 'function') {
+      server.to('admin').emit('inventory_updated', data);
+      server.to('warehouse').emit('inventory_updated', data);
+      if (affectedBranches.length > 0) {
+        for (const bId of affectedBranches) {
+          if (bId !== 'CENTRAL_WH') {
+            server.to(`branch-${bId}`).emit('inventory_updated', data);
+          }
+        }
+      } else {
+        // Giữ tương thích cho các emitter nội bộ cũ chưa gắn branchId mà không lộ ra socket khách hàng
+        server.to('staff').emit('inventory_updated', data);
+      }
+    }
 
     // Tự động xóa bộ nhớ đệm (Cache Eviction) của API Gateway để dữ liệu Sơ đồ kho & Tồn kho luôn mới nhất
     if (this.cacheManager) {
       try {
-        await Promise.all([
-          this.cacheManager.del('medicines:warehouse-map'),
-          this.cacheManager.del('medicines:dropdown:all'),
-          this.cacheManager.del('medicines:dropdown:CENTRAL_WH'),
-          this.cacheManager.del('medicines:stats:all'),
-          this.cacheManager.del('medicines:stats:CENTRAL_WH'),
-          this.cacheManager.del('medicines:expiration_report:all'),
-          this.cacheManager.del('medicines:expiration_report:CENTRAL_WH'),
-          this.cacheManager.del('medicines:filters:all'),
-          this.cacheManager.del('medicines:reserve-batches:CENTRAL_WH'),
-          this.cacheManager.del('medicines:reserve-batches:all'),
-        ]);
+        const cacheKeys = [
+          'medicines:warehouse-map',
+          'medicines:dropdown:all',
+          'medicines:dropdown:CENTRAL_WH',
+          'medicines:stats:all',
+          'medicines:stats:CENTRAL_WH',
+          'medicines:expiration_report:all',
+          'medicines:expiration_report:CENTRAL_WH',
+          'medicines:filters:all',
+          'medicines:reserve-batches:CENTRAL_WH',
+          'medicines:reserve-batches:all',
+          ...affectedBranches.flatMap((bId) => [
+            `medicines:stats:${bId}`,
+            `medicines:expiration_report:${bId}`,
+            `medicines:dropdown:${bId}`,
+          ]),
+        ];
+        await Promise.all(cacheKeys.map((k) => this.cacheManager.del(k).catch(() => undefined)));
         this.logger.log('🧹 Đã tự động dọn sạch cache API Gateway khi có biến động kho thực tế');
       } catch (e) {}
     }
@@ -67,8 +216,12 @@ export class WebsocketController {
 
   @EventPattern('broadcast.dashboard_updated')
   handleDashboardUpdated(@Payload() data: any) {
-    this.logger.log('📊 Forwarding broadcast.dashboard_updated to Socket.IO clients');
-    this.websocketGateway.server.emit('dashboard_updated', data);
+    this.logger.log('📊 Forwarding broadcast.dashboard_updated to admin/warehouse rooms');
+    const server = this.websocketGateway?.server;
+    if (typeof server?.to === 'function') {
+      server.to('admin').emit('dashboard_updated', data);
+      server.to('warehouse').emit('dashboard_updated', data);
+    }
   }
 
   @EventPattern('notification.new_pr')

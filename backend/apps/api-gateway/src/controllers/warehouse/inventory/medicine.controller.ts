@@ -46,6 +46,7 @@ import {
 } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
 import { AuditLogAction } from "../../../core/decorators/audit-log.decorator";
+import { RunExpiryScanDto } from "../../../dto/warehouse/run-expiry-scan.dto";
 
 // Nhóm vai trò nội bộ được phép truy cập sơ đồ kho tổng và tìm kiếm vị trí kệ (chặn tuyệt đối CUSTOMER)
 const WAREHOUSE_READ_ROLES = [
@@ -67,6 +68,8 @@ const WAREHOUSE_MAP_CACHE_TTL_MS = 15000;
 @Controller("api/medicines")
 export class MedicineController implements OnModuleInit {
   private readonly objectIdRegex = /^[0-9a-fA-F]{24}$/;
+  // Bộ đếm rate limit chống spam kích hoạt quét hạn dùng thủ công (tối đa 3 lượt/60 giây/người dùng)
+  private readonly expiryScanRateLimits = new Map<string, { count: number; resetAt: number }>();
 
   /**
    * Kiểm tra định dạng MongoDB ObjectId 24 ký tự hex trước khi đẩy qua Kafka.
@@ -169,7 +172,8 @@ export class MedicineController implements OnModuleInit {
       "inventory.medicine.warehouse_map",
       "inventory.medicine.warehouse_search",
       "inventory.medicine.infinite_scroll",
-      "inventory.medicine.safe_stock_chain", 
+      "inventory.medicine.safe_stock_chain",
+      "inventory.medicine.expiry_scan",
     ]);
   }
 
@@ -270,6 +274,88 @@ export class MedicineController implements OnModuleInit {
       } catch (e) {}
     }
 
+    return result;
+  }
+
+  @Post("expiry-scan/run")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("admin", "director", "head_branch", "warehouse", "warehouse_manager")
+  @AuditLogAction({
+    actionCode: "INVENTORY_EXPIRY_SCAN_RUN",
+    actionName: "Kích hoạt quét & tự động khóa lô thuốc hết hạn/cận hạn",
+    module: "Inventory",
+    eventType: "UPDATE",
+    entityType: "MedicineBatch",
+  })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "Kích hoạt thủ công cronjob quét hạn dùng (khóa EXPIRED & Đỏ < 3T QUARANTINED)",
+  })
+  async triggerExpiryScan(
+    @Body() body?: RunExpiryScanDto,
+    @Req() req?: any,
+  ) {
+    const user = req?.user || {};
+    const userId = String(user.sub || user.id || user._id || "anonymous");
+    const now = Date.now();
+    // Dọn dẹp định kỳ các entry hết hạn để tránh rò rỉ bộ nhớ RAM
+    if (this.expiryScanRateLimits.size > 200) {
+      for (const [key, item] of this.expiryScanRateLimits.entries()) {
+        if (now > item.resetAt) this.expiryScanRateLimits.delete(key);
+      }
+      while (this.expiryScanRateLimits.size > 1000) {
+        const oldestKey = this.expiryScanRateLimits.keys().next().value;
+        if (!oldestKey) break;
+        this.expiryScanRateLimits.delete(oldestKey);
+      }
+    }
+    const rlEntry = this.expiryScanRateLimits.get(userId);
+    if (!rlEntry || now > rlEntry.resetAt) {
+      this.expiryScanRateLimits.set(userId, { count: 1, resetAt: now + 60_000 });
+    } else if (rlEntry.count >= 3) {
+      throw new HttpException(
+        "Bạn chỉ được kích hoạt quét hạn dùng tối đa 3 lần mỗi phút. Vui lòng thử lại sau.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    } else {
+      rlEntry.count += 1;
+    }
+
+    // Khóa phạm vi chi nhánh theo JWT (chặn quét vượt chi nhánh trái phép)
+    const role = String(user.role || "").toLowerCase();
+    const userBranch = String(user.branchId || "").trim();
+    const requestedBranch = body?.branchId ? String(body.branchId).trim() : undefined;
+    const isGlobalRole = ["admin", "director", "head_branch"].includes(role);
+    const isCentralWarehouse =
+      ["warehouse", "warehouse_manager"].includes(role) &&
+      (!userBranch || userBranch === "CENTRAL_WH");
+
+    let effectiveBranchId: string | undefined;
+    if (isGlobalRole || isCentralWarehouse) {
+      effectiveBranchId = requestedBranch;
+    } else {
+      if (!userBranch) {
+        throw new ForbiddenException(
+          "Tài khoản chưa được gán chi nhánh để kích hoạt quét hạn dùng",
+        );
+      }
+      if (requestedBranch && requestedBranch !== userBranch) {
+        throw new ForbiddenException(
+          "Bạn không có quyền kích hoạt quét hạn dùng cho chi nhánh khác",
+        );
+      }
+      effectiveBranchId = userBranch;
+    }
+
+    const result = await sendKafkaMessage(
+      this.inventoryClient,
+      "inventory.medicine.expiry_scan",
+      {
+        lockNearExpiry: body?.lockNearExpiry !== false,
+        branchId: effectiveBranchId,
+      },
+    );
+    await this.invalidateMedicineCaches();
     return result;
   }
 

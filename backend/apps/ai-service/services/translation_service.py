@@ -44,7 +44,7 @@ def normalize_language_code(lang: str | None, allow_auto: bool = True) -> str:
     if cleaned == "auto":
         if not allow_auto:
             raise ValueError("Ngôn ngữ đích không thể là 'auto'")
-        return "en"
+        return "auto"
     if cleaned not in SUPPORTED_LANGUAGES:
         raise ValueError(f"Chỉ hỗ trợ Tiếng Anh (en) và Tiếng Việt (vi), không hỗ trợ: '{lang}'")
     return cleaned
