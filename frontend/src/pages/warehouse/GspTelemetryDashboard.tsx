@@ -432,8 +432,9 @@ export function GspTelemetryDashboard() {
   useEffect(() => {
     const handleRealtimePacket = (data: any) => {
       const activeId = selectedStationIdRef.current;
-      if (activeId && data?.deviceId && data.deviceId !== activeId) {
-        return; // Bỏ qua gói tin của trạm ESP32 khác để tránh trộn biểu đồ
+      const incomingId = typeof data?.deviceId === "string" ? data.deviceId.trim() : "";
+      if (!activeId || !incomingId || incomingId !== activeId) {
+        return; // Fail-closed: bỏ qua gói thiếu deviceId hoặc thuộc trạm ESP32 khác để tránh trộn biểu đồ
       }
       setHasReceivedAny(true);
       setIsLiveConnected(true);
