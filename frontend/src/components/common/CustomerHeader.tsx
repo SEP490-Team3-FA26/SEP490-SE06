@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation, useSearchParams } from "react-router-do
 import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
-import { getEnglishSubtitle, getLocalizedMedicineField, translateUnit } from "../../i18n/medicineLocalization";
+import { getEnglishSubtitle, getLocalizedMedicineField, translateUnit, translateUnitOrPackaging } from "../../i18n/medicineLocalization";
 import {
   Search, ShoppingCart, Heart, Award, Truck, ShieldCheck,
   PhoneCall, FileText, MapPin, UploadCloud, ChevronDown,
@@ -701,6 +701,7 @@ const HEADER_MENU_LABEL_KEYS: Record<string, string> = {
 export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
   const { t, i18n } = useTranslation("common");
   const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
+  const isEnglish = currentLng.toLowerCase().startsWith("en");
   const trMenu = (label: string) => {
     const key = HEADER_MENU_LABEL_KEYS[label];
     return key ? t(key) : label;
@@ -1087,7 +1088,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   setSearchQuery(e.target.value);
                   setShowSearchDropdown(true);
                 }}
-                className={`w-full h-10 pl-5 pr-36 border-b bg-white text-slate-800 text-xs font-semibold placeholder:text-slate-400 outline-none transition-colors ${
+                className={`w-full h-10 pl-5 ${isEnglish ? "pr-28" : "pr-36"} border-b bg-white text-slate-800 text-xs font-semibold placeholder:text-slate-400 outline-none transition-colors ${
                   showSearchDropdown
                     ? "rounded-t-[28px] rounded-b-none border-b border-slate-100 shadow-2xl"
                     : "rounded-full border-transparent shadow-sm focus:ring-2 focus:ring-amber-300"
@@ -1106,33 +1107,36 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                   >
                     <X size={14} />
                   </button>
-                <button
-                  type="button"
-                  title={
-                    isSearchListening
-                      ? t("header.search.voiceStop")
-                      : isSearchTranscribing
-                      ? t("header.search.voiceProcessing")
-                      : t("header.search.voiceStart")
-                  }
-                  onClick={toggleSearchVoiceInput}
-                  disabled={isSearchTranscribing}
-                  className={`p-1.5 rounded-full cursor-pointer transition-all ${
-                    isSearchListening
-                      ? "bg-rose-500 text-white animate-pulse shadow-xs"
-                      : isSearchTranscribing
-                      ? "bg-blue-100 text-[#0057cd] cursor-wait"
-                      : "text-slate-400 hover:text-[#0057cd] hover:bg-slate-100"
-                  }`}
-                >
-                  {isSearchTranscribing ? (
-                    <Loader2 size={15} className="animate-spin text-[#0057cd]" />
-                  ) : isSearchListening ? (
-                    <Square size={13} className="fill-white text-white" />
-                  ) : (
-                    <Mic size={15} />
-                  )}
-                </button>
+                {/* Ẩn nút tìm kiếm bằng giọng nói trên giao diện tiếng Anh (voice chỉ hỗ trợ tiếng Việt) */}
+                {!isEnglish && (
+                  <button
+                    type="button"
+                    title={
+                      isSearchListening
+                        ? t("header.search.voiceStop")
+                        : isSearchTranscribing
+                        ? t("header.search.voiceProcessing")
+                        : t("header.search.voiceStart")
+                    }
+                    onClick={toggleSearchVoiceInput}
+                    disabled={isSearchTranscribing}
+                    className={`p-1.5 rounded-full cursor-pointer transition-all ${
+                      isSearchListening
+                        ? "bg-rose-500 text-white animate-pulse shadow-xs"
+                        : isSearchTranscribing
+                        ? "bg-blue-100 text-[#0057cd] cursor-wait"
+                        : "text-slate-400 hover:text-[#0057cd] hover:bg-slate-100"
+                    }`}
+                  >
+                    {isSearchTranscribing ? (
+                      <Loader2 size={15} className="animate-spin text-[#0057cd]" />
+                    ) : isSearchListening ? (
+                      <Square size={13} className="fill-white text-white" />
+                    ) : (
+                      <Mic size={15} />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   title={t("header.search.scanPrescription")}
@@ -1163,7 +1167,8 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                     }}
                     className="hover:text-white hover:underline whitespace-nowrap transition-colors cursor-pointer text-sky-100/90"
                   >
-                    {tag}
+                    {/* Chỉ dịch chữ hiển thị, giữ nguyên từ khóa tiếng Việt gửi khi tìm kiếm */}
+                    {trMenu(tag)}
                   </button>
                 ))}
               </div>
@@ -1326,7 +1331,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                         {med.price ? formatVND(med.price, currentLng) : t("header.search.contactPrice")}
                                       </span>
                                       {med.price ? (
-                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit ? translateUnit(med.unit, currentLng) : t("header.search.defaultUnit")}</span>
+                                        <span className="text-[10px] text-slate-500 font-medium break-words [overflow-wrap:anywhere]">/ {med.unit ? translateUnitOrPackaging(med.unit, currentLng) : t("header.search.defaultUnit")}</span>
                                       ) : null}
                                     </div>
                                     <span className="self-end shrink-0 text-[11px] font-bold text-[#0057cd] whitespace-nowrap flex items-center group-hover:translate-x-0.5 transition-transform">
@@ -1548,30 +1553,32 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               placeholder={t("header.search.placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-4 pr-20 py-2 bg-white text-slate-800 rounded-full text-xs font-semibold placeholder:text-slate-400 outline-none"
+              className={`w-full pl-4 ${isEnglish ? "pr-12" : "pr-20"} py-2 bg-white text-slate-800 rounded-full text-xs font-semibold placeholder:text-slate-400 outline-none`}
             />
             <div className="absolute right-1.5 flex items-center gap-1">
-              <button
-                type="button"
-                onClick={toggleSearchVoiceInput}
-                disabled={isSearchTranscribing}
-                className={`p-1 rounded-full text-xs transition-colors ${
-                  isSearchListening
-                    ? "bg-rose-500 text-white animate-pulse"
-                    : isSearchTranscribing
-                    ? "bg-blue-100 text-[#0057cd] cursor-wait"
-                    : "text-slate-400 hover:text-[#0057cd]"
-                }`}
-                title={t("header.search.voiceStart")}
-              >
-                {isSearchTranscribing ? (
-                  <Loader2 size={13} className="animate-spin text-[#0057cd]" />
-                ) : isSearchListening ? (
-                  <Square size={11} className="fill-white" />
-                ) : (
-                  <Mic size={14} />
-                )}
-              </button>
+              {!isEnglish && (
+                <button
+                  type="button"
+                  onClick={toggleSearchVoiceInput}
+                  disabled={isSearchTranscribing}
+                  className={`p-1 rounded-full text-xs transition-colors ${
+                    isSearchListening
+                      ? "bg-rose-500 text-white animate-pulse"
+                      : isSearchTranscribing
+                      ? "bg-blue-100 text-[#0057cd] cursor-wait"
+                      : "text-slate-400 hover:text-[#0057cd]"
+                  }`}
+                  title={t("header.search.voiceStart")}
+                >
+                  {isSearchTranscribing ? (
+                    <Loader2 size={13} className="animate-spin text-[#0057cd]" />
+                  ) : isSearchListening ? (
+                    <Square size={11} className="fill-white" />
+                  ) : (
+                    <Mic size={14} />
+                  )}
+                </button>
+              )}
               <button
                 type="submit"
                 aria-label={t("header.search.submitAria")}
@@ -1823,7 +1830,7 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                 <span className="text-xs font-black text-[#0057cd]">
                                   {formatVND(prod.price, currentLng)}
                                 </span>
-                                <span className="text-[10px] text-slate-400 font-medium">/ {prod.unit || t("header.search.defaultUnit")}</span>
+                                <span className="text-[10px] text-slate-400 font-medium">/ {prod.unit ? translateUnit(prod.unit, currentLng) : t("header.search.defaultUnit")}</span>
                               </div>
                               {prod.originalPrice && (
                                 <div className="text-[10px] text-slate-400 line-through">

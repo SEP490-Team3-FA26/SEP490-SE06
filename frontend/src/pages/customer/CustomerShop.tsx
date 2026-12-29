@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
+import { translateCategory } from "../../i18n/medicineLocalization";
 import { Loader2, Search, ShoppingCart, Star, Heart, Info, Check,
   ChevronLeft, ChevronRight, XCircle, Activity,
   ShieldAlert, Filter, X, ChevronDown, ChevronUp,
@@ -137,8 +138,12 @@ const SHOP_SUBGROUP_LABEL_KEYS: Record<string, string> = {
 };
 
 export function CustomerShop() {
-  const { t } = useTranslation("shop");
-  const trSub = (label: string) => (SHOP_SUBGROUP_LABEL_KEYS[label] ? t(SHOP_SUBGROUP_LABEL_KEYS[label]) : label);
+  const { t, i18n } = useTranslation("shop");
+  const currentLng = i18n.resolvedLanguage || i18n.language || "vi";
+  const trSub = (label: string) =>
+    SHOP_SUBGROUP_LABEL_KEYS[label]
+      ? t(SHOP_SUBGROUP_LABEL_KEYS[label])
+      : translateCategory(label, currentLng);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [medicines, setMedicines] = useState<any[]>([]);
@@ -666,7 +671,7 @@ export function CustomerShop() {
               )}
               {selectedCategory && (
                 <span className="px-3 py-1 bg-blue-50 text-blue-700 font-bold rounded-xl flex items-center gap-1.5 border border-blue-100">
-                  {t("page.categoryChip", { category: selectedCategory })}
+                  {t("page.categoryChip", { category: translateCategory(selectedCategory, currentLng) })}
                   <X size={12} className="cursor-pointer text-blue-400 hover:text-blue-700" onClick={() => setSelectedCategory("")} />
                 </span>
               )}

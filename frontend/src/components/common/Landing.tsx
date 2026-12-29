@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
-import { getEnglishSubtitle, getLocalizedMedicineField, translateUnit } from "../../i18n/medicineLocalization";
+import { getEnglishSubtitle, getLocalizedMedicineField, translateCategory, translateUnit } from "../../i18n/medicineLocalization";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
@@ -1163,7 +1163,7 @@ export function Landing() {
                     <div className="p-4 flex-1 flex flex-col justify-between">
                       <div>
                         <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                          {med.category || t("landing:catalog.defaultCategory")}
+                          {med.category ? translateCategory(med.category, currentLng) : t("landing:catalog.defaultCategory")}
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-sm group-hover:text-[#0057cd] transition-colors leading-snug mb-1.5 line-clamp-2">
                           {med.name}

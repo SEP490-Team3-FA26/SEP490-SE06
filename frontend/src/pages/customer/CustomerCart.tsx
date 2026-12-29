@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
+import { translateCategory, translateUnit } from "../../i18n/medicineLocalization";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import { ShoppingCart, Trash2, ArrowRight, Minus, Plus, Info, Gift, Sparkles, ShieldAlert, CheckSquare, Square } from "lucide-react";
 import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
@@ -643,7 +644,7 @@ export function CustomerCart() {
                         </td>
                         <td className="px-4 py-5">
                           <div className="font-extrabold text-slate-900 text-[14px] leading-snug">{item.name}</div>
-                          <div className="text-[11px] text-slate-400 font-medium mt-0.5">{item.category}</div>
+                          <div className="text-[11px] text-slate-400 font-medium mt-0.5">{item.category ? translateCategory(item.category, currentLng) : item.category}</div>
                           {item.active_ingredient && (
                             <div className="text-[10px] font-semibold text-[#0d6efd] mt-1">{t("table.activeIngredient", { name: item.active_ingredient })}</div>
                           )}
@@ -694,7 +695,7 @@ export function CustomerCart() {
                         </td>
                         <td className="px-6 py-5 text-right font-medium text-slate-500">
                           {formatVND(item.price, currentLng)}
-                          <span className="text-[10px] text-slate-400 block mt-0.5">/{item.unit}</span>
+                          <span className="text-[10px] text-slate-400 block mt-0.5">/{item.unit ? translateUnit(item.unit, currentLng) : item.unit}</span>
                         </td>
                         <td className="px-6 py-5 text-right font-black text-slate-900">
                           {formatVND(item.price * (Number(item.quantity) || 0), currentLng)}

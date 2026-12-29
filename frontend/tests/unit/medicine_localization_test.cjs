@@ -73,17 +73,46 @@ assert.strictEqual(resVi.isFallbackToVi, false);
 assert.strictEqual(loc.hasMissingApprovedEnglishInfo(approvedMedicine, 'en'), false);
 assert.strictEqual(loc.translateOrigin('Việt Nam', 'en'), 'Vietnam');
 assert.strictEqual(loc.translateOrigin('Hoa Kỳ', 'en'), 'United States');
+assert.strictEqual(loc.translateOrigin('Hoa Kì', 'en'), 'United States');
+assert.strictEqual(loc.translateOrigin('Thuỵ Sĩ', 'en'), 'Switzerland');
+assert.strictEqual(loc.translateOrigin('Cộng hòa Liên bang Đức', 'en'), 'Germany');
+assert.strictEqual(loc.translateOrigin('VN', 'en'), 'Vietnam');
 assert.strictEqual(loc.translateOrigin('Việt Nam', 'vi'), 'Việt Nam');
 assert.strictEqual(loc.translateDosageForm('Viên nén bao phim', 'en'), 'Film-coated tablet');
+assert.strictEqual(loc.translateDosageForm('Viên nén phân tán', 'en'), 'Dispersible tablet');
+assert.strictEqual(loc.translateDosageForm('Bột pha hỗn dịch uống', 'en'), 'Powder for oral suspension');
+assert.strictEqual(loc.translateDosageForm('Viên đặt âm đạo', 'en'), 'Vaginal suppository');
 assert.strictEqual(loc.translateUnit('Hộp', 'en'), 'Box');
 assert.strictEqual(loc.translateUnit('Vỉ', 'en'), 'Blister');
 assert.strictEqual(loc.translateUnit('Viên', 'en'), 'Tablet');
+assert.strictEqual(loc.translateUnit('Tép', 'en'), 'Unit-dose vial');
+assert.strictEqual(loc.translateUnit('Que', 'en'), 'Strip');
 assert.strictEqual(
   loc.translatePackagingSpec('Hộp 10 vỉ x 10 viên', 'en'),
   'Box of 10 blisters x 10 tablets',
 );
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 10 tép x 5ml', 'en'),
+  'Box of 10 unit-dose vials x 5ml',
+);
 assert.strictEqual(loc.translatePackagingSpec('Hộp 30 viên', 'en'), 'Box of 30 tablets');
+assert.strictEqual(loc.translatePackagingSpec('Tuýp 10 viên', 'en'), 'Tube of 10 tablets');
+assert.strictEqual(loc.translatePackagingSpec('Hộp 50 chiếc', 'en'), 'Box of 50 pieces');
+assert.strictEqual(loc.translatePackagingSpec('Hộp 20 viên nang mềm', 'en'), 'Box of 20 soft capsules');
 assert.strictEqual(loc.translatePackagingSpec('Chai 100ml', 'en'), 'Bottle 100ml');
+assert.strictEqual(loc.translatePackagingSpec('Hộp x 11ml', 'en'), 'Box 11ml');
+assert.strictEqual(loc.translateUnitOrPackaging('Hộp', 'en'), 'Box');
+assert.strictEqual(loc.translateUnitOrPackaging('Hộp 15 vỉ', 'en'), 'Box of 15 blisters');
+assert.strictEqual(loc.translateUnitOrPackaging('Tuýp 10 viên', 'en'), 'Tube of 10 tablets');
+assert.strictEqual(loc.translateUnitOrPackaging('Lọ 400 viên', 'en'), 'Bottle of 400 tablets');
+assert.strictEqual(loc.translateUnitOrPackaging('Hộp 30 gói', 'en'), 'Box of 30 sachets');
+assert.strictEqual(loc.translateCategory('Thuốc dị ứng', 'en'), 'Allergy relief');
+assert.strictEqual(loc.translateCategory('Thuốc dị ứng', 'vi'), 'Thuốc dị ứng');
+assert.strictEqual(loc.translateCategory('Thuốc tiêu hoá', 'en'), 'Digestive health');
+assert.strictEqual(loc.translateCategory('Thuốc tiêu hóa', 'en'), 'Digestive health');
+assert.strictEqual(loc.translateCategory('Thuốc giảm đau hạ sốt', 'en'), 'Pain & fever relief');
+assert.strictEqual(loc.translateCategory('Thuốc dạ dày, tiêu hóa', 'en'), 'Stomach & digestive care');
+assert.strictEqual(loc.translateCategory('Thuốc bổ sung vitamin và khoáng chất', 'en'), 'Vitamins & minerals');
 console.log('PASS [Normal] Bản EN đã APPROVED và bảng ánh xạ chung hoạt động chính xác.');
 
 // =========================================================================
@@ -107,6 +136,10 @@ assert.strictEqual(loc.translatePackagingSpec('Hộp 1 vỉ x 1 viên', 'en'), '
 assert.strictEqual(loc.translatePackagingSpec('Hộp 20 gói x 3g', 'en'), 'Box of 20 sachets x 3g');
 assert.strictEqual(loc.translateOrigin('pháp', 'en'), 'France');
 assert.strictEqual(loc.translateDosageForm('', 'en'), '');
+assert.strictEqual(loc.translateUnitOrPackaging('Hộp 15 vỉ', 'vi'), 'Hộp 15 vỉ');
+assert.strictEqual(loc.translateUnitOrPackaging('  ', 'en'), '');
+assert.strictEqual(loc.translateCategory('thuốc dị ứng', 'en'), 'Allergy relief');
+assert.strictEqual(loc.translateCategory('  ', 'en'), '');
 console.log('PASS [Boundary] DRAFT fallback sang VI có cờ cảnh báo và xử lý số ít/số nhiều đúng.');
 
 // =========================================================================
@@ -132,14 +165,97 @@ assert.strictEqual(resNull.isFallbackToVi, true);
 assert.strictEqual(loc.translateOrigin('Wakanda', 'en'), 'Wakanda');
 assert.strictEqual(loc.translateDosageForm('Dạng bào chế lạ', 'en'), 'Dạng bào chế lạ');
 assert.strictEqual(loc.translateUnit('Đơn vị lạ', 'en'), 'Đơn vị lạ');
+assert.strictEqual(loc.translateUnitOrPackaging('Đơn vị rất lạ', 'en'), 'Đơn vị rất lạ');
 assert.strictEqual(loc.translatePackagingSpec('Đóng gói đặc biệt theo yêu cầu', 'en'), 'Đóng gói đặc biệt theo yêu cầu');
+assert.strictEqual(loc.translateCategory('Danh mục lạ chưa có', 'en'), 'Danh mục lạ chưa có');
 
 const unmapped = loc.getUnmappedMedicineTerms();
 assert.ok(unmapped.origin.includes('Wakanda'));
 assert.ok(unmapped.dosageForm.includes('Dạng bào chế lạ'));
 assert.ok(unmapped.unit.includes('Đơn vị lạ'));
+assert.ok(unmapped.unit.includes('Đơn vị rất lạ'));
 assert.ok(unmapped.packaging.includes('Đóng gói đặc biệt theo yêu cầu'));
+assert.ok(unmapped.category.includes('Danh mục lạ chưa có'));
 console.log('PASS [Abnormal] REJECTED bị chặn, giá trị chưa ánh xạ được giữ nguyên và ghi nhận đầy đủ.');
+
+// =========================================================================
+// 4. [CustomerHeader] Kiểm tra tag dưới ô tìm kiếm & ẩn nút mic ở bản EN
+// =========================================================================
+console.log('\n--- 4. [CustomerHeader] Kiểm tra tag xu hướng & ẩn nút mic EN ---');
+const headerPath = path.resolve(__dirname, '../../src/components/common/CustomerHeader.tsx');
+const headerSrc = fs.readFileSync(headerPath, 'utf8');
+const enCommon = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, '../../src/i18n/locales/en/common.json'), 'utf8'),
+);
+
+// Mọi tag dưới ô tìm kiếm phải có ánh xạ i18n EN hợp lệ
+const tagsMatch = headerSrc.match(/const headerTrendingTags\s*=\s*\[([\s\S]*?)\];/);
+assert.ok(tagsMatch, 'Không tìm thấy mảng headerTrendingTags');
+const tags = [...tagsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+assert.ok(tags.length > 0, 'Mảng headerTrendingTags không được rỗng');
+
+const keyMapMatch = headerSrc.match(/const HEADER_MENU_LABEL_KEYS[\s\S]*?=\s*\{([\s\S]*?)\};/);
+assert.ok(keyMapMatch, 'Không tìm thấy bảng HEADER_MENU_LABEL_KEYS');
+const labelKeyMap = {};
+for (const m of keyMapMatch[1].matchAll(/"([^"]+)"\s*:\s*"([^"]+)"/g)) {
+  labelKeyMap[m[1]] = m[2];
+}
+function getNested(obj, dotted) {
+  return dotted.split('.').reduce((acc, part) => (acc && typeof acc === 'object' ? acc[part] : undefined), obj);
+}
+for (const tag of tags) {
+  const key = labelKeyMap[tag];
+  assert.ok(key, `Tag "${tag}" thiếu ánh xạ trong HEADER_MENU_LABEL_KEYS`);
+  const enVal = getNested(enCommon, key);
+  assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Thiếu bản dịch EN cho key "${key}" (tag "${tag}")`);
+}
+
+// Hàng tag dưới ô tìm kiếm phải render {trMenu(tag)} và giữ nguyên tag tiếng Việt gửi đi tìm kiếm
+const underBarMatch = headerSrc.match(/headerTrendingTags\.map\(\(tag, idx\) => \([\s\S]*?<\/button>/);
+assert.ok(underBarMatch, 'Không tìm thấy khối render headerTrendingTags dưới ô tìm kiếm');
+assert.ok(underBarMatch[0].includes('setSearchQuery(tag)'), 'Phải giữ nguyên từ khóa tiếng Việt trong setSearchQuery');
+assert.ok(underBarMatch[0].includes('handleSearchSubmit(undefined, tag)'), 'Phải giữ nguyên từ khóa tiếng Việt khi submit');
+assert.ok(underBarMatch[0].includes('{trMenu(tag)}'), 'Phải hiển thị nhãn đã dịch bằng trMenu(tag)');
+
+// Cả 2 nút mic (desktop & mobile) phải được ẩn khi ở bản EN
+const micButtonMatches = headerSrc.match(/\{!isEnglish && \(\s*<button[\s\S]*?<Mic size=/g) || [];
+assert.strictEqual(micButtonMatches.length, 2, 'Cả 2 nút mic (desktop & mobile) phải được bọc điều kiện !isEnglish');
+
+// Đảm bảo dropdown tìm kiếm dùng translateUnitOrPackaging và mega menu dùng translateUnit
+assert.ok(headerSrc.includes('translateUnitOrPackaging(med.unit, currentLng)'), 'Dropdown tìm kiếm phải dùng translateUnitOrPackaging');
+assert.ok(headerSrc.includes('translateUnit(prod.unit, currentLng)'), 'Mega menu bestSellers phải dùng translateUnit');
+console.log(`PASS [CustomerHeader] Đã xác minh ${tags.length} tag (giữ từ khóa VI), ẩn 2 nút mic EN và ánh xạ đơn vị.`);
+
+// =========================================================================
+// 5. [Category Display] Đảm bảo mọi chỗ hiển thị danh mục giữ nguyên value VI gửi API
+// =========================================================================
+console.log('\n--- 5. [Category Display] Kiểm tra ánh xạ danh mục trên các trang khách hàng ---');
+const categoryCheckedFiles = [
+  ['../../src/pages/customer/CustomerShop.tsx', 'translateCategory(selectedCategory, currentLng)'],
+  ['../../src/pages/customer/ProductDetailPage.tsx', 'translateCategory(medicine.category, currentLng)'],
+  ['../../src/pages/customer/CustomerWishlist.tsx', 'translateCategory(c, currentLng)'],
+  ['../../src/pages/customer/CustomerWishlist.tsx', 'translateCategory(item.category, currentLng)'],
+  ['../../src/components/common/Landing.tsx', 'translateCategory(med.category, currentLng)'],
+  ['../../src/components/customer/PharmaSmartRecommender.tsx', 'translateCategory(item.category, currentLng)'],
+  ['../../src/components/customer/ProductReviewModal.tsx', 'translateCategory(displayCategory, currentLng)'],
+  ['../../src/pages/customer/CustomerCart.tsx', 'translateCategory(item.category, currentLng)'],
+];
+for (const [rel, expectedSnippet] of categoryCheckedFiles) {
+  const content = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
+  assert.ok(content.includes(expectedSnippet), `${rel} phải dùng ${expectedSnippet}`);
+}
+// Đảm bảo URL breadcrumb/link vẫn truyền nguyên medicine.category tiếng Việt
+const detailPageSrc = fs.readFileSync(path.resolve(__dirname, '../../src/pages/customer/ProductDetailPage.tsx'), 'utf8');
+assert.ok(
+  detailPageSrc.includes('encodeURIComponent(medicine.category)'),
+  'Breadcrumb URL trên ProductDetailPage phải giữ nguyên giá trị tiếng Việt gửi API',
+);
+const wishlistSrc = fs.readFileSync(path.resolve(__dirname, '../../src/pages/customer/CustomerWishlist.tsx'), 'utf8');
+assert.ok(
+  wishlistSrc.includes('<option key={c} value={c}>'),
+  'Dropdown lọc danh mục trên CustomerWishlist phải giữ value tiếng Việt',
+);
+console.log('PASS [Category Display] Tất cả vị trí hiển thị danh mục đã ánh xạ EN và giữ nguyên giá trị VI gửi API.');
 
 console.log('\n====================================================================');
 console.log('✅ TOÀN BỘ BÀI KIỂM THỬ MEDICINE LOCALIZATION ĐỀU PASS!');

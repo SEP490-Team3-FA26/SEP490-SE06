@@ -42,6 +42,7 @@ import { feedbackService, FeedbackSubmissionResponse } from '../../services/sale
 import { ProductReviewModal } from '../../components/customer/ProductReviewModal';
 import { useTranslation } from 'react-i18next';
 import { formatNumber, formatVND, formatDateTime, resolveIntlLocale } from '../../i18n/format';
+import { translateUnit } from '../../i18n/medicineLocalization';
 import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 
 // Ánh xạ tag đánh giá gốc (gửi lên API) sang khóa i18n để hiển thị song ngữ
@@ -988,7 +989,7 @@ export function CustomerOrders() {
                             <span className="text-slate-800 font-semibold line-clamp-2 leading-tight">
                               {item.name} <strong className="text-slate-400 font-normal text-xs ml-1">x{item.quantity}</strong>
                             </span>
-                            {item.unit && <span className="text-[11px] text-slate-400 mt-0.5">{t('list.unitLabel', { unit: item.unit })}</span>}
+                            {item.unit && <span className="text-[11px] text-slate-400 mt-0.5">{t('list.unitLabel', { unit: translateUnit(item.unit, i18n.resolvedLanguage || i18n.language || 'vi') })}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5 self-end sm:self-auto shrink-0">
@@ -1225,7 +1226,7 @@ export function CustomerOrders() {
                                   <div>{t('posModal.batchLabel')} <strong>{it.batchNo || "L-202604"}</strong></div>
                                   <div className="text-sky-600 font-sans text-[10px]">{t('posModal.expiryLabel')} 12/2027</div>
                                 </td>
-                                <td className="p-3 text-center font-bold text-slate-700">{it.quantity} {it.unit || t('posModal.defaultUnit')}</td>
+                                <td className="p-3 text-center font-bold text-slate-700">{it.quantity} {it.unit ? translateUnit(it.unit, i18n.resolvedLanguage || i18n.language || 'vi') : t('posModal.defaultUnit')}</td>
                                 <td className="p-3 text-right text-slate-600">{formatVND(it.price || 0, i18n.resolvedLanguage)}</td>
                                 <td className="p-3 text-right font-bold text-slate-900">
                                   {formatVND((it.price || 0) * (it.quantity || 1), i18n.resolvedLanguage)}

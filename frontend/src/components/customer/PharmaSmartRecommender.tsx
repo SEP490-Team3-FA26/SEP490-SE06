@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { appDialog } from '../../utils/feedback';
 import { formatVND } from '../../i18n/format';
+import { translateCategory, translateUnit } from '../../i18n/medicineLocalization';
 import {
   Sparkles,
   Search,
@@ -246,7 +247,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                   {/* Category & Safe Badge */}
                   <div className="flex items-center justify-between gap-1 mb-2">
                     <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider truncate max-w-[120px]">
-                      {item.category || 'TPCN'}
+                      {item.category ? translateCategory(item.category, currentLng) : translateCategory('TPCN', currentLng)}
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200/50">
                       <ShieldCheck className="w-2.5 h-2.5" /> {t('recommender.safeBadge')}
@@ -281,7 +282,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
                       {formatVND(item.price || 0, currentLng)}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      /{item.unit || t('recommender.defaultUnit')}
+                      /{item.unit ? translateUnit(item.unit, currentLng) : t('recommender.defaultUnit')}
                     </span>
                   </div>
 

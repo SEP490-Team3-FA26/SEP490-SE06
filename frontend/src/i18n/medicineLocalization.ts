@@ -66,6 +66,34 @@ export const ORIGIN_EN_MAP: Record<string, string> = {
   'Brazil': 'Brazil',
   'Mexico': 'Mexico',
   'New Zealand': 'New Zealand',
+  'Hoa Kì': 'United States',
+  'Thuỵ Sĩ': 'Switzerland',
+  'Thuỵ Điển': 'Sweden',
+  'Liên bang Nga': 'Russia',
+  'Liên bang Đức': 'Germany',
+  'Cộng hòa Liên bang Đức': 'Germany',
+  'Cộng hòa Pháp': 'France',
+  'Bắc Ireland': 'Northern Ireland',
+  'Croatia': 'Croatia',
+  'Romania': 'Romania',
+  'Bulgaria': 'Bulgaria',
+  'Slovakia': 'Slovakia',
+  'Israel': 'Israel',
+  'Thổ Nhĩ Kỳ': 'Turkey',
+  'Ai Cập': 'Egypt',
+  'Philippines': 'Philippines',
+  'Pakistan': 'Pakistan',
+  'Bangladesh': 'Bangladesh',
+  'Argentina': 'Argentina',
+  'Chile': 'Chile',
+  'VN': 'Vietnam',
+  'USA': 'United States',
+  'US': 'United States',
+  'UK': 'United Kingdom',
+  'JP': 'Japan',
+  'KR': 'South Korea',
+  'FR': 'France',
+  'DE': 'Germany',
 };
 
 // Bảng ánh xạ chung: Dạng bào chế
@@ -116,6 +144,39 @@ export const DOSAGE_FORM_EN_MAP: Record<string, string> = {
   'Trà túi lọc': 'Tea bags',
   'Gói pha uống': 'Oral sachet',
   'Viên nén / Dung dịch': 'Tablet / Solution',
+  'Viên nén phân tán': 'Dispersible tablet',
+  'Viên nén phóng thích kéo dài': 'Extended-release tablet',
+  'Viên nén giải phóng kéo dài': 'Extended-release tablet',
+  'Viên nén bao tan trong ruột': 'Enteric-coated tablet',
+  'Viên bao phim': 'Film-coated tablet',
+  'Viên bao đường': 'Sugar-coated tablet',
+  'Viên nang cứng giải phóng chậm': 'Extended-release hard capsule',
+  'Viên đặt âm đạo': 'Vaginal suppository',
+  'Viên đặt trực tràng': 'Rectal suppository',
+  'Viên nén uống': 'Oral tablet',
+  'Viên nang uống': 'Oral capsule',
+  'Bột pha tiêm': 'Powder for injection',
+  'Bột pha uống': 'Oral powder',
+  'Bột pha hỗn dịch uống': 'Powder for oral suspension',
+  'Bột pha dung dịch uống': 'Powder for oral solution',
+  'Cốm pha hỗn dịch uống': 'Granules for oral suspension',
+  'Cốm pha uống': 'Oral granules',
+  'Dung dịch nhỏ mắt, mũi': 'Eye & nasal drops',
+  'Dung dịch dùng ngoài': 'Topical solution',
+  'Dung dịch phun sương': 'Spray solution',
+  'Thuốc nhỏ mắt': 'Eye drops',
+  'Thuốc nhỏ mũi': 'Nasal drops',
+  'Thuốc nhỏ tai': 'Ear drops',
+  'Thuốc súc miệng': 'Mouthwash',
+  'Hỗn dịch nhỏ mắt': 'Ophthalmic suspension',
+  'Mỡ tra mắt': 'Eye ointment',
+  'Thuốc phun mù': 'Aerosol spray',
+  'Dầu gội': 'Shampoo',
+  'Dầu gội dược liệu': 'Herbal shampoo',
+  'Sữa rửa mặt': 'Facial cleanser',
+  'Nước tẩy trang': 'Micellar water',
+  'Kem dưỡng da': 'Skin cream',
+  'Xịt khoáng': 'Facial mist',
 };
 
 // Bảng ánh xạ chung: Đơn vị tính
@@ -143,6 +204,88 @@ export const UNIT_EN_MAP: Record<string, string> = {
   'Bút tiêm': 'Injection pen',
   'Dụng cụ': 'Device',
   'Thùng': 'Carton',
+  'Que': 'Strip',
+  'Cuộn': 'Roll',
+  'Viên sủi': 'Effervescent tablet',
+  'Viên ngậm': 'Lozenge',
+  'Viên đặt': 'Suppository',
+  'Đôi': 'Pair',
+  'Liều': 'Dose',
+  'Khay': 'Tray',
+  'Tép': 'Unit-dose vial',
+  'Bánh': 'Bar',
+  'Chai xịt': 'Spray bottle',
+  'Ống uống': 'Oral ampoule',
+  'Ống tiêm': 'Syringe',
+  'Tuýp bôi': 'Tube',
+  'Miếng dán': 'Patch',
+};
+
+// Bảng ánh xạ chung: Danh mục thuốc / sản phẩm
+export const CATEGORY_EN_MAP: Record<string, string> = {
+  'Thuốc dị ứng': 'Allergy relief',
+  'Thuốc chống dị ứng': 'Allergy relief',
+  'Thuốc kháng sinh': 'Antibiotics (Rx)',
+  'Thuốc giảm đau hạ sốt': 'Pain & fever relief',
+  'Thuốc giảm đau, hạ sốt': 'Pain & fever relief',
+  'Thuốc giảm đau': 'Pain relief',
+  'Thuốc trị ho cảm': 'Cough, cold & respiratory',
+  'Siro trị ho cảm': 'Cough & cold syrup',
+  'Thuốc ho': 'Cough medicines',
+  'Thuốc dạ dày': 'Stomach & digestive care',
+  'Thuốc dạ dày, tiêu hóa': 'Stomach & digestive care',
+  'Thuốc dạ dày, tiêu hoá': 'Stomach & digestive care',
+  'Thuốc tiêu hóa': 'Digestive health',
+  'Thuốc tiêu hoá': 'Digestive health',
+  'Siro tiêu hóa': 'Digestive syrup',
+  'Siro tiêu hoá': 'Digestive syrup',
+  'Thuốc bổ': 'Vitamins & supplements',
+  'Thuốc bổ, vitamin': 'Vitamins & supplements',
+  'Thuốc bổ sung vitamin và khoáng chất': 'Vitamins & minerals',
+  'Thuốc tim mạch huyết áp': 'Heart & blood pressure',
+  'Thuốc tim mạch, huyết áp': 'Heart & blood pressure',
+  'Thuốc tim mạch': 'Cardiovascular medicines',
+  'Thuốc tiểu đường': 'Diabetes care',
+  'Thuốc bảo vệ gan': 'Liver support',
+  'Thuốc bù điện giải': 'Electrolyte rehydration',
+  'Thuốc bôi ngoài da': 'Topical dermatology',
+  'Thuốc bôi sẹo - liền sẹo': 'Scar care topical',
+  'Thuốc nhỏ mắt': 'Eye drops',
+  'Thuốc kê đơn': 'Prescription (Rx)',
+  'Thuốc không kê đơn': 'Over-the-counter (OTC)',
+  'Thuốc thường': 'General medicines',
+  'Miếng dán giảm đau': 'Pain relief patches',
+  'Dầu nóng xoa bóp': 'Medicated balm & oil',
+  'Dầu nóng, xoa bóp': 'Medicated balm & oil',
+  'Cao xoa': 'Medicated balm',
+  'Dung dịch súc miệng': 'Mouthwash',
+  'Bổ xương khớp': 'Bone & joint support',
+  'Dinh dưỡng': 'Nutrition',
+  'Probiotic': 'Probiotics',
+  'TPCN': 'Supplements',
+  'Thực phẩm chức năng': 'Supplements',
+  'Thực phẩm bổ sung': 'Dietary supplements',
+  'Dược mỹ phẩm': 'Dermocosmetics',
+  'Mỹ phẩm': 'Cosmetics',
+  'Mỹ phẩm có chống nắng': 'Sun care cosmetics',
+  'Chăm sóc cá nhân': 'Personal care',
+  'Thiết bị y tế': 'Medical devices',
+  'Vitamin & Khoáng chất': 'Vitamins & minerals',
+  'Miễn dịch': 'Immunity',
+  'Sinh lý - Nội tiết tố': 'Vitality & hormones',
+  'Mắt': 'Eye & vision',
+  'Hỗ trợ tiêu hóa': 'Digestive support',
+  'Hỗ trợ tiêu hoá': 'Digestive support',
+  'Thần kinh não': 'Brain & nerves',
+  'Làm đẹp': 'Beauty support',
+  'Tiểu đường': 'Diabetes',
+  'Tim mạch': 'Heart & blood pressure',
+  'Hô hấp': 'Respiratory',
+  'Cơ xương khớp': 'Bones & joints',
+  'Chăm sóc da mặt': 'Facial care',
+  'Chăm sóc cơ thể': 'Body care',
+  'Vệ sinh hàng ngày': 'Daily hygiene',
+  'Dụng cụ theo dõi': 'Health monitors',
 };
 
 // Lưu danh sách giá trị chưa có trong bảng ánh xạ để dễ rà soát & báo cáo (không sửa dữ liệu gốc)
@@ -151,6 +294,7 @@ const unmappedValues = {
   dosageForm: new Set<string>(),
   unit: new Set<string>(),
   packaging: new Set<string>(),
+  category: new Set<string>(),
 };
 
 function recordUnmapped(bucket: keyof typeof unmappedValues, raw: string) {
@@ -164,6 +308,7 @@ export function getUnmappedMedicineTerms() {
     dosageForm: [...unmappedValues.dosageForm],
     unit: [...unmappedValues.unit],
     packaging: [...unmappedValues.packaging],
+    category: [...unmappedValues.category],
   };
 }
 
@@ -273,6 +418,21 @@ export function translateDosageForm(raw: string | undefined | null, lng?: string
 }
 
 /**
+ * Ánh xạ danh mục thuốc qua bảng dùng chung (chỉ đổi chữ hiển thị, giữ nguyên giá trị gốc gửi API).
+ * Chưa có thì giữ nguyên và ghi nhận vào danh sách chưa ánh xạ.
+ */
+export function translateCategory(raw: string | undefined | null, lng?: string): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value || !isEnglishMode(lng)) return value;
+  const mapped = lookupCaseInsensitive(CATEGORY_EN_MAP, value);
+  if (!mapped) {
+    recordUnmapped('category', value);
+    return value;
+  }
+  return mapped;
+}
+
+/**
  * Ánh xạ đơn vị qua bảng dùng chung. Chưa có thì giữ nguyên và ghi nhận.
  */
 export function translateUnit(raw: string | undefined | null, lng?: string): string {
@@ -295,6 +455,10 @@ function pluralizeEnUnit(unitEn: string, count: number): string {
   return `${unitEn}s`;
 }
 
+function resolvePackagingUnitEn(rawUnit: string): string | undefined {
+  return lookupCaseInsensitive(UNIT_EN_MAP, rawUnit) || lookupCaseInsensitive(DOSAGE_FORM_EN_MAP, rawUnit);
+}
+
 /**
  * Ánh xạ quy cách đóng gói phổ biến sang tiếng Anh bằng mẫu chung.
  * Không khớp mẫu nào thì giữ nguyên chuỗi gốc tiếng Việt và ghi nhận vào danh sách chưa ánh xạ.
@@ -303,32 +467,39 @@ export function translatePackagingSpec(raw: string | undefined | null, lng?: str
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (!value || !isEnglishMode(lng)) return value;
 
-  // Mẫu 1: "Hộp 10 vỉ x 10 viên" / "Hộp 20 gói x 3g"
-  const mFull = value.match(/^Hộp\s+(\d+)\s+(vỉ|gói|ống|chai|lọ|tuýp|túi|miếng)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(viên|ml|g|mg|l)?$/i);
+  // Mẫu 1: "Hộp 10 vỉ x 10 viên" / "Hộp 20 gói x 3g" / "Hộp 10 tép x 5ml" / "Lọ 2 vỉ x 10 viên"
+  const mFull = value.match(
+    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|ống|tép|chai|lọ|tuýp|túi|miếng|cái|chiếc)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(viên nang mềm|viên nang cứng|viên nang|viên nén|viên sủi|viên ngậm|viên|ml|g|mg|l|cái|chiếc)?$/i,
+  );
   if (mFull) {
-    const outerQty = Number(mFull[1]);
-    const outerUnit = lookupCaseInsensitive(UNIT_EN_MAP, mFull[2]) || mFull[2];
-    const innerQty = mFull[3].replace(',', '.');
-    const innerUnitRaw = mFull[4] || '';
+    const container = lookupCaseInsensitive(UNIT_EN_MAP, mFull[1]) || mFull[1];
+    const outerQty = Number(mFull[2]);
+    const outerUnit = resolvePackagingUnitEn(mFull[3]) || mFull[3];
+    const innerQty = mFull[4].replace(',', '.');
+    const innerUnitRaw = mFull[5] || '';
     const innerUnit = innerUnitRaw
       ? /^(ml|g|mg|l)$/i.test(innerUnitRaw)
         ? innerUnitRaw.toLowerCase()
-        : pluralizeEnUnit((lookupCaseInsensitive(UNIT_EN_MAP, innerUnitRaw) || innerUnitRaw).toLowerCase(), Number(innerQty))
+        : pluralizeEnUnit((resolvePackagingUnitEn(innerUnitRaw) || innerUnitRaw).toLowerCase(), Number(innerQty))
       : '';
-    return `Box of ${outerQty} ${pluralizeEnUnit(outerUnit.toLowerCase(), outerQty)} x ${innerQty}${innerUnit ? (/^(ml|g|mg|l)$/.test(innerUnit) ? innerUnit : ` ${innerUnit}`) : ''}`;
+    return `${container} of ${outerQty} ${pluralizeEnUnit(outerUnit.toLowerCase(), outerQty)} x ${innerQty}${innerUnit ? (/^(ml|g|mg|l)$/.test(innerUnit) ? innerUnit : ` ${innerUnit}`) : ''}`;
   }
 
-  // Mẫu 2: "Hộp 30 viên" / "Lọ 60 viên" / "Hộp 10 vỉ" / "Hộp 30 gói" / "Hộp 5 ống"
-  const mSimple = value.match(/^(Hộp|Lọ|Chai|Túi|Gói|Bộ|Hũ|Thùng)\s+(\d+)\s+(viên|vỉ|gói|ống|chai|lọ|tuýp|miếng|túi)$/i);
+  // Mẫu 2: "Hộp 30 viên" / "Tuýp 10 viên" / "Lọ 60 viên" / "Hộp 10 vỉ" / "Hộp 50 chiếc" / "Hộp 20 viên nang mềm"
+  const mSimple = value.match(
+    /^(Hộp|Lọ|Chai|Tuýp|Túi|Gói|Bộ|Hũ|Thùng)\s+(\d+)\s+(viên nang mềm|viên nang cứng|viên nang|viên nén|viên sủi|viên ngậm|miếng dán|viên|vỉ|gói|ống|tép|chai|lọ|tuýp|miếng|túi|cái|chiếc)$/i,
+  );
   if (mSimple) {
     const container = lookupCaseInsensitive(UNIT_EN_MAP, mSimple[1]) || mSimple[1];
     const qty = Number(mSimple[2]);
-    const inner = lookupCaseInsensitive(UNIT_EN_MAP, mSimple[3]) || mSimple[3];
+    const inner = resolvePackagingUnitEn(mSimple[3]) || mSimple[3];
     return `${container} of ${qty} ${pluralizeEnUnit(inner.toLowerCase(), qty)}`;
   }
 
-  // Mẫu 3: "Chai 100ml" / "Tuýp 15g" / "Lọ 60ml" / "Hộp 100g" / "Lon 850g"
-  const mVolume = value.match(/^(Chai|Lọ|Tuýp|Hộp|Lon|Hũ|Gói|Túi|Ống|Bình)\s+(\d+(?:[.,]\d+)?)\s*(ml|g|mg|kg|l)$/i);
+  // Mẫu 3: "Chai 100ml" / "Tuýp 15g" / "Lọ 60ml" / "Hộp x 11ml" / "Lon 850g"
+  const mVolume = value.match(
+    /^(Chai|Lọ|Tuýp|Hộp|Lon|Hũ|Gói|Túi|Ống|Tép|Bình)\s+(?:[x×]\s*)?(\d+(?:[.,]\d+)?)\s*(ml|g|mg|kg|l)$/i,
+  );
   if (mVolume) {
     const container = lookupCaseInsensitive(UNIT_EN_MAP, mVolume[1]) || mVolume[1];
     const amount = mVolume[2].replace(',', '.');
@@ -337,5 +508,21 @@ export function translatePackagingSpec(raw: string | undefined | null, lng?: str
   }
 
   recordUnmapped('packaging', value);
+  return value;
+}
+
+/**
+ * Hỗ trợ hiển thị trường `unit` có thể chứa đơn vị đơn ("Hộp") hoặc quy cách ngắn ("Tuýp 10 viên", "Hộp 15 vỉ").
+ * Không khớp thì giữ nguyên chuỗi gốc tiếng Việt.
+ */
+export function translateUnitOrPackaging(raw: string | undefined | null, lng?: string): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value || !isEnglishMode(lng)) return value;
+  const unitMapped = lookupCaseInsensitive(UNIT_EN_MAP, value);
+  if (unitMapped) return unitMapped;
+  if (/\d/.test(value)) {
+    return translatePackagingSpec(value, lng);
+  }
+  recordUnmapped('unit', value);
   return value;
 }
