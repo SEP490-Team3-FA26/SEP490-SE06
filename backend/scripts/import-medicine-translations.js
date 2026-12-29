@@ -284,6 +284,7 @@ function parseCliArgs(argv) {
     file: path.resolve(__dirname, 'data/medicine_translation_en_draft.json'),
     apply: false,
     demo: false,
+    uriEnv: '',
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -294,6 +295,11 @@ function parseCliArgs(argv) {
       args.demo = true;
     } else if (token === '--dry-run') {
       args.apply = false;
+    } else if (token === '--uri-env' && argv[i + 1]) {
+      args.uriEnv = argv[i + 1].trim();
+      i += 1;
+    } else if (token.startsWith('--uri-env=')) {
+      args.uriEnv = token.slice('--uri-env='.length).trim();
     } else if (token === '--file' && argv[i + 1]) {
       args.file = path.resolve(process.cwd(), argv[i + 1]);
       i += 1;
@@ -302,6 +308,27 @@ function parseCliArgs(argv) {
     }
   }
   return args;
+}
+
+/**
+ * Chọn biến môi trường MongoDB URI ưu tiên đúng DB của inventory-service (`MONGODB_INVENTORY_URI`).
+ * Nếu truyền `--uri-env <TEN_BIEN>` thì chỉ đọc đúng biến đó (fail-closed nếu rỗng).
+ */
+function resolveMongoConnection(env = process.env, uriEnvOverride = '') {
+  const candidateKeys = uriEnvOverride
+    ? [uriEnvOverride]
+    : ['MONGODB_INVENTORY_URI', 'INVENTORY_MONGO_URI', 'INVENTORY_DB_URI', 'MONGODB_URI', 'MONGO_URI'];
+
+  const uriEnvKey = candidateKeys.find((k) => env[k] && String(env[k]).trim().startsWith('mongodb'));
+  const uri = uriEnvKey ? String(env[uriEnvKey]).trim() : '';
+  const dbName =
+    env.INVENTORY_DB_NAME ||
+    (uri ? (uri.replace(/^mongodb(?:\+srv)?:\/\/[^/]+\/?/i, '').split('?')[0] || undefined) : undefined) ||
+    env.MONGODB_DB_NAME ||
+    env.MONGO_DB_NAME ||
+    undefined;
+
+  return { uriEnvKey: uriEnvKey || candidateKeys[0], uri, dbName };
 }
 
 async function runCli(argv = process.argv.slice(2)) {
@@ -313,22 +340,14 @@ async function runCli(argv = process.argv.slice(2)) {
 
   // Nạp biến môi trường để in thông tin DB & server an toàn cả ở chế độ dry-run
   require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-  const uri =
-    process.env.MONGODB_URI ||
-    process.env.MONGO_URI ||
-    process.env.INVENTORY_MONGO_URI ||
-    process.env.INVENTORY_DB_URI;
-  const dbName =
-    process.env.INVENTORY_DB_NAME ||
-    process.env.MONGODB_DB_NAME ||
-    process.env.MONGO_DB_NAME ||
-    (uri ? (uri.replace(/^mongodb(?:\+srv)?:\/\/[^/]+\/?/i, '').split('?')[0] || undefined) : undefined);
+  const { uriEnvKey, uri, dbName } = resolveMongoConnection(process.env, args.uriEnv);
 
   const rawContent = fs.readFileSync(args.file, 'utf8');
   const parsed = JSON.parse(rawContent);
   const plan = planTranslationImport(parsed, { demo: args.demo });
 
   console.log(`📄 File: ${args.file}`);
+  console.log(`🔑 Env URI: ${uriEnvKey}`);
   console.log(`🗄️  Database: ${dbName || '(mặc định từ URI)'} | Server: ${extractSafeDbHost(uri)}`);
   console.log(
     `🧭 Chế độ: ${args.apply ? 'APPLY (GHI DB - CHỈ trường translation_en)' : 'DRY-RUN (CHỈ MÔ PHỎNG, KHÔNG GHI DB)'} | Nguồn: ${args.demo ? `DEMO (DRAFT -> reviewedBy='${DEMO_UNREVIEWED_MARKER}')` : 'APPROVED_ONLY'}`,
@@ -366,7 +385,7 @@ async function runCli(argv = process.argv.slice(2)) {
 
   const { MongoClient, ObjectId } = require('mongodb');
   if (!uri) {
-    throw new Error('Thiếu biến môi trường MONGODB_URI để kết nối Database.');
+    throw new Error(`Thiếu biến môi trường ${uriEnvKey} để kết nối Database.`);
   }
 
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
@@ -398,6 +417,7 @@ module.exports = {
   buildApprovedTranslationPayload,
   buildDemoTranslationPayload,
   extractSafeDbHost,
+  resolveMongoConnection,
   planTranslationImport,
   executeTranslationPlan,
   parseCliArgs,

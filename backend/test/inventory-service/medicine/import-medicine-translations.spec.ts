@@ -168,5 +168,22 @@ describe('import-medicine-translations script & draft JSON', () => {
     expect(importer.extractSafeDbHost('mongodb+srv://user:secretpass@cluster0.example.mongodb.net/WDP201?retryWrites=true')).toBe(
       'cluster0.example.mongodb.net',
     );
+
+    // Đảm bảo ưu tiên MONGODB_INVENTORY_URI đúng với inventory-service và hỗ trợ --uri-env
+    const resolvedDefault = importer.resolveMongoConnection({
+      MONGODB_URI: 'mongodb+srv://u:p@atlas.example.com/WDP201',
+      MONGODB_INVENTORY_URI: 'mongodb://u:p@localhost:27021/wdp301_inventory?authSource=admin',
+    });
+    expect(resolvedDefault.uriEnvKey).toBe('MONGODB_INVENTORY_URI');
+    expect(resolvedDefault.dbName).toBe('wdp301_inventory');
+
+    const resolvedOverride = importer.resolveMongoConnection(
+      {
+        MONGODB_INVENTORY_URI: 'mongodb://u:p@localhost:27021/wdp301_inventory',
+      },
+      'MISSING_KEY',
+    );
+    expect(resolvedOverride.uri).toBe('');
+    expect(importer.parseCliArgs(['--uri-env', 'MONGODB_INVENTORY_URI']).uriEnv).toBe('MONGODB_INVENTORY_URI');
   });
 });
