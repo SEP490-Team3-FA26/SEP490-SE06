@@ -5,6 +5,16 @@ import httpx
 from fastapi import UploadFile
 from services.llm_service import apply_phonetic_stt_fixes
 
+# Giới hạn dung lượng tối đa cho mỗi file âm thanh tải lên (25MB) nhằm chống cạn kiệt bộ nhớ (DoS)
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
+# Danh sách mô hình Gemini dự phòng cho nhận diện giọng nói (STT) dùng chung toàn service
+GEMINI_STT_MODELS: tuple[str, ...] = (
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-latest",
+)
+
 # Các cụm từ ảo giác (hallucination) phổ biến của Whisper khi gặp khoảng lặng hoặc tạp âm ngắn
 WHISPER_HALLUCINATION_PHRASES = {
     "dấu chấm",
@@ -67,7 +77,9 @@ async def transcribe_audio(audio_file: UploadFile) -> str:
     Chuyển đổi âm thanh thành văn bản tiếng Việt.
     Chiến lược đa tầng: Groq Whisper Large V3 -> Fallback Google Gemini Audio -> Hậu xử lý STT.
     """
-    content = await audio_file.read()
+    content = await audio_file.read(MAX_AUDIO_BYTES + 1)
+    if len(content) > MAX_AUDIO_BYTES:
+        raise ValueError("File âm thanh vượt quá giới hạn 25MB")
     # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về chuỗi rỗng an toàn
     if len(content) < 500:
         return ""
@@ -153,10 +165,9 @@ async def _transcribe_with_gemini(content: bytes, mime_type: str, google_key: st
         }],
         "generationConfig": {"temperature": 0.0}
     }
-    # Danh sách model Google hỗ trợ chuyển giọng nói thành văn bản
-    models_to_try = ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
+    # Danh sách model Google hỗ trợ chuyển giọng nói thành văn bản (dùng hằng số chung)
     async with httpx.AsyncClient(timeout=30.0) as client:
-        for model in models_to_try:
+        for model in GEMINI_STT_MODELS:
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={google_key}"
                 res = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
@@ -193,7 +204,9 @@ async def transcribe_audio_multilingual(
     - Hỗ trợ tự động phát hiện ngôn ngữ khi `language` là None hoặc 'auto'.
     - Chiến lược đa tầng: Groq Whisper Large V3 (verbose_json) -> Dự phòng Google Gemini Audio.
     """
-    content = await audio_file.read()
+    content = await audio_file.read(MAX_AUDIO_BYTES + 1)
+    if len(content) > MAX_AUDIO_BYTES:
+        raise ValueError("File âm thanh vượt quá giới hạn 25MB")
     # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
     if len(content) < 500:
         return {"text": "", "detected_language": ""}
@@ -288,9 +301,8 @@ async def transcribe_audio_multilingual(
                 }],
                 "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
             }
-            models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
             async with httpx.AsyncClient(timeout=30.0) as client:
-                for model in models_to_try:
+                for model in GEMINI_STT_MODELS:
                     try:
                         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={google_key}"
                         res = await client.post(url, json=payload, headers={"Content-Type": "application/json"})

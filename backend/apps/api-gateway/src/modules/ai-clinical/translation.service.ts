@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -40,6 +41,7 @@ const SUPPORTED_LANGUAGE_LIST = [
 
 const RATE_LIMIT_MAX_REQUESTS = 30;
 const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_PRUNE_THRESHOLD = 200;
 
 @Injectable()
 export class TranslationService {
@@ -111,6 +113,14 @@ export class TranslationService {
 
   private enforceRateLimit(userId: string) {
     const now = Date.now();
+    // Dọn các bản ghi hết hạn khi bộ nhớ Map vượt ngưỡng 200 phần tử để tránh rò rỉ bộ nhớ
+    if (this.rateLimits.size > RATE_LIMIT_PRUNE_THRESHOLD) {
+      for (const [key, value] of this.rateLimits.entries()) {
+        if (now > value.resetAt) {
+          this.rateLimits.delete(key);
+        }
+      }
+    }
     const entry = this.rateLimits.get(userId);
     if (!entry || now > entry.resetAt) {
       this.rateLimits.set(userId, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
@@ -331,60 +341,84 @@ export class TranslationService {
     });
     await message.save();
 
-    // Tự động cập nhật ngôn ngữ khách khi hệ thống nhận diện được ngôn ngữ khác 'vi'
+    // Cập nhật phiên dịch nguyên tử (atomic) bằng findOneAndUpdate để tránh ghi đè khi có nhiều request đồng thời
+    const setFields: Record<string, any> = {};
+    // Tự động cập nhật ngôn ngữ khách khi hệ thống nhận diện được ngôn ngữ khác 'auto'
     if (
       speakerRole === 'customer' &&
       session.customerLanguage === 'auto' &&
       aiData.source_lang &&
       aiData.source_lang !== 'auto'
     ) {
-      session.customerLanguage = aiData.source_lang;
+      setFields.customerLanguage = aiData.source_lang;
     }
-
-    session.messageCount = (session.messageCount || 0) + 1;
     if (redFlags.length > 0) {
-      session.hasRedFlags = true;
+      setFields.hasRedFlags = true;
     }
     if (aiData.needs_rx_warning) {
-      session.needsRxWarning = true;
-    }
-    if (allergies.length > 0) {
-      const merged = new Set([...(session.detectedAllergies || []), ...allergies]);
-      session.detectedAllergies = Array.from(merged);
+      setFields.needsRxWarning = true;
     }
     if (aiData.symptom_summary_vi) {
-      session.symptomSummaryVi = session.symptomSummaryVi
+      setFields.symptomSummaryVi = session.symptomSummaryVi
         ? `${session.symptomSummaryVi}; ${aiData.symptom_summary_vi}`.slice(0, 1000)
         : String(aiData.symptom_summary_vi).slice(0, 1000);
     }
-    await session.save();
+
+    const update: Record<string, any> = {
+      $inc: { messageCount: 1 },
+    };
+    if (Object.keys(setFields).length > 0) {
+      update.$set = setFields;
+    }
+    if (allergies.length > 0) {
+      update.$addToSet = {
+        detectedAllergies: { $each: allergies },
+      };
+    }
+
+    const updatedSession =
+      (await this.sessionModel.findOneAndUpdate(
+        { sessionId: session.sessionId },
+        update,
+        { new: true },
+      )) || session;
 
     const plainMessage = message.toObject();
-    this.emitRealtime(session.branchId, session.pharmacistId, 'translation:message', {
-      sessionId: session.sessionId,
-      message: plainMessage,
-      customerLanguage: session.customerLanguage,
-    });
+    this.emitRealtime(
+      updatedSession.branchId,
+      updatedSession.pharmacistId,
+      'translation:message',
+      {
+        sessionId: updatedSession.sessionId,
+        message: plainMessage,
+        customerLanguage: updatedSession.customerLanguage,
+      },
+    );
 
     if (redFlags.length > 0) {
-      this.emitRealtime(session.branchId, session.pharmacistId, 'translation:red_flag', {
-        sessionId: session.sessionId,
-        redFlags,
-        detectedAllergies: allergies,
-      });
+      this.emitRealtime(
+        updatedSession.branchId,
+        updatedSession.pharmacistId,
+        'translation:red_flag',
+        {
+          sessionId: updatedSession.sessionId,
+          redFlags,
+          detectedAllergies: allergies,
+        },
+      );
     }
 
     return {
       success: true,
       data: plainMessage,
       session: {
-        sessionId: session.sessionId,
-        customerLanguage: session.customerLanguage,
-        hasRedFlags: session.hasRedFlags,
-        needsRxWarning: session.needsRxWarning,
-        detectedAllergies: session.detectedAllergies,
-        symptomSummaryVi: session.symptomSummaryVi,
-        messageCount: session.messageCount,
+        sessionId: updatedSession.sessionId,
+        customerLanguage: updatedSession.customerLanguage,
+        hasRedFlags: updatedSession.hasRedFlags,
+        needsRxWarning: updatedSession.needsRxWarning,
+        detectedAllergies: updatedSession.detectedAllergies,
+        symptomSummaryVi: updatedSession.symptomSummaryVi,
+        messageCount: updatedSession.messageCount,
       },
     };
   }
@@ -560,11 +594,35 @@ export class TranslationService {
   }
 
   async linkOrder(sessionId: string, orderCode: number, user: AuthUserContext) {
+    // Kiểm tra orderCode phải là số nguyên dương hữu hạn
+    if (
+      typeof orderCode !== 'number' ||
+      !Number.isFinite(orderCode) ||
+      !Number.isInteger(orderCode) ||
+      orderCode <= 0
+    ) {
+      throw new BadRequestException('Mã đơn hàng (orderCode) phải là số nguyên dương hợp lệ');
+    }
+
+    // Lưu ý: TranslationService hiện chưa inject ClientKafka để tra cứu tồn tại đơn hàng
+    // ở orders-service, nên giữ kiểm tra định dạng và chống ghi đè tại đây để tránh đổi DI của module.
     const session = await this.sessionModel.findOne({ sessionId });
     if (!session) {
       throw new NotFoundException(`Không tìm thấy phiên dịch ${sessionId}`);
     }
     this.assertSessionOwnership(session, user);
+
+    // Chặn ghi đè nếu phiên dịch đã liên kết với một đơn hàng khác
+    if (session.orderCode && session.orderCode !== orderCode) {
+      throw new ConflictException(
+        `Phiên dịch ${sessionId} đã được liên kết với đơn hàng ${session.orderCode}`,
+      );
+    }
+
+    // Idempotent: nếu đã liên kết đúng orderCode và trạng thái thì trả về trực tiếp
+    if (session.orderCode === orderCode && session.status === 'LINKED_TO_ORDER') {
+      return { success: true, data: session.toObject() };
+    }
 
     session.orderCode = orderCode;
     session.status = 'LINKED_TO_ORDER';

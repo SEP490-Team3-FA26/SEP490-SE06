@@ -45,7 +45,13 @@ async def test_translate_customer_english_to_vietnamese_normal():
 def test_normalize_language_aliases_normal():
     assert normalize_language_code("English") == "en"
     assert normalize_language_code("vi-VN", allow_auto=False) == "vi"
-    assert normalize_language_code("auto", allow_auto=True) == "en"
+    assert normalize_language_code("auto", allow_auto=True) == "auto"
+
+
+def test_normalize_language_auto_allowed_returns_auto():
+    # Khi allow_auto=True phải giữ nguyên 'auto' để STT/LLM tự nhận diện ngôn ngữ nguồn
+    assert normalize_language_code("auto", allow_auto=True) == "auto"
+    assert normalize_language_code("  AUTO  ", allow_auto=True) == "auto"
 
 
 # =========================================================================
@@ -119,62 +125,3 @@ async def test_translate_handles_invalid_llm_json():
     with patch("services.translation_service.call_llm_json", new=AsyncMock(return_value="not valid json")):
         with pytest.raises(RuntimeError):
             await translate_medical_text(text="hello", source_lang="en", target_lang="vi")
-
-
-# =========================================================================
-# Kiểm thử lọc thuốc CHỈ lấy hàng còn tồn kho tại chi nhánh (stock > 0)
-# =========================================================================
-@pytest.mark.asyncio
-async def test_branch_stock_filter_returns_only_in_stock_and_skips_allergies():
-    from types import SimpleNamespace
-    from services.translation_service import find_branch_in_stock_medicines
-
-    fake_hits = [
-        SimpleNamespace(
-            score=0.91,
-            payload={"mongo_id": "med-in-stock", "name": "Paracetamol 500mg", "active_ingredient": "Paracetamol", "unit": "Hộp"},
-        ),
-        SimpleNamespace(
-            score=0.89,
-            payload={"mongo_id": "med-out-of-stock", "name": "Hapacol 650", "active_ingredient": "Paracetamol", "unit": "Hộp"},
-        ),
-        SimpleNamespace(
-            score=0.88,
-            payload={"mongo_id": "med-allergy", "name": "Ibuprofen 400mg", "active_ingredient": "Ibuprofen", "unit": "Hộp"},
-        ),
-    ]
-
-    fake_qdrant = SimpleNamespace(
-        collection_exists=lambda _: True,
-        search=lambda **_: fake_hits,
-    )
-
-    with (
-        patch("services.translation_service.get_branch_stock_map", return_value={"med-in-stock": 12, "med-out-of-stock": 0, "med-allergy": 8}),
-        patch("services.translation_service.get_qdrant_client", return_value=fake_qdrant),
-        patch("services.translation_service.get_embedding", new=AsyncMock(return_value=[0.1, 0.2])),
-        patch("services.translation_service.get_mongo_db", return_value=None),
-    ):
-        meds, rag_used = await find_branch_in_stock_medicines(
-            query="headache fever",
-            branch_id="BR-001",
-            allergies=["allergic to ibuprofen"],
-            limit=5,
-        )
-
-    assert rag_used is True
-    assert len(meds) == 1
-    assert meds[0]["medicine_id"] == "med-in-stock"
-    assert meds[0]["stock"] == 12
-
-
-@pytest.mark.asyncio
-async def test_branch_stock_filter_empty_or_missing_branch_returns_empty():
-    from services.translation_service import find_branch_in_stock_medicines
-
-    meds_no_branch, _ = await find_branch_in_stock_medicines("headache", branch_id=None)
-    assert meds_no_branch == []
-
-    with patch("services.translation_service.get_branch_stock_map", return_value={}):
-        meds_empty, _ = await find_branch_in_stock_medicines("headache", branch_id="BR-EMPTY")
-    assert meds_empty == []

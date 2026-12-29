@@ -1,3 +1,4 @@
+import logging
 import time
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -10,6 +11,9 @@ from services.translation_service import (
     normalize_language_code,
     translate_medical_text,
 )
+
+# Logger nội bộ để ghi chi tiết ngoại lệ phía server, tránh lộ thông tin nhạy cảm ra client
+logger = logging.getLogger(__name__)
 
 # Khóa toàn bộ router bằng X-Internal-Token (fail-closed)
 router = APIRouter(dependencies=[Depends(verify_internal_token)])
@@ -52,7 +56,11 @@ async def translate_text_endpoint(payload: TranslateTextRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Dịch vụ phiên dịch AI tạm gián đoạn: {exc}") from exc
+        logger.exception("Lỗi hệ thống khi dịch văn bản y tế")
+        raise HTTPException(
+            status_code=503,
+            detail="Dịch vụ phiên dịch AI tạm gián đoạn, vui lòng thử lại sau.",
+        ) from exc
 
 
 @router.post("/api/ai/translate/audio")
@@ -118,4 +126,8 @@ async def translate_audio_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Dịch vụ phiên dịch giọng nói tạm gián đoạn: {exc}") from exc
+        logger.exception("Lỗi hệ thống khi phiên dịch giọng nói")
+        raise HTTPException(
+            status_code=503,
+            detail="Dịch vụ phiên dịch giọng nói tạm gián đoạn, vui lòng thử lại sau.",
+        ) from exc
