@@ -84,6 +84,10 @@ describe('import-medicine-translations script & draft JSON', () => {
       expect(item.translation_en.status).toBe('DRAFT');
       expect(item.translation_en.reviewedBy).toBe('');
       expect(item.translation_en.reviewedAt).toBeNull();
+
+      // Đảm bảo không lọt cụm nội bộ kỹ thuật hoặc câu "No data" trong nội dung translation_en
+      const serializedTr = JSON.stringify(item.translation_en);
+      expect(serializedTr).not.toMatch(/source record|source db|source reference|no data/i);
     }
 
     // Chạy dry-run trên chính file nháp phải bỏ qua toàn bộ 10 mục chưa duyệt

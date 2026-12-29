@@ -62,6 +62,10 @@ assert.strictEqual(
   loc.EN_UNAVAILABLE_NOTE,
   'English information not yet available, please ask our pharmacist',
 );
+assert.strictEqual(
+  loc.EN_FIELD_NOT_AVAILABLE,
+  'Not available, please ask our pharmacist',
+);
 assert.strictEqual(loc.getEnglishSubtitle(approvedMedicine, 'en'), 'Panadol Extra Red');
 assert.strictEqual(loc.getEnglishSubtitle(approvedMedicine, 'vi'), null);
 const resEn = loc.getLocalizedMedicineField(approvedMedicine, 'cong_dung', 'en');
@@ -266,6 +270,22 @@ assert.ok(
   'Dropdown lọc danh mục trên CustomerWishlist phải giữ value tiếng Việt',
 );
 console.log('PASS [Category Display] Tất cả vị trí hiển thị danh mục đã ánh xạ EN và giữ nguyên giá trị VI gửi API.');
+
+// =========================================================================
+// 6. [ProductDetailView] Đảm bảo giữ xuống dòng (\n) và thông báo trường trống EN
+// =========================================================================
+console.log('\n--- 6. [ProductDetailView] Kiểm tra whitespace-pre-line & EN_FIELD_NOT_AVAILABLE ---');
+const detailViewSrc = fs.readFileSync(
+  path.resolve(__dirname, '../../src/components/customer/ProductDetailView.tsx'),
+  'utf8',
+);
+const preLineMatches = detailViewSrc.match(/whitespace-pre-line/g) || [];
+assert.ok(preLineMatches.length >= 6, 'Phải có whitespace-pre-line trên cả 6 khối nội dung dược lý để giữ \\n');
+assert.ok(
+  detailViewSrc.includes('EN_FIELD_NOT_AVAILABLE'),
+  'ProductDetailView phải dùng EN_FIELD_NOT_AVAILABLE cho trường trống ở bản EN',
+);
+console.log(`PASS [ProductDetailView] Đã xác minh ${preLineMatches.length} khối whitespace-pre-line và fallback trường trống EN.`);
 
 console.log('\n====================================================================');
 console.log('✅ TOÀN BỘ BÀI KIỂM THỬ MEDICINE LOCALIZATION ĐỀU PASS!');

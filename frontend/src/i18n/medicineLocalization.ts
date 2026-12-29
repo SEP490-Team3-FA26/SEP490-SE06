@@ -22,6 +22,9 @@ export interface MedicineEnglishTranslation {
 export const EN_UNAVAILABLE_NOTE =
   'English information not yet available, please ask our pharmacist';
 
+export const EN_FIELD_NOT_AVAILABLE =
+  'Not available, please ask our pharmacist';
+
 // Bảng ánh xạ chung: Xuất xứ / Nước sản xuất
 export const ORIGIN_EN_MAP: Record<string, string> = {
   'Việt Nam': 'Vietnam',

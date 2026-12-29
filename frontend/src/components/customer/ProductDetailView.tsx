@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatVND } from '../../i18n/format';
 import {
+  EN_FIELD_NOT_AVAILABLE,
   EN_UNAVAILABLE_NOTE,
   getEnglishSubtitle,
   getLocalizedMedicineField,
@@ -52,6 +53,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 }) => {
   const { t, i18n } = useTranslation('product');
   const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
+  const isEnglish = currentLng.toLowerCase().startsWith('en');
   const formatUnitLabel = (u: string) => translateUnit(u, currentLng) || u;
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'info' | 'dosage' | 'ingredients' | 'sideEffects'>('info');
@@ -568,13 +570,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'info' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.usesHeading')}</h3>
-              {localizedUses.isFallbackToVi && (
+              {localizedUses.isFallbackToVi && Boolean(localizedUses.text) && (
                 <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{EN_UNAVAILABLE_NOTE}</span>
                 </div>
               )}
-              <p>{localizedUses.text || t('detail.content.usesEmpty')}</p>
+              <p className="whitespace-pre-line">
+                {localizedUses.text || (isEnglish ? EN_FIELD_NOT_AVAILABLE : t('detail.content.usesEmpty'))}
+              </p>
               <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-blue-900 text-xs">
                 💡 <strong>{t('detail.content.pharmacistTipLabel')}</strong> {t('detail.content.pharmacistTipText')}
               </div>
@@ -584,13 +588,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'dosage' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.dosageHeading')}</h3>
-              {localizedDosage.isFallbackToVi && (
+              {localizedDosage.isFallbackToVi && Boolean(localizedDosage.text) && (
                 <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{EN_UNAVAILABLE_NOTE}</span>
                 </div>
               )}
-              <p>{localizedDosage.text || t('detail.content.dosageEmpty')}</p>
+              <p className="whitespace-pre-line">
+                {localizedDosage.text || (isEnglish ? EN_FIELD_NOT_AVAILABLE : t('detail.content.dosageEmpty'))}
+              </p>
               <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-100 text-amber-900 text-xs">
                 ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {t('detail.content.dosageWarningText')}
               </div>
@@ -600,14 +606,14 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'ingredients' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.ingredientsHeading')}</h3>
-              {localizedIngredient.isFallbackToVi && (
+              {localizedIngredient.isFallbackToVi && Boolean(localizedIngredient.text) && (
                 <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{EN_UNAVAILABLE_NOTE}</span>
                 </div>
               )}
-              <p>
-                {t('detail.content.mainIngredientLabel')} <strong>{localizedIngredient.text || t('detail.spec.updating')}</strong>
+              <p className="whitespace-pre-line">
+                {t('detail.content.mainIngredientLabel')} <strong>{localizedIngredient.text || (isEnglish ? EN_FIELD_NOT_AVAILABLE : t('detail.spec.updating'))}</strong>
               </p>
               {med.strength && <p>{t('detail.content.strengthLabel')} <strong>{med.strength}</strong></p>}
               <p className="text-slate-500 text-xs">
@@ -619,20 +625,24 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           {activeTab === 'sideEffects' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-slate-900">{t('detail.content.sideEffectsHeading')}</h3>
-              {(localizedSideEffects.isFallbackToVi || localizedContra.isFallbackToVi || localizedWarnings.isFallbackToVi) && (
+              {((localizedSideEffects.isFallbackToVi && Boolean(localizedSideEffects.text)) ||
+                (localizedContra.isFallbackToVi && Boolean(localizedContra.text)) ||
+                (localizedWarnings.isFallbackToVi && Boolean(localizedWarnings.text))) && (
                 <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{EN_UNAVAILABLE_NOTE}</span>
                 </div>
               )}
-              <p>{localizedSideEffects.text || t('detail.content.sideEffectsEmpty')}</p>
-              {localizedWarnings.text && (
-                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-amber-900 text-xs">
-                  ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {localizedWarnings.text}
+              <p className="whitespace-pre-line">
+                {localizedSideEffects.text || (isEnglish ? EN_FIELD_NOT_AVAILABLE : t('detail.content.sideEffectsEmpty'))}
+              </p>
+              {(localizedWarnings.text || isEnglish) && (
+                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-amber-900 text-xs whitespace-pre-line">
+                  ⚠️ <strong>{t('detail.content.dosageWarningLabel')}</strong> {localizedWarnings.text || EN_FIELD_NOT_AVAILABLE}
                 </div>
               )}
-              <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-100 text-rose-900 text-xs">
-                🛑 <strong>{t('detail.content.contraLabel')}</strong> {localizedContra.text || t('detail.content.contraText')}
+              <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-100 text-rose-900 text-xs whitespace-pre-line">
+                🛑 <strong>{t('detail.content.contraLabel')}</strong> {localizedContra.text || (isEnglish ? EN_FIELD_NOT_AVAILABLE : t('detail.content.contraText'))}
               </div>
             </div>
           )}
