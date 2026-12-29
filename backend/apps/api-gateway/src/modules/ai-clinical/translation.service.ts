@@ -4,15 +4,19 @@ import {
   ForbiddenException,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { ClientKafka } from '@nestjs/microservices';
 import { Model } from 'mongoose';
 import { randomUUID } from 'crypto';
+import { sendKafkaMessage, subscribeToKafkaTopics } from '../../utils/kafka/kafka.helper';
 import { TranslationSession } from './schemas/translation-session.schema';
 import { TranslationMessage } from './schemas/translation-message.schema';
 import {
@@ -43,7 +47,7 @@ const RATE_LIMIT_MAX_REQUESTS = 30;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
 @Injectable()
-export class TranslationService {
+export class TranslationService implements OnModuleInit {
   private readonly logger = new Logger(TranslationService.name);
   // Bộ đếm rate limit chống spam đốt quota AI (tối đa 30 lượt/phút/user)
   private readonly rateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -54,7 +58,16 @@ export class TranslationService {
     @InjectModel(TranslationMessage.name)
     private readonly messageModel: Model<TranslationMessage>,
     @Optional() private readonly wsGateway?: AppWebsocketGateway,
+    @Optional()
+    @Inject('ORDER_SERVICE')
+    private readonly orderClient?: ClientKafka,
   ) {}
+
+  async onModuleInit() {
+    if (this.orderClient) {
+      await subscribeToKafkaTopics(this.orderClient, ['orders.get_by_code']);
+    }
+  }
 
   getSupportedLanguages() {
     return {
@@ -144,8 +157,17 @@ export class TranslationService {
     return String(user?.sub || user?.id || user?._id || '');
   }
 
+  /**
+   * Trích xuất branchId từ JWT đã xác thực; cấm tuyệt đối fallback về 'BR-001' (chống IDOR)
+   */
   private resolveBranchId(user: AuthUserContext): string {
-    return String(user?.branchId || 'BR-001');
+    const branchId = String(user?.branchId || '').trim();
+    if (!branchId) {
+      throw new ForbiddenException(
+        'Tài khoản chưa được gán chi nhánh để thao tác phiên dịch',
+      );
+    }
+    return branchId;
   }
 
   private assertSessionOwnership(session: any, user: AuthUserContext) {
@@ -575,23 +597,67 @@ export class TranslationService {
   }
 
   async linkOrder(sessionId: string, orderCode: number, user: AuthUserContext) {
-    const session = await this.sessionModel.findOne({ sessionId });
-    if (!session) {
-      throw new NotFoundException(`Không tìm thấy phiên dịch ${sessionId}`);
-    }
-    this.assertSessionOwnership(session, user);
-
-    // Chặn ghi đè nếu phiên dịch đã được gắn với một đơn hàng khác
-    if (session.orderCode && Number(session.orderCode) !== Number(orderCode)) {
-      throw new ConflictException(
-        `Phiên dịch ${sessionId} đã được liên kết với đơn hàng #${session.orderCode}`,
-      );
+    const normalizedOrderCode = Number(orderCode);
+    if (!Number.isInteger(normalizedOrderCode) || normalizedOrderCode <= 0) {
+      throw new BadRequestException('Mã đơn hàng không hợp lệ');
     }
 
-    session.orderCode = orderCode;
-    session.status = 'LINKED_TO_ORDER';
-    await session.save();
+    const role = String(user?.role || '').toLowerCase();
+    const isAdmin = role === 'admin';
+    const userBranch = isAdmin ? undefined : this.resolveBranchId(user);
 
-    return { success: true, data: session.toObject() };
+    // Xác minh đơn hàng tồn tại và thuộc cùng chi nhánh trước khi gắn vào phiên dịch
+    if (this.orderClient) {
+      const orderSummary = await sendKafkaMessage(this.orderClient, 'orders.get_by_code', {
+        orderCode: normalizedOrderCode,
+      });
+      if (!orderSummary) {
+        throw new NotFoundException(`Không tìm thấy đơn hàng #${normalizedOrderCode}`);
+      }
+      if (!isAdmin && orderSummary.branchId && String(orderSummary.branchId) !== userBranch) {
+        throw new ForbiddenException(
+          `Đơn hàng #${normalizedOrderCode} không thuộc chi nhánh của bạn`,
+        );
+      }
+    }
+
+    // Cập nhật nguyên tử (atomic) bằng findOneAndUpdate để triệt tiêu race condition ghi đè orderCode
+    const filter: Record<string, any> = {
+      sessionId,
+      ...(isAdmin ? {} : { branchId: userBranch }),
+      $or: [
+        { orderCode: { $exists: false } },
+        { orderCode: null },
+        { orderCode: normalizedOrderCode },
+      ],
+    };
+
+    const updated = await this.sessionModel
+      .findOneAndUpdate(
+        filter,
+        { $set: { orderCode: normalizedOrderCode, status: 'LINKED_TO_ORDER' } },
+        { new: true },
+      )
+      .exec();
+
+    if (!updated) {
+      // Tra cứu lại để trả mã lỗi HTTP chính xác (404 / 403 / 409)
+      const existing = await this.sessionModel.findOne({ sessionId }).lean().exec();
+      if (!existing) {
+        throw new NotFoundException(`Không tìm thấy phiên dịch ${sessionId}`);
+      }
+      this.assertSessionOwnership(existing, user);
+      if (existing.orderCode && Number(existing.orderCode) !== normalizedOrderCode) {
+        throw new ConflictException(
+          `Phiên dịch ${sessionId} đã được liên kết với đơn hàng #${existing.orderCode}`,
+        );
+      }
+      throw new ConflictException('Không thể liên kết đơn hàng cho phiên dịch này');
+    }
+
+    return {
+      success: true,
+      data: typeof updated.toObject === 'function' ? updated.toObject() : updated,
+    };
   }
 }

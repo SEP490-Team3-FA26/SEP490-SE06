@@ -1,3 +1,8 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { from, of } from 'rxjs';
 import { ReportController } from '../../../apps/api-gateway/src/controllers/admin-director/report.controller';
 
@@ -106,5 +111,71 @@ describe('ReportController - AI Forecast Single-Flight & Docker URL Fix', () => 
     expect(fetchMock.mock.calls[0][0]).toBe('http://ai-service:8000/api/ai/forecast');
     expect(fetchMock.mock.calls[0][1].headers['X-Internal-Token']).toBe('secret-token');
     expect(Array.isArray(res.recommendations)).toBe(true);
+  });
+
+  it('[Abnormal Values] từ chối periodDays ngoài allowlist [7,14,30,60,90] (400)', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const { ctrl } = createCtrl(jest.fn());
+    await expect(
+      ctrl.getAIForecast('17', undefined, { user: { role: 'director' } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      ctrl.getAIForecast('30abc', undefined, { user: { role: 'director' } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('[Abnormal Values] chặn user không có quyền toàn chuỗi nhưng thiếu branchId (403, cấm fallback "all")', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const { ctrl } = createCtrl(jest.fn());
+    await expect(
+      ctrl.getAIForecast('30', undefined, { user: { role: 'pharmacist' } }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      ctrl.getSeasonalAnalysis(undefined, { user: { role: 'branch' } }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('[Normal Values] kho tổng (warehouse/warehouse_manager) không có branchId hoặc CENTRAL_WH xem được dự báo toàn chuỗi', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const sendMock = jest.fn().mockReturnValue(of([]));
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ recommendations: [] }),
+    } as any);
+    const { ctrl } = createCtrl(sendMock);
+
+    await expect(
+      ctrl.getAIForecast('30', undefined, { user: { role: 'warehouse' } }),
+    ).resolves.toBeDefined();
+    await expect(
+      ctrl.getAIForecast('30', 'BR-002', {
+        user: { role: 'warehouse_manager', branchId: 'CENTRAL_WH' },
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('[Abnormal Values] tài khoản warehouse gắn chi nhánh lẻ (BR-001) bị chặn xem chéo chi nhánh khác (403)', async () => {
+    process.env = { ...originalEnv, INTERNAL_SERVICE_TOKEN: 'secret-token' };
+    const { ctrl } = createCtrl(jest.fn());
+    await expect(
+      ctrl.getAIForecast('30', 'BR-002', {
+        user: { role: 'warehouse', branchId: 'BR-001' },
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('[Abnormal Values] fail-closed trả 503 khi thiếu INTERNAL_SERVICE_TOKEN (không fallback JWT_SECRET)', async () => {
+    process.env = {
+      ...originalEnv,
+      INTERNAL_SERVICE_TOKEN: '',
+      JWT_SECRET: 'should-not-be-used',
+    };
+    const { ctrl } = createCtrl(jest.fn());
+    await expect(
+      ctrl.getAIForecast('30', undefined, { user: { role: 'director' } }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(
+      ctrl.getSeasonalAnalysis(undefined, { user: { role: 'director' } }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

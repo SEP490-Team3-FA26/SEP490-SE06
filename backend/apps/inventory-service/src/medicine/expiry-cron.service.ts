@@ -10,6 +10,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { ClientKafka } from '@nestjs/microservices';
 import { Model } from 'mongoose';
 import * as cron from 'node-cron';
+import { randomUUID } from 'crypto';
+import Redis from 'ioredis';
 import { MedicineBatch } from './schemas/medicine-batch.schema';
 import { BranchInventory } from './schemas/branch-inventory.schema';
 
@@ -17,6 +19,10 @@ import { BranchInventory } from './schemas/branch-inventory.schema';
 export const RED_ALERT_DAYS = 90; // < 3 tháng: tự động khóa (QUARANTINED) và chặn bán POS
 export const YELLOW_ALERT_DAYS = 180; // < 6 tháng: cảnh báo vàng đề xuất giảm giá / đẩy bán
 const MAX_SAMPLE_CODES = 50; // Trần danh sách mã lô phát qua Kafka chống vượt ngưỡng 1MB
+const EXPIRY_CRON_LOCK_KEY = 'expiry:cron:lock';
+const EXPIRY_CRON_LOCK_TTL_MS = 10 * 60 * 1000; // 10 phút
+const RELEASE_LOCK_LUA =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 export interface ExpiryScanOptions {
   now?: Date;
@@ -39,6 +45,8 @@ export interface ExpiryScanResult {
   sampleExpiredBatches: string[];
   sampleRedBatches: string[];
   sampleYellowBatches: string[];
+  skipped?: boolean;
+  skipReason?: string;
 }
 
 /**
@@ -53,6 +61,8 @@ export interface ExpiryScanResult {
 export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ExpiryCronService.name);
   private cronTask: cron.ScheduledTask | null = null;
+  private isScanning = false;
+  private redisClient: Redis | null = null;
 
   constructor(
     @InjectModel(MedicineBatch.name)
@@ -64,12 +74,65 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     private readonly kafkaClient?: ClientKafka,
   ) {}
 
+  private getRedisClient(): Redis | null {
+    if (!process.env.REDIS_HOST) return null;
+    if (!this.redisClient) {
+      this.redisClient = new Redis({
+        host: process.env.REDIS_HOST,
+        port: Number(process.env.REDIS_PORT || 6379),
+        password: process.env.REDIS_PASSWORD || undefined,
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+      });
+      this.redisClient.on('error', (err) => {
+        this.logger.warn(`[ExpiryCron] Lỗi kết nối Redis lock: ${err?.message}`);
+      });
+    }
+    return this.redisClient;
+  }
+
+  private async acquireDistributedLock(lockToken: string): Promise<'acquired' | 'busy' | 'unavailable'> {
+    const redis = this.getRedisClient();
+    if (!redis) return 'unavailable';
+    try {
+      if (redis.status === 'wait') {
+        await redis.connect();
+      }
+      const res = await redis.set(
+        EXPIRY_CRON_LOCK_KEY,
+        lockToken,
+        'PX',
+        EXPIRY_CRON_LOCK_TTL_MS,
+        'NX',
+      );
+      return res === 'OK' ? 'acquired' : 'busy';
+    } catch (err: any) {
+      this.logger.warn(
+        `[ExpiryCron] Không thể chiếm khóa Redis distributed lock (${err?.message}), fallback khóa nội bộ tiến trình.`,
+      );
+      return 'unavailable';
+    }
+  }
+
+  private async releaseDistributedLock(lockToken: string): Promise<void> {
+    if (!this.redisClient) return;
+    try {
+      await this.redisClient.eval(RELEASE_LOCK_LUA, 1, EXPIRY_CRON_LOCK_KEY, lockToken);
+    } catch (err: any) {
+      this.logger.warn(`[ExpiryCron] Không thể giải phóng Redis lock: ${err?.message}`);
+    }
+  }
+
   onModuleInit(): void {
-    // Chạy lúc 00:00 mỗi ngày theo múi giờ Việt Nam (GMT+7)
+    // Chạy lúc 00:00 mỗi ngày theo múi giờ Việt Nam (GMT+7); bắt lỗi tránh unhandled rejection làm crash service
     this.cronTask = cron.schedule(
       '0 0 * * *',
       () => {
-        void this.runExpiryScan();
+        void this.runExpiryScan().catch((err: any) => {
+          this.logger.error(
+            `[ExpiryCron] Lỗi chưa được bắt trong lượt quét tự động: ${err?.message || err}`,
+          );
+        });
       },
       { timezone: 'Asia/Ho_Chi_Minh' },
     );
@@ -83,11 +146,15 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       this.cronTask.stop();
       this.cronTask = null;
     }
+    if (this.redisClient) {
+      this.redisClient.disconnect();
+      this.redisClient = null;
+    }
   }
 
   /**
    * Thực thi 1 lượt quét hạn dùng trên cả Kho tổng (MedicineBatch) và các Chi nhánh (BranchInventory).
-   * Có thể gọi tự động qua cronjob hoặc kích hoạt thủ công qua API Gateway để demo / kiểm tra đột xuất.
+   * Có khóa nội bộ tiến trình + Redis distributed lock để an toàn khi chạy đa replica.
    */
   async runExpiryScan(options: ExpiryScanOptions = {}): Promise<ExpiryScanResult> {
     const now = options.now instanceof Date && !Number.isNaN(options.now.getTime())
@@ -98,16 +165,50 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
       ? options.branchId.trim()
       : undefined;
 
-    const redCutoff = new Date(now.getTime() + RED_ALERT_DAYS * 24 * 60 * 60 * 1000);
-    const yellowCutoff = new Date(now.getTime() + YELLOW_ALERT_DAYS * 24 * 60 * 60 * 1000);
+    const buildSkipped = (reason: string): ExpiryScanResult => ({
+      scannedAt: now.toISOString(),
+      lockNearExpiry,
+      branchFilter: branchId || null,
+      expiredCount: 0,
+      redLockedCount: 0,
+      yellowAlertCount: 0,
+      centralExpiredCount: 0,
+      branchExpiredCount: 0,
+      centralRedLockedCount: 0,
+      branchRedLockedCount: 0,
+      affectedBranchIds: [],
+      sampleExpiredBatches: [],
+      sampleRedBatches: [],
+      sampleYellowBatches: [],
+      skipped: true,
+      skipReason: reason,
+    });
 
-    const baseFilter: Record<string, any> = {
-      status: 'ACTIVE',
-      stock: { $gt: 0 },
-      ...(branchId ? { branchId } : {}),
-    };
+    if (this.isScanning) {
+      this.logger.warn('[ExpiryCron] Bỏ qua lượt quét vì tiến trình hiện tại đang chạy.');
+      return buildSkipped('IN_PROCESS_LOCK_BUSY');
+    }
 
+    // Chiếm khóa nội bộ đồng bộ TRƯỚC khi await Redis để chặn race condition giữa 2 lời gọi song song
+    this.isScanning = true;
+    const lockToken = randomUUID();
+    let lockState: 'acquired' | 'busy' | 'unavailable' = 'unavailable';
     try {
+      lockState = await this.acquireDistributedLock(lockToken);
+      if (lockState === 'busy') {
+        this.logger.warn('[ExpiryCron] Bỏ qua lượt quét vì replica khác đang giữ distributed lock.');
+        return buildSkipped('DISTRIBUTED_LOCK_BUSY');
+      }
+
+      const redCutoff = new Date(now.getTime() + RED_ALERT_DAYS * 24 * 60 * 60 * 1000);
+      const yellowCutoff = new Date(now.getTime() + YELLOW_ALERT_DAYS * 24 * 60 * 60 * 1000);
+
+      const baseFilter: Record<string, any> = {
+        status: 'ACTIVE',
+        stock: { $gt: 0 },
+        ...(branchId ? { branchId } : {}),
+      };
+
       // 1. Truy vấn các lô thuộc diện xử lý (chỉ lấy trường cần thiết + giới hạn trần .lean())
       const expiredFilter = { ...baseFilter, expDate: { $lte: now } };
       const redFilter = { ...baseFilter, expDate: { $gt: now, $lte: redCutoff } };
@@ -215,6 +316,11 @@ export class ExpiryCronService implements OnModuleInit, OnModuleDestroy {
     } catch (error: any) {
       this.logger.error(`[ExpiryCron] Lỗi quét hạn dùng tự động: ${error?.message}`);
       throw error;
+    } finally {
+      this.isScanning = false;
+      if (lockState === 'acquired') {
+        await this.releaseDistributedLock(lockToken);
+      }
     }
   }
 }

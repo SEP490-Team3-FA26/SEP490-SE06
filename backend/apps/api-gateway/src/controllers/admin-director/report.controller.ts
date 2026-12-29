@@ -10,6 +10,7 @@ import {
   InternalServerErrorException,
   BadRequestException,
   ForbiddenException,
+  ServiceUnavailableException,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
@@ -42,6 +43,77 @@ import { getInventoryStatsWithCache } from "../../utils/cache/inventory-stats-ca
 export class ReportController implements OnModuleInit {
   // Gom các truy vấn Kafka nặng đang chạy song song (Single-Flight) chống storm làm nghẽn inventory-service
   private readonly inFlightKafkaRequests = new Map<string, Promise<any>>();
+  // Allowlist giá trị periodDays hợp lệ nhằm chống bypass Redis cache & single-flight
+  private static readonly ALLOWED_FORECAST_PERIOD_DAYS = new Set([7, 14, 30, 60, 90]);
+
+  /**
+   * Đọc INTERNAL_SERVICE_TOKEN theo nguyên tắc Fail-Closed (cấm fallback sang JWT_SECRET hoặc chuỗi rỗng)
+   */
+  private getInternalServiceToken(): string {
+    const token = (process.env.INTERNAL_SERVICE_TOKEN || "").trim();
+    if (!token) {
+      throw new ServiceUnavailableException(
+        "Dịch vụ báo cáo AI chưa được cấu hình INTERNAL_SERVICE_TOKEN",
+      );
+    }
+    return token;
+  }
+
+  /**
+   * Kiểm định nghiêm ngặt periodDays theo allowlist [7, 14, 30, 60, 90] để chặn spam làm tràn cache key
+   */
+  private parseForecastPeriodDays(raw?: string): number {
+    if (raw === undefined || raw === null || String(raw).trim() === "") {
+      return 30;
+    }
+    const trimmed = String(raw).trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new BadRequestException(
+        "periodDays phải là số nguyên dương thuộc [7, 14, 30, 60, 90]",
+      );
+    }
+    const days = Number(trimmed);
+    if (!ReportController.ALLOWED_FORECAST_PERIOD_DAYS.has(days)) {
+      throw new BadRequestException(
+        "periodDays chỉ chấp nhận một trong các giá trị: 7, 14, 30, 60, 90",
+      );
+    }
+    return days;
+  }
+
+  /**
+   * Khóa phạm vi chi nhánh theo JWT; cho phép toàn chuỗi với admin/director/head_branch và kho tổng,
+   * tuyệt đối không fallback sang "all" cho role chi nhánh lẻ thiếu branchId.
+   */
+  private resolveReportBranchScope(
+    requestedBranchId: string | undefined,
+    req: any,
+  ): string | undefined {
+    const user = req?.user || {};
+    const role = String(user.role || "").toLowerCase();
+    const userBranchId = String(user.branchId || "").trim();
+    const cleanedRequested = requestedBranchId?.trim() || undefined;
+    const isGlobal = ["admin", "head_branch", "director"].includes(role);
+    const isCentralWarehouse =
+      ["warehouse", "warehouse_manager"].includes(role) &&
+      (!userBranchId || userBranchId === "CENTRAL_WH");
+
+    if (isGlobal || isCentralWarehouse) {
+      return cleanedRequested;
+    }
+
+    if (!userBranchId) {
+      throw new ForbiddenException(
+        "Tài khoản chưa được gán chi nhánh để truy cập báo cáo",
+      );
+    }
+    if (cleanedRequested && cleanedRequested !== userBranchId) {
+      throw new ForbiddenException(
+        "Bạn không có quyền truy cập báo cáo của chi nhánh khác",
+      );
+    }
+    return userBranchId;
+  }
 
   constructor(
     @Inject("INVENTORY_SERVICE") private readonly inventoryClient: ClientKafka,
@@ -668,18 +740,10 @@ export class ReportController implements OnModuleInit {
     @Query("branchId") branchId?: string,
     @Req() req?: any,
   ) {
-    const user = req.user || {};
-    let targetBranchId = branchId;
-    if (
-      user.role &&
-      user.role !== "admin" &&
-      user.role !== "head_branch" &&
-      user.role !== "director"
-    ) {
-      targetBranchId = user.branchId;
-    }
-
-    const days = periodDays ? Number(periodDays) : 30;
+    // Kiểm định phân quyền chi nhánh, periodDays và secret nội bộ trước khi thực thi (Fail-Closed)
+    const targetBranchId = this.resolveReportBranchScope(branchId, req);
+    const days = this.parseForecastPeriodDays(periodDays);
+    const internalToken = this.getInternalServiceToken();
 
     try {
       // Cache Redis 5 phút + Single-Flight để tránh storm nhiều request inventory.reports.forecast_dataset đồng thời
@@ -700,7 +764,6 @@ export class ReportController implements OnModuleInit {
         console.warn("Kafka dataset query failed for AI forecast:", kafkaErr);
       }
 
-      const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || "";
       const baseUrl = this.getAiServiceBaseUrl();
       let aiUrl = `${baseUrl}/api/ai/forecast`;
       try {
@@ -946,16 +1009,9 @@ export class ReportController implements OnModuleInit {
     @Query("branchId") branchId?: string,
     @Req() req?: any,
   ) {
-    const user = req.user || {};
-    let targetBranchId = branchId;
-    if (
-      user.role &&
-      user.role !== "admin" &&
-      user.role !== "head_branch" &&
-      user.role !== "director"
-    ) {
-      targetBranchId = user.branchId;
-    }
+    // Khóa chặt phạm vi chi nhánh và secret nội bộ (Fail-Closed)
+    const targetBranchId = this.resolveReportBranchScope(branchId, req);
+    const internalToken = this.getInternalServiceToken();
 
     const target = targetBranchId || "all";
     const currentMonth = new Date().toISOString().slice(0, 7);
@@ -1072,7 +1128,6 @@ export class ReportController implements OnModuleInit {
       // 4. Gọi Python AI Service để thực hiện dự báo và phân tích
       let aiResult: any = null;
       try {
-        const internalToken = process.env.INTERNAL_SERVICE_TOKEN || process.env.JWT_SECRET || "";
         const baseUrl = this.getAiServiceBaseUrl();
         let aiUrl = `${baseUrl}/api/ai/seasonal-analysis`;
         let aiResponse;

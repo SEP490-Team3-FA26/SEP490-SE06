@@ -30,6 +30,81 @@ export class AuthService implements OnApplicationBootstrap {
   private static readonly MAX_FAILED_LOGIN_ATTEMPTS = 5;
   // Thời gian tạm khóa tài khoản (15 phút)
   private static readonly LOGIN_LOCK_DURATION_MS = 15 * 60 * 1000;
+  // Giới hạn tối đa số lần nhập sai mã OTP trước khi vô hiệu hóa token
+  private static readonly MAX_OTP_FAILED_ATTEMPTS = 5;
+
+  /**
+   * Băm mã OTP bằng HMAC-SHA256 kèm tách miền (email + type) trước khi lưu vào DB
+   */
+  private hashOtp(email: string, type: TokenType, otp: string): string {
+    const secret = (process.env.OTP_HASH_SECRET || process.env.JWT_SECRET || '').trim();
+    if (!secret && process.env.NODE_ENV !== 'test') {
+      throw new InternalServerErrorException(
+        'Thiếu biến môi trường bắt buộc OTP_HASH_SECRET hoặc JWT_SECRET',
+      );
+    }
+    const effectiveSecret = secret || 'jest-unit-test-otp-pepper';
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    return crypto
+      .createHmac('sha256', effectiveSecret)
+      .update(`${normalizedEmail}:${type}:${String(otp || '').trim()}`)
+      .digest('hex');
+  }
+
+  /**
+   * So sánh chuỗi hash theo hằng thời gian (chống timing side-channel attack)
+   */
+  private safeEqualHex(stored: string, candidate: string): boolean {
+    if (!stored || !candidate) return false;
+    const bufA = Buffer.from(String(stored), 'utf8');
+    const bufB = Buffer.from(String(candidate), 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  /**
+   * Xác thực mã OTP đã hash, chống brute-force tối đa 5 lần nhập sai rồi vô hiệu hóa token
+   */
+  private async verifyAndConsumeOtp(
+    email: string,
+    type: TokenType,
+    rawOtp: string,
+    invalidMessage: string,
+    expiredMessage: string,
+  ): Promise<VerificationToken> {
+    const record = await this.tokenModel.findOne({
+      userId: email,
+      type,
+      isUsed: false,
+    });
+
+    if (!record) {
+      throw new UnauthorizedException(invalidMessage);
+    }
+
+    if (new Date() > record.expiresAt) {
+      record.isUsed = true;
+      await record.save();
+      throw new UnauthorizedException(expiredMessage);
+    }
+
+    const candidateHash = this.hashOtp(email, type, rawOtp);
+    if (!this.safeEqualHex(record.token, candidateHash)) {
+      const nextAttempts = (record.failedAttempts || 0) + 1;
+      record.failedAttempts = nextAttempts;
+      if (nextAttempts >= AuthService.MAX_OTP_FAILED_ATTEMPTS) {
+        record.isUsed = true;
+        await record.save();
+        throw new UnauthorizedException(
+          'Bạn đã nhập sai mã OTP quá 5 lần. Mã đã bị vô hiệu hóa, vui lòng yêu cầu mã mới!',
+        );
+      }
+      await record.save();
+      throw new UnauthorizedException(invalidMessage);
+    }
+
+    return record;
+  }
 
   constructor(
     @InjectModel(User.name)
@@ -427,11 +502,12 @@ export class AuthService implements OnApplicationBootstrap {
     await this.tokenModel.deleteMany({ userId: email, type: TokenType.PASSWORD_RESET });
 
     await this.tokenModel.create({
-      token: otp,
+      token: this.hashOtp(email, TokenType.PASSWORD_RESET, otp),
       type: TokenType.PASSWORD_RESET,
       expiresAt,
       userId: email,
       isUsed: false,
+      failedAttempts: 0,
     });
 
     try {
@@ -476,7 +552,7 @@ export class AuthService implements OnApplicationBootstrap {
         });
         console.log(`✉️ [Email] Đã enqueue OTP đến ${email} (SQS→Lambda→SES)`);
       } else {
-        console.warn(`⚠️ [MOCK EMAIL] Gửi email đến ${email}. Mã OTP: ${otp}`);
+        console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP đặt lại mật khẩu cho ${email} (không ghi log mã OTP).`);
       }
     } catch (error: any) {
       console.error(`❌ [Email Error] Lỗi gửi mail OTP: ${error.message}`);
@@ -597,11 +673,12 @@ export class AuthService implements OnApplicationBootstrap {
 
     await this.tokenModel.deleteMany({ userId: email, type: TokenType.PASSWORD_RESET });
     await this.tokenModel.create({
-      token: otp,
+      token: this.hashOtp(email, TokenType.PASSWORD_RESET, otp),
       type: TokenType.PASSWORD_RESET,
       expiresAt,
       userId: email,
       isUsed: false,
+      failedAttempts: 0,
     });
 
     try {
@@ -660,7 +737,7 @@ export class AuthService implements OnApplicationBootstrap {
         });
         console.log(`[Email] Da gui email chao mung va OTP thiet lap mat khau den ${email}`);
       } else {
-        console.warn(`[MOCK EMAIL] Gui email chao mung den ${email}. Ma OTP: ${otp}`);
+        console.warn(`[MOCK EMAIL] Dich vu email dang tat; da tao OTP chao mung cho ${email} (khong ghi log ma OTP).`);
       }
     } catch (error: any) {
       console.error(`[Email Error] Loi gui mail chao mung: ${error.message}`);
@@ -673,20 +750,13 @@ export class AuthService implements OnApplicationBootstrap {
   // ĐẶT LẠI MẬT KHẨU
   // ============================================================
   async resetPassword(email: string, token: string, newPassword: string): Promise<{ message: string }> {
-    const resetToken = await this.tokenModel.findOne({
-      userId: email,
-      token: token,
-      type: TokenType.PASSWORD_RESET,
-      isUsed: false,
-    });
-
-    if (!resetToken) {
-      throw new UnauthorizedException('Mã xác nhận không đúng hoặc không tồn tại!');
-    }
-
-    if (new Date() > resetToken.expiresAt) {
-      throw new UnauthorizedException('Mã xác nhận đã hết hạn!');
-    }
+    const resetToken = await this.verifyAndConsumeOtp(
+      email,
+      TokenType.PASSWORD_RESET,
+      token,
+      'Mã xác nhận không đúng hoặc không tồn tại!',
+      'Mã xác nhận đã hết hạn!',
+    );
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
@@ -793,11 +863,12 @@ export class AuthService implements OnApplicationBootstrap {
 
     await this.tokenModel.deleteMany({ userId: email, type: TokenType.TWO_FACTOR });
     await this.tokenModel.create({
-      token: otp,
+      token: this.hashOtp(email, TokenType.TWO_FACTOR, otp),
       type: TokenType.TWO_FACTOR,
       expiresAt,
       userId: email,
       isUsed: false,
+      failedAttempts: 0,
     });
 
     try {
@@ -842,7 +913,7 @@ export class AuthService implements OnApplicationBootstrap {
         });
         console.log(`✉️ [Email] Đã gửi OTP 2FA đến ${email} (SQS→Lambda→SES)`);
       } else {
-        console.warn(`⚠️ [MOCK EMAIL] Gửi OTP 2FA đến ${email}. Mã OTP: ${otp}`);
+        console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP 2FA cho ${email} (không ghi log mã OTP).`);
       }
     } catch (error: any) {
       console.error(`❌ [Email Error] Lỗi gửi OTP 2FA: ${error.message}`);
@@ -878,20 +949,13 @@ export class AuthService implements OnApplicationBootstrap {
       throw new NotFoundException('Không tìm thấy tài khoản!');
     }
 
-    const verificationToken = await this.tokenModel.findOne({
-      userId: user.email,
+    const verificationToken = await this.verifyAndConsumeOtp(
+      user.email,
+      TokenType.TWO_FACTOR,
       token,
-      type: TokenType.TWO_FACTOR,
-      isUsed: false,
-    });
-
-    if (!verificationToken) {
-      throw new UnauthorizedException('Mã xác nhận OTP không chính xác!');
-    }
-
-    if (new Date() > verificationToken.expiresAt) {
-      throw new UnauthorizedException('Mã xác nhận OTP đã hết hạn!');
-    }
+      'Mã xác nhận OTP không chính xác!',
+      'Mã xác nhận OTP đã hết hạn!',
+    );
 
     user.isTwoFactorEnabled = true;
     await user.save();
@@ -922,20 +986,13 @@ export class AuthService implements OnApplicationBootstrap {
     }
 
     // Nếu truyền token -> xác thực OTP để tắt
-    const verificationToken = await this.tokenModel.findOne({
-      userId: user.email,
+    const verificationToken = await this.verifyAndConsumeOtp(
+      user.email,
+      TokenType.TWO_FACTOR,
       token,
-      type: TokenType.TWO_FACTOR,
-      isUsed: false,
-    });
-
-    if (!verificationToken) {
-      throw new UnauthorizedException('Mã xác nhận OTP không chính xác!');
-    }
-
-    if (new Date() > verificationToken.expiresAt) {
-      throw new UnauthorizedException('Mã xác nhận OTP đã hết hạn!');
-    }
+      'Mã xác nhận OTP không chính xác!',
+      'Mã xác nhận OTP đã hết hạn!',
+    );
 
     user.isTwoFactorEnabled = false;
     await user.save();
@@ -970,20 +1027,13 @@ export class AuthService implements OnApplicationBootstrap {
       throw new ConflictException('Xác thực 2 lớp không được bật cho tài khoản này!');
     }
 
-    const verificationToken = await this.tokenModel.findOne({
-      userId: user.email,
+    const verificationToken = await this.verifyAndConsumeOtp(
+      user.email,
+      TokenType.TWO_FACTOR,
       token,
-      type: TokenType.TWO_FACTOR,
-      isUsed: false,
-    });
-
-    if (!verificationToken) {
-      throw new UnauthorizedException('Mã OTP không chính xác!');
-    }
-
-    if (new Date() > verificationToken.expiresAt) {
-      throw new UnauthorizedException('Mã OTP đã hết hạn!');
-    }
+      'Mã OTP không chính xác!',
+      'Mã OTP đã hết hạn!',
+    );
 
     verificationToken.isUsed = true;
     await verificationToken.save();
@@ -1026,11 +1076,12 @@ export class AuthService implements OnApplicationBootstrap {
 
     // Tạo token kích hoạt mới
     await this.tokenModel.create({
-      token: otp,
+      token: this.hashOtp(email, TokenType.EMAIL_VERIFICATION, otp),
       type: TokenType.EMAIL_VERIFICATION,
       expiresAt,
       userId: email,
       isUsed: false,
+      failedAttempts: 0,
     });
 
     try {
@@ -1075,7 +1126,7 @@ export class AuthService implements OnApplicationBootstrap {
         });
         console.log(`✉️ [Email] Đã gửi OTP kích hoạt đến ${email} (SQS→Lambda→SES)`);
       } else {
-        console.warn(`⚠️ [MOCK EMAIL] Gửi OTP kích hoạt đến ${email}. Mã OTP: ${otp}`);
+        console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP kích hoạt cho ${email} (không ghi log mã OTP).`);
       }
     } catch (error: any) {
       console.error(`❌ [Email Error] Lỗi gửi OTP kích hoạt: ${error.message}`);
@@ -1086,20 +1137,13 @@ export class AuthService implements OnApplicationBootstrap {
   // ĐĂNG KÝ - XÁC THỰC EMAIL BẰNG MÃ OTP
   // ============================================================
   async verifyEmail(email: string, token: string): Promise<any> {
-    const verificationToken = await this.tokenModel.findOne({
-      userId: email,
+    const verificationToken = await this.verifyAndConsumeOtp(
+      email,
+      TokenType.EMAIL_VERIFICATION,
       token,
-      type: TokenType.EMAIL_VERIFICATION,
-      isUsed: false,
-    });
-
-    if (!verificationToken) {
-      throw new UnauthorizedException('Mã xác nhận OTP không chính xác!');
-    }
-
-    if (new Date() > verificationToken.expiresAt) {
-      throw new UnauthorizedException('Mã xác nhận OTP đã hết hạn!');
-    }
+      'Mã xác nhận OTP không chính xác!',
+      'Mã xác nhận OTP đã hết hạn!',
+    );
 
     const user = await this.userModel.findOne({ email });
     if (!user) {

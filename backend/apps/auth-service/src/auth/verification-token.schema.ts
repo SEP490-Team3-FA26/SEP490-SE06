@@ -21,6 +21,9 @@ export class VerificationToken extends Document {
   @Prop({ default: false })
   isUsed: boolean;
 
+  @Prop({ type: Number, default: 0 })
+  failedAttempts: number;
+
   @Prop({ type: String, required: true })
   userId: string;
 }

@@ -1,5 +1,5 @@
 /// <reference types="jest" />
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { RfqController } from '../../../apps/api-gateway/src/controllers/warehouse/procurement/rfq.controller';
 import { ClientKafka } from '@nestjs/microservices';
 import { AppWebsocketGateway } from '../../../apps/api-gateway/src/modules/websocket/websocket.gateway';
@@ -170,8 +170,40 @@ describe('RfqController - Procurement & Supplier Quotation Gateway', () => {
     it('TC-RFQ-ABNORM-01: Chặn chuỗi "undefined" và ném BadRequestException thay vì để lọt gây lỗi 500', async () => {
       await expect(controller.getRfqById('undefined')).rejects.toThrow(BadRequestException);
       await expect(controller.sendRfq('undefined')).rejects.toThrow(BadRequestException);
-      await expect(controller.submitQuotation('undefined', {})).rejects.toThrow(BadRequestException);
+      await expect(controller.submitQuotation('undefined', { items: [] } as any)).rejects.toThrow(BadRequestException);
       await expect(controller.awardRfq('undefined', {} as any, {})).rejects.toThrow(BadRequestException);
+    });
+
+    it('TC-RFQ-ABNORM-03: Lọc bỏ trường lạ (mass assignment) khi nộp báo giá và chặn spam > 15 lần/phút (429)', async () => {
+      const rfqId = '6af6f99bcaefa79c40a064c2';
+      await controller.submitQuotation(
+        rfqId,
+        {
+          supplierId: 'SUPP-001',
+          isSelected: true,
+          submittedViaToken: true,
+          items: [{ medicineId: 'med-1', quotedPrice: 15000 }],
+        } as any,
+        { user: { id: 'spammer-1' } },
+      );
+      const callPayload = (mockInventoryClient.send as jest.Mock).mock.calls[0][1];
+      expect(callPayload.quotation.isSelected).toBeUndefined();
+      expect(callPayload.quotation.submittedViaToken).toBeUndefined();
+
+      for (let i = 0; i < 14; i += 1) {
+        await controller.submitQuotation(
+          rfqId,
+          { items: [{ medicineId: 'med-1', quotedPrice: 15000 }] } as any,
+          { user: { id: 'spammer-1' } },
+        );
+      }
+      await expect(
+        controller.submitQuotation(
+          rfqId,
+          { items: [{ medicineId: 'med-1', quotedPrice: 15000 }] } as any,
+          { user: { id: 'spammer-1' } },
+        ),
+      ).rejects.toThrow(HttpException);
     });
 
     it('TC-RFQ-ABNORM-02: Chặn chuỗi "null", rỗng hoặc chỉ toàn khoảng trắng', async () => {

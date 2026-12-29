@@ -157,5 +157,39 @@ describe('ExpiryCronService (Cronjob Quét & Tự Động Khóa Lô Thuốc Hế
       const res = await service.runExpiryScan({ now: new Date('invalid-date') });
       expect(Number.isNaN(Date.parse(res.scannedAt))).toBe(false);
     });
+
+    it('TC-EXP-ABN-03: bỏ qua lượt quét chồng khi khóa nội bộ đang bận và bắt lỗi trong cron callback', async () => {
+      const centralModel = createMockModel();
+      const branchModel = createMockModel();
+      let releaseFirst!: () => void;
+      const blockingPromise = new Promise<any[]>((resolve) => {
+        releaseFirst = () => resolve([]);
+      });
+      centralModel.find.mockImplementationOnce(() => ({
+        select: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockReturnThis(),
+        exec: jest.fn(() => blockingPromise),
+      }));
+
+      const service = new ExpiryCronService(centralModel as any, branchModel as any);
+      const firstRun = service.runExpiryScan();
+      const secondRun = await service.runExpiryScan();
+      expect(secondRun.skipped).toBe(true);
+      expect(secondRun.skipReason).toBe('IN_PROCESS_LOCK_BUSY');
+
+      releaseFirst();
+      await firstRun;
+
+      // Xác minh callback cron.schedule có .catch() không gây unhandledRejection
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const cron = require('node-cron');
+      cron.schedule.mockClear();
+      jest.spyOn(service, 'runExpiryScan').mockRejectedValueOnce(new Error('DB crash'));
+      service.onModuleInit();
+      const scheduledCallback = cron.schedule.mock.calls[0][1];
+      expect(() => scheduledCallback()).not.toThrow();
+      await new Promise((r) => setImmediate(r));
+    });
   });
 });

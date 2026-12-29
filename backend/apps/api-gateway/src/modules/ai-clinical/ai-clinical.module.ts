@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { ClientsModule, Transport } from '@nestjs/microservices';
+import { randomUUID } from 'crypto';
 import { PrescriptionOcrLog, PrescriptionOcrLogSchema } from './schemas/prescription-ocr-log.schema';
 import { ConsultationAudioRecord, ConsultationAudioRecordSchema } from './schemas/consultation-audio-record.schema';
 import { TranslationSession, TranslationSessionSchema } from './schemas/translation-session.schema';
@@ -11,6 +13,8 @@ import { TranslationService } from './translation.service';
 import { S3StorageService } from '../storage/s3-storage.service';
 import { WebsocketModule } from '../websocket/websocket.module';
 
+const aiOrderGroupId = `api-gw-ai-order-group-${process.env.HOSTNAME || randomUUID().slice(0, 8)}`;
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -18,6 +22,23 @@ import { WebsocketModule } from '../websocket/websocket.module';
       { name: ConsultationAudioRecord.name, schema: ConsultationAudioRecordSchema },
       { name: TranslationSession.name, schema: TranslationSessionSchema },
       { name: TranslationMessage.name, schema: TranslationMessageSchema },
+    ]),
+    ClientsModule.register([
+      {
+        name: 'ORDER_SERVICE',
+        transport: Transport.KAFKA,
+        options: {
+          client: {
+            clientId: 'api-gw-ai-order-client',
+            brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
+            connectionTimeout: 10000,
+            retry: { initialRetryTime: 1000, retries: 10 },
+            logLevel: 0,
+          },
+          consumer: { groupId: aiOrderGroupId },
+          producer: { allowAutoTopicCreation: true, maxMessageBytes: 10485760 },
+        },
+      },
     ]),
     WebsocketModule,
   ],
