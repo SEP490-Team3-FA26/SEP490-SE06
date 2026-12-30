@@ -284,6 +284,25 @@ export class MedicineMapper {
     return undefined;
   }
 
+  /**
+   * Trích xuất bản dịch tiếng Anh tóm tắt cho API danh sách / tìm kiếm (nhẹ, bảo vệ trần Kafka 1MB).
+   * Chỉ giữ các trường cần cho thẻ thuốc (`name`, `active_ingredient`, `status`, `reviewedBy`, `reviewedAt`),
+   * loại bỏ 5 trường văn bản dài (`cong_dung`, `cach_dung`, `chong_chi_dinh`, `tac_dung_phu`, `canh_bao`).
+   */
+  public static pickDisplayableTranslationEnSummary(
+    rawTranslationEn: any,
+  ): MedicineEnglishTranslationDto | undefined {
+    const full = MedicineMapper.pickDisplayableTranslationEn(rawTranslationEn);
+    if (!full) return undefined;
+    return {
+      ...(full.name ? { name: full.name } : {}),
+      ...(full.active_ingredient ? { active_ingredient: full.active_ingredient } : {}),
+      status: full.status,
+      ...(full.reviewedBy ? { reviewedBy: full.reviewedBy } : {}),
+      ...(full.reviewedAt ? { reviewedAt: full.reviewedAt } : {}),
+    };
+  }
+
   public static toListItemDto(
     med: any,
     medBatches: any[] = [],
@@ -379,8 +398,8 @@ export class MedicineMapper {
       return aExp - bExp;
     });
 
-    // Chỉ gắn bản dịch tiếng Anh đã APPROVED hoặc bản demo gắn nhãn DEMO-UNREVIEWED
-    const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEn(
+    // Ở API danh sách/tìm kiếm chỉ trả bản tóm tắt nhẹ để tránh vượt trần gói tin Kafka 1MB
+    const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEnSummary(
       med.translation_en || dbMed?.translation_en,
     );
 
