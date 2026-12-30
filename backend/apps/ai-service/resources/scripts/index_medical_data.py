@@ -16,7 +16,7 @@ if PARENT_DIR not in sys.path:
 try:
     from qdrant_helper import get_qdrant_client
 except ImportError:
-    from scripts.qdrant_helper import get_qdrant_client
+    from resources.scripts.qdrant_helper import get_qdrant_client
 
 # Define dummy get_embedding consistent with rag_service for now
 def get_embedding(text: str) -> list[float]:

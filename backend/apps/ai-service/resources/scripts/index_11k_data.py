@@ -18,15 +18,17 @@ if PARENT_DIR not in sys.path:
 try:
     from qdrant_helper import get_qdrant_client
 except ImportError:
-    from scripts.qdrant_helper import get_qdrant_client
+    from resources.scripts.qdrant_helper import get_qdrant_client
 
-load_dotenv()
-
+# Try importing fastembed, otherwise dummy
 try:
     from fastembed import TextEmbedding
-    embedding_model = TextEmbedding(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
-except:
+    embedding_model = TextEmbedding(model_name="intfloat/multilingual-e5-small")
+except Exception as e:
+    print(f"Warning: Could not load embedding model: {e}")
     embedding_model = None
+
+load_dotenv()
 
 def get_embedding(text: str) -> list[float]:
     if not embedding_model:
@@ -48,14 +50,13 @@ def main():
         print(f"Failed to connect to Qdrant: {e}")
         sys.exit(1)
         
-    print("Fetching medicines from Supabase via PostgreSQL...")
+    print("Fetching 11k dataset from Supabase via PostgreSQL...")
     try:
-        # Strip pgbouncer query if present to avoid unsupported options in pg
         conn_str = DATABASE_URL.replace('?pgbouncer=true', '')
         conn = psycopg2.connect(conn_str)
         # Using a named cursor creates a server-side cursor
-        cur = conn.cursor('medicines_index_cursor', cursor_factory=DictCursor)
-        cur.execute("SELECT name, active_ingredient, indications, contraindications, default_dosage, drug_interactions FROM public.medicines")
+        cur = conn.cursor('medicines_11k_cursor', cursor_factory=DictCursor)
+        cur.execute("SELECT name, active_ingredient, indications, contraindications, side_effects, default_dosage, drug_interactions, price, stock_quantity, image_url FROM public.medicines")
     except Exception as e:
         print(f"Database error: {e}")
         sys.exit(1)
@@ -71,7 +72,7 @@ def main():
         vectors_config=VectorParams(size=384, distance=Distance.COSINE)
     )
     
-    print("Indexing into Qdrant in batches...")
+    print("Indexing into Qdrant using FastEmbed (Multilingual) in batches...")
     points = []
     total_indexed = 0
     
@@ -85,9 +86,12 @@ def main():
             active_ingredient = item.get("active_ingredient") or ""
             indications = item.get("indications") or ""
             contraindications = item.get("contraindications") or ""
+            side_effects = item.get("side_effects") or ""
             
-            text = f"{name} ({active_ingredient}). Chỉ định: {indications}. Chống chỉ định: {contraindications}."
+            # English text for embedding
+            text = f"Medicine: {name}. Composition: {active_ingredient}. Uses: {indications}. Side effects: {side_effects}."
             vector = get_embedding(text)
+            
             points.append(PointStruct(
                 id=str(uuid.uuid4()),
                 vector=vector,
@@ -95,9 +99,13 @@ def main():
                     "name": name,
                     "active_ingredient": active_ingredient,
                     "indications": indications,
-                    "default_dosage": item.get("default_dosage") or "",
+                    "default_dosage": item.get("default_dosage") or "As prescribed by physician.",
                     "contraindications": contraindications,
-                    "drug_interactions": item.get("drug_interactions") or ""
+                    "drug_interactions": item.get("drug_interactions") or "",
+                    "side_effects": side_effects,
+                    "price": item.get("price", 50000),
+                    "stock_quantity": item.get("stock_quantity", 100),
+                    "image_url": item.get("image_url", "")
                 }
             ))
             
@@ -116,7 +124,7 @@ def main():
     cur.close()
     conn.close()
     
-    print(f"Successfully indexed {total_indexed} medical records into Qdrant!")
+    print(f"Successfully indexed {total_indexed} medical records into Qdrant using Multilingual embeddings!")
 
 if __name__ == "__main__":
     main()

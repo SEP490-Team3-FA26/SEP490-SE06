@@ -12,7 +12,7 @@ if PARENT_DIR not in sys.path:
 try:
     from qdrant_helper import get_qdrant_client
 except ImportError:
-    from scripts.qdrant_helper import get_qdrant_client
+    from resources.scripts.qdrant_helper import get_qdrant_client
 
 
 def main() -> None:

@@ -245,7 +245,7 @@ def train_pharma_forecast_model(
     learning_rate: float = 0.001,
     hidden_size: int = 64,
     num_layers: int = 2,
-    save_dir: str = "models"
+    save_dir: str = "resources/models"
 ) -> dict:
     """
     Quy trình huấn luyện AI Time-Series Forecaster trên GPU NVIDIA CUDA
