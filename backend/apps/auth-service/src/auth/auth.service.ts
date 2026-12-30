@@ -673,17 +673,28 @@ export class AuthService implements OnApplicationBootstrap {
         throw new ForbiddenException('Không được phép nâng quyền lên admin/director qua sự kiện đồng bộ');
       }
       // Cập nhật thông tin nhân sự (chỉ hash mật khẩu khi có truyền password mới)
+      let shouldRevoke = false;
       if (payload.fullName) user.fullName = payload.fullName;
-      if (payload.role) user.role = payload.role as any;
-      if (payload.branchId !== undefined) user.branchId = payload.branchId;
+      if (payload.role && payload.role !== user.role) {
+        user.role = payload.role as any;
+        shouldRevoke = true;
+      }
+      if (payload.branchId !== undefined && payload.branchId !== user.branchId) {
+        user.branchId = payload.branchId;
+        shouldRevoke = true;
+      }
       if (payload.phone) user.phone = payload.phone;
       if (payload.passwordHash) {
         user.passwordHash = payload.passwordHash;
+        shouldRevoke = true;
       } else if (payload.password) {
         user.passwordHash = await bcrypt.hash(payload.password, 12);
+        shouldRevoke = true;
       }
-      user.isActive = true;
-      user.isApproved = 'approved';
+      // Không tự động mở khóa isActive/isApproved cho tài khoản đã bị ban/khóa
+      if (shouldRevoke) {
+        user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+      }
       await user.save();
     } else {
       // Không cho phép tạo mới tài khoản đặc quyền admin/director qua sự kiện đồng bộ Kafka
@@ -718,6 +729,77 @@ export class AuthService implements OnApplicationBootstrap {
       await user.save();
     }
     return user;
+  }
+
+  // ============================================================
+  // ĐỒNG BỘ TRẠNG THÁI (BAN / DELETE / ĐỔI ROLE / ĐỔI CHI NHÁNH) VÀ THU HỒI PHIÊN
+  // ============================================================
+  async syncEmployeeStatus(payload: {
+    _id?: string;
+    email?: string;
+    isActive?: boolean;
+    deleted?: boolean;
+    role?: string;
+    branchId?: string | null;
+  }): Promise<{ updated: boolean; userId?: string; isActive?: boolean; tokenVersion?: number }> {
+    const email = payload.email ? String(payload.email).toLowerCase().trim() : '';
+    let user: any = null;
+    if (payload._id && Types.ObjectId.isValid(payload._id)) {
+      user = await this.userModel.findById(payload._id);
+    }
+    if (!user && email) {
+      user = await this.userModel.findOne({ email });
+    }
+    if (!user) {
+      return { updated: false };
+    }
+
+    const PROTECTED_ROLES = new Set([UserRole.ADMIN, UserRole.DIRECTOR, 'admin', 'director']);
+    const incomingRole = String(payload.role || '').toLowerCase();
+    const existingRole = String(user.role || '').toLowerCase();
+    if (incomingRole && PROTECTED_ROLES.has(incomingRole) && !PROTECTED_ROLES.has(existingRole)) {
+      throw new ForbiddenException('Không được phép nâng quyền lên admin/director qua sự kiện đồng bộ trạng thái');
+    }
+
+    if (payload.deleted === true) {
+      user.isActive = false;
+      user.isApproved = 'rejected';
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+      await user.save();
+      return {
+        updated: true,
+        userId: user._id.toString(),
+        isActive: false,
+        tokenVersion: user.tokenVersion,
+      };
+    }
+
+    let shouldRevoke = false;
+    if (typeof payload.isActive === 'boolean' && user.isActive !== payload.isActive) {
+      user.isActive = payload.isActive;
+      if (payload.isActive === false) {
+        shouldRevoke = true;
+      }
+    }
+    if (payload.role && payload.role !== user.role) {
+      user.role = payload.role as any;
+      shouldRevoke = true;
+    }
+    if (payload.branchId !== undefined && payload.branchId !== user.branchId) {
+      user.branchId = payload.branchId;
+      shouldRevoke = true;
+    }
+    if (shouldRevoke) {
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    }
+
+    await user.save();
+    return {
+      updated: true,
+      userId: user._id.toString(),
+      isActive: user.isActive,
+      tokenVersion: Number(user.tokenVersion || 0),
+    };
   }
 
   // ============================================================
@@ -840,6 +922,8 @@ export class AuthService implements OnApplicationBootstrap {
     mongoUser.isEmailVerified = true;
     // Vô hiệu hóa toàn bộ thiết bị sinh trắc học theo chuẩn ngân hàng khi đổi mật khẩu
     mongoUser.biometricDevices = [];
+    // Tăng tokenVersion để thu hồi toàn bộ JWT cũ ngay sau khi đặt lại mật khẩu
+    mongoUser.tokenVersion = Number(mongoUser.tokenVersion || 0) + 1;
     await mongoUser.save();
 
     resetToken.isUsed = true;

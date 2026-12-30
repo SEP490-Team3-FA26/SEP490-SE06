@@ -20,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from routers import prescription, forecast, token_usage, translation
 from services.token_usage_service import ensure_token_usage_indexes, set_request_actor
-from scripts.index_from_mongo import main as index_db
+from resources.scripts.index_from_mongo import main as index_db
 from qdrant_client import QdrantClient
 
 app = FastAPI(
@@ -63,13 +63,13 @@ def init_forecast_model_async():
         try:
             import time
             time.sleep(3)
-            models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "models"))
+            models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "resources", "models"))
             pt_file = os.path.join(models_dir, "pharma_forecast_model.pt")
             pth_file = os.path.join(models_dir, "pharma_forecast_model.pth")
             
             if not os.path.exists(pt_file) and not os.path.exists(pth_file):
                 print("[Auto-Train] Chưa tìm thấy checkpoint mô hình AI Forecast. Đang tự động huấn luyện ngầm trên GPU...", flush=True)
-                from scripts.train_forecast_gpu import train_pharma_forecast_model
+                from resources.scripts.train_forecast_gpu import train_pharma_forecast_model
                 train_pharma_forecast_model(epochs=60, batch_size=64)
                 print("[Auto-Train] Đã hoàn tất huấn luyện mô hình AI Forecast khi khởi động!", flush=True)
             else:
@@ -139,7 +139,7 @@ app.include_router(token_usage.router)
 app.include_router(translation.router)
 
 # Đã gỡ public mount /static không xác thực; file upload phục vụ qua router có kiểm tra X-Internal-Token (/static/uploads/{filename})
-static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "static"))
+static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "resources", "static"))
 os.makedirs(static_dir, exist_ok=True)
 
 @app.get("/")

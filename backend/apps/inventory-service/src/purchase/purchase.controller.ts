@@ -78,9 +78,14 @@ export class PurchaseController {
   }
 
   @MessagePattern('inventory.pr.delete')
-  async deletePurchaseRequisition(@Payload() data: { id: string }) {
+  async deletePurchaseRequisition(
+    @Payload() data: { id: string; callerBranchId?: string; callerRole?: string },
+  ) {
     try {
-      return await this.purchaseService.deletePurchaseRequisition(data.id);
+      return await this.purchaseService.deletePurchaseRequisition(data.id, {
+        callerBranchId: data.callerBranchId,
+        callerRole: data.callerRole,
+      });
     } catch (error) {
       if (error instanceof RpcException) throw error;
       throw new RpcException(error.message || 'Lỗi hệ thống khi xóa PR');
@@ -332,6 +337,8 @@ export class PurchaseController {
     @Payload() data: {
       transferId: string;
       receivedBy: string;
+      callerBranchId?: string;
+      callerRole?: string;
       traceId?: string;
       inspectionItems?: { medicineId: string; batchNo: string; actualQuantity: number }[];
       inspectionNote?: string;

@@ -1,7 +1,7 @@
 import { Controller } from '@nestjs/common';
 import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { OrdersServiceService } from './orders-service.service';
-import { CreateOrderDto } from './dto/create-order.dto';
+import { CreateOrderDto } from './orders/create-order.dto';
 
 @Controller()
 export class OrdersServiceController {

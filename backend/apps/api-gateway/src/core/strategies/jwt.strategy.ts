@@ -1,7 +1,9 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 
 /**
  * JWT Strategy - Cấu hình cách đọc và xác minh JWT token
@@ -9,7 +11,10 @@ import { ConfigService } from '@nestjs/config';
  */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    @Optional() @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
+  ) {
     const secret = process.env.JWT_SECRET || config.get<string>('JWT_SECRET');
     if (!secret) {
       throw new Error('Thiếu biến môi trường bắt buộc JWT_SECRET cho JwtStrategy');
@@ -40,11 +45,44 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     phone?: string;
     isBranchPIC?: boolean;
     is2faPending?: boolean;
+    tokenVersion?: number;
+    iat?: number;
   }) {
     // Chặn token tạm 2FA bước 1 dùng để truy cập các endpoint đã xác thực
     if (payload?.is2faPending === true) {
       throw new UnauthorizedException('Token tạm thời 2FA chưa hoàn tất xác thực');
     }
+
+    // Kiểm tra trạng thái khóa tài khoản / thu hồi token qua Redis cache (nếu có)
+    if (this.cacheManager && payload?.sub) {
+      const state = await this.cacheManager.get<{
+        isActive?: boolean;
+        deleted?: boolean;
+        tokenVersion?: number;
+        revokedBefore?: number;
+      }>(`auth:user_state:${payload.sub}`);
+
+      if (state) {
+        if (state.isActive === false || state.deleted === true) {
+          throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa hoặc thu hồi quyền truy cập');
+        }
+        if (
+          typeof state.tokenVersion === 'number' &&
+          typeof payload.tokenVersion === 'number' &&
+          payload.tokenVersion < state.tokenVersion
+        ) {
+          throw new UnauthorizedException('Phiên đăng nhập đã bị thu hồi');
+        }
+        if (
+          typeof state.revokedBefore === 'number' &&
+          typeof payload.iat === 'number' &&
+          payload.iat <= state.revokedBefore
+        ) {
+          throw new UnauthorizedException('Phiên đăng nhập đã hết hiệu lực do thay đổi quyền hạn');
+        }
+      }
+    }
+
     return {
       sub: payload.sub,
       id: payload.sub,
@@ -55,6 +93,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       branchId: payload.branchId || null,
       phone: payload.phone || null,
       isBranchPIC: Boolean(payload.isBranchPIC),
+      tokenVersion: Number(payload.tokenVersion || 0),
     };
   }
 }

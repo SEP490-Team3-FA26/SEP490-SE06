@@ -145,4 +145,101 @@ describe('HrController', () => {
       expect(result).toEqual([]);
     });
   });
+
+  // =========================================================================
+  // KIỂM THỬ CHỐNG GIẢ MẠO ...data (#9) & KHÓA CHI NHÁNH DUYỆT ĐỔI CA (#34)
+  // =========================================================================
+  describe('Cross-branch & identity spoofing protection (#9, #34)', () => {
+    it('[Normal Values] managerRespond chuyển tiếp managerBranchId và managerRole từ JWT', async () => {
+      mockKafkaUserClient.send.mockReturnValue(of({ status: 'approved' }));
+      const req = { user: { sub: 'mgr-1', branchId: 'BR-001', role: 'branch' } };
+      await controller.managerRespond(req, '507f1f77bcf86cd799439011', { response: 'approved' });
+      expect(mockKafkaUserClient.send).toHaveBeenCalledWith('hr.swap.manager_respond', {
+        swapId: '507f1f77bcf86cd799439011',
+        managerId: 'mgr-1',
+        managerBranchId: 'BR-001',
+        managerRole: 'branch',
+        response: 'approved',
+        rejectReason: undefined,
+      });
+    });
+
+    it('[Boundary Values] admin toàn chuỗi được truyền branchId đích khi tạo ca làm việc', async () => {
+      mockKafkaUserClient.send.mockReturnValue(of({ ok: true }));
+      const req = { user: { sub: 'admin-1', branchId: 'CENTRAL_WH', role: 'admin' } };
+      await controller.createShift(req, { name: 'Ca Tối', branchId: 'BR-002' });
+      expect(mockKafkaUserClient.send).toHaveBeenCalledWith(
+        'hr.shift.create',
+        expect.objectContaining({ name: 'Ca Tối', branchId: 'BR-002' }),
+      );
+    });
+
+    it('[Abnormal Values] branch không thể giả mạo branchId/managerId/userId/employeeId qua ...data', async () => {
+      mockKafkaUserClient.send.mockReturnValue(of({ ok: true }));
+      const req = {
+        user: { sub: 'real-u1', email: 'real@abc.vn', branchId: 'BR-001', role: 'branch' },
+      };
+      const validId = '507f1f77bcf86cd799439011';
+
+      await controller.createShift(req, { name: 'Ca', branchId: 'BR-999' });
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.shift.create',
+        expect.objectContaining({ branchId: 'BR-001' }),
+      );
+
+      await controller.updateShift(req, validId, { shiftId: 'spoof', branchId: 'BR-999' });
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.shift.update',
+        expect.objectContaining({ shiftId: validId, branchId: 'BR-001' }),
+      );
+
+      await controller.upsertSchedule(req, { branchId: 'BR-999', managerId: 'spoof-mgr' });
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.schedule.upsert',
+        expect.objectContaining({ branchId: 'BR-001', managerId: 'real-u1' }),
+      );
+
+      await controller.submitCertificate(req, { userId: 'spoof-u', branchId: 'BR-999' });
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.certificate.submit',
+        expect.objectContaining({ userId: 'real-u1', branchId: 'BR-001' }),
+      );
+
+      await controller.updateCertificate(req, validId, { userId: 'spoof-u', certificateId: 'spoof' });
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.certificate.update',
+        expect.objectContaining({ userId: 'real-u1', certificateId: validId }),
+      );
+
+      await controller.attendanceCheckIn(req, {
+        latitude: 10.7,
+        longitude: 106.6,
+        employeeId: 'spoof-u',
+        employeeEmail: 'spoof@x.com',
+        branchId: 'BR-999',
+      } as any);
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.attendance.check_in',
+        expect.objectContaining({
+          employeeId: 'real-u1',
+          employeeEmail: 'real@abc.vn',
+          branchId: 'BR-001',
+        }),
+      );
+
+      await controller.attendanceCheckOut(req, {
+        employeeId: 'spoof-u',
+        employeeEmail: 'spoof@x.com',
+        branchId: 'BR-999',
+      } as any);
+      expect(mockKafkaUserClient.send).toHaveBeenLastCalledWith(
+        'hr.attendance.check_out',
+        expect.objectContaining({
+          employeeId: 'real-u1',
+          employeeEmail: 'real@abc.vn',
+          branchId: 'BR-001',
+        }),
+      );
+    });
+  });
 });

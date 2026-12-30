@@ -34,6 +34,7 @@ taste-skill/
 # Python Virtual Environments & Packages
 **/venv/
 **/.venv/
+**/venv_temp/
 **/__pycache__/
 *.pyc
 *.pyo
@@ -60,7 +61,7 @@ connect_mobile.ps1
 backend/apps/ai-service/training/.venv-train/
 backend/apps/ai-service/training/checkpoints/
 backend/apps/ai-service/training/*_prescription_stage_a/
-backend/apps/ai-service/models/*.pth
+backend/apps/ai-service/resources/models/*.pth
 backend/apps/ai-service/data/raw/
 backend/apps/ai-service/data/labels/
 backend/apps/ai-service/data/synthetic/
@@ -104,6 +105,7 @@ service_account*.json
 
 # Uploaded media and temporary audio records
 backend/public/uploads/
+backend/apps/ai-service/resources/static/uploads/
 public/uploads/
 *.webm
 # Temporary build & artifacts
@@ -142,6 +144,9 @@ backend/docker/mongo/*.key
 # Generated Loadtest User Fixtures
 backend/scripts/loadtest-users.csv
 backend/scripts/loadtest-users.json
+
+# Prometheus scrape token secret (generated on VPS)
+gitops/monitoring/prometheus/metrics_token
 
 # Sao lưu dữ liệu MongoDB cục bộ (tuyệt đối không commit)
 backend/scripts/backups/
