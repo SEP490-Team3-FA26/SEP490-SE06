@@ -369,13 +369,17 @@ export class MedicineService implements OnModuleInit {
       const earliestExpiryStr = MedicineMapper.calculateEarliestExpiry(batches);
 
       const medObj = medicine.toObject();
+      // Chỉ trả về translation_en đã APPROVED hoặc bản demo gắn nhãn DEMO-UNREVIEWED (chặn DRAFT thường/REJECTED)
+      const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEn(medObj.translation_en);
+      delete medObj.translation_en;
       const result = {
         ...medObj,
         id: medObj._id.toString(),
         stock: totalStock,
         expiry: earliestExpiryStr,
         status: totalStock > 0 ? 'In Stock' : 'Out of Stock',
-        minStock: medicine.safetyStock ?? medicine.reorderPoint ?? 0
+        minStock: medicine.safetyStock ?? medicine.reorderPoint ?? 0,
+        ...(approvedTranslationEn ? { translation_en: approvedTranslationEn } : {}),
       };
       this.logger.debug(`[getMedicineById] Returning medicine: "${result.name}" (ID: ${result.id}, Stock: ${result.stock}, Status: ${result.status})`);
       return result;

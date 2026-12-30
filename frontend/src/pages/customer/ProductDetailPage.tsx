@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
+import { translateCategory, translateUnit } from '../../i18n/medicineLocalization';
 import {
   Loader2,
   ChevronRight,
@@ -19,7 +20,8 @@ import { ProductDetailView } from '../../components/customer/ProductDetailView';
 import { MedicineCard } from '../../components/MedicineCard';
 
 export const ProductDetailPage: React.FC = () => {
-  const { t } = useTranslation('product');
+  const { t, i18n } = useTranslation('product');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
@@ -100,7 +102,7 @@ export const ProductDetailPage: React.FC = () => {
     try {
       await cartService.addProduct(med, quantity);
       setAddedItems((prev) => ({ ...prev, [medId]: true }));
-      showToast(t('detail.addedToast', { qty: quantity, unit: unit || med.unit || t('detail.defaultUnit') }), 'success');
+      showToast(t('detail.addedToast', { qty: quantity, unit: (unit || med.unit) ? translateUnit(unit || med.unit, currentLng) : t('detail.defaultUnit') }), 'success');
       setTimeout(() => {
         setAddedItems((prev) => ({ ...prev, [medId]: false }));
       }, 2000);
@@ -197,7 +199,7 @@ export const ProductDetailPage: React.FC = () => {
               to={`/customer/shop?category=${encodeURIComponent(medicine.category)}`}
               className="text-[#0057cd] hover:underline"
             >
-              {medicine.category}
+              {translateCategory(medicine.category, currentLng)}
             </Link>
             <ChevronRight size={13} className="text-slate-300 shrink-0" />
           </>
@@ -235,7 +237,7 @@ export const ProductDetailPage: React.FC = () => {
                   {t('detail.relatedTitle')}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium">
-                  {t('detail.relatedSubtitle', { category: medicine.category })}
+                  {t('detail.relatedSubtitle', { category: translateCategory(medicine.category, currentLng) })}
                 </p>
               </div>
             </div>

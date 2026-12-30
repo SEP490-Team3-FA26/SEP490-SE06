@@ -1,5 +1,6 @@
 import api from '../core/api';
 import { API_ENDPOINTS } from '../../constants/apiEndpoints';
+import type { MedicineEnglishTranslation } from '../../i18n/medicineLocalization';
 
 export interface MedicineQueryParams {
   page?: number | string;
@@ -64,6 +65,8 @@ export interface Medicine {
   national_sync_status?: 'SYNCED' | 'UNSYNCED' | 'NOT_REQUIRED' | string;
   national_synced_at?: string;
   registration_number?: string;
+  /** Bản dịch tiếng Anh tùy chọn (chỉ hiển thị trên giao diện EN khi status === 'APPROVED') */
+  translation_en?: MedicineEnglishTranslation;
 }
 
 // Bộ nhớ đệm ngắn hạn (TTL 2 phút) + gộp request đang chạy cho danh mục dropdown thuốc

@@ -142,3 +142,7 @@ backend/docker/mongo/*.key
 # Generated Loadtest User Fixtures
 backend/scripts/loadtest-users.csv
 backend/scripts/loadtest-users.json
+
+# Sao lưu dữ liệu MongoDB cục bộ (tuyệt đối không commit)
+backend/scripts/backups/
+*.ejson
