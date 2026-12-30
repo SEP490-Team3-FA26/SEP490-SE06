@@ -2046,10 +2046,39 @@ export class OrdersServiceService implements OnModuleInit {
     };
   }
 
-  async resolveDiscrepancy(payload: { id: string; resolutionNotes: string; resolvedBy: string }) {
+  async resolveDiscrepancy(payload: {
+    id: string;
+    resolutionNotes: string;
+    resolvedBy: string;
+    branchId?: string;
+    role?: string;
+  }) {
     const rec = await this.reconciliationModel.findById(payload.id);
     if (!rec) {
-      throw new RpcException('Không tìm thấy bản ghi đối soát cần xử lý');
+      throw new RpcException({ statusCode: 404, message: 'Không tìm thấy bản ghi đối soát cần xử lý' });
+    }
+
+    // Khóa phạm vi chi nhánh cho vai trò không phải toàn chuỗi
+    const isGlobalRole = ['admin', 'director', 'head_branch'].includes(
+      String(payload.role || '').toLowerCase(),
+    );
+    if (
+      !isGlobalRole &&
+      payload.role &&
+      (!payload.branchId || String(rec.branchId || '') !== String(payload.branchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Bạn không có quyền xử lý biên bản đối soát của chi nhánh khác.',
+      });
+    }
+
+    // Chặn người tạo/ghi đè chênh lệch tự đóng biên bản đối soát của chính mình
+    if (rec.cashierId && payload.resolvedBy && String(rec.cashierId) === String(payload.resolvedBy)) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Không được phép tự đóng biên bản sai lệch đối soát do chính mình tạo.',
+      });
     }
 
     rec.status = 'MANUALLY_RESOLVED';

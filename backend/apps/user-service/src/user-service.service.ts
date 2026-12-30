@@ -1708,14 +1708,31 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
 
   async listEmployees(query: any) {
     this.logger.log('Admin listing employees');
-    // Mặc định bỏ qua role 'user' (khách hàng)
+    const ALLOWED_EMPLOYEE_ROLES = [
+      'admin',
+      'director',
+      'head_branch',
+      'warehouse',
+      'branch',
+      'pharmacist',
+      'moh_inspector',
+    ];
+    const reqRole = String(query?.requesterRole || '').toLowerCase();
+    const isBranchScoped = ['branch', 'pharmacist'].includes(reqRole);
+
+    // Mặc định chỉ trả tài khoản nhân sự, tuyệt đối không trả role 'user' (khách hàng)
     const filter: any = { role: { $ne: 'user' } };
     if (query?.role) {
-      filter.role = query.role;
+      const requestedRole = String(query.role).toLowerCase().trim();
+      if (!ALLOWED_EMPLOYEE_ROLES.includes(requestedRole)) {
+        return { error: true, message: 'Vai trò nhân viên không hợp lệ', statusCode: 400 };
+      }
+      filter.role = requestedRole;
     }
-    
-    if (query?.unassigned === 'true' || query?.unassigned === true) {
-      filter.branchId = { $in: [null, ""] };
+
+    // Dược sĩ / quản lý chi nhánh luôn bị khóa trong chi nhánh, không cho bỏ qua bằng unassigned=true
+    if (!isBranchScoped && (query?.unassigned === 'true' || query?.unassigned === true)) {
+      filter.branchId = { $in: [null, ''] };
     } else if (query?.branchId) {
       const branchConditions: any[] = [{ branchId: query.branchId }, { branchId: String(query.branchId) }];
       if (Types.ObjectId.isValid(query.branchId)) {
@@ -1724,7 +1741,25 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       filter.$or = branchConditions;
     }
 
-    const employees = await this.userModel.find(filter).select('-passwordHash').sort({ createdAt: -1 }).exec();
+    // Giới hạn phân trang nhằm tránh tràn gói tin Kafka 1MB
+    const safePage = Math.max(1, Number(query?.page) || 1);
+    const safeLimit = Math.min(Math.max(1, Number(query?.limit) || 20), 100);
+    const skip = (safePage - 1) * safeLimit;
+
+    // Ẩn các trường nhạy cảm bổ sung khi người gọi là dược sĩ
+    const projection =
+      reqRole === 'pharmacist'
+        ? '-passwordHash -salary -baseSalary -bankAccount -bankName -taxCode -idCardNumber -medicalNotes'
+        : '-passwordHash';
+
+    const employees = await this.userModel
+      .find(filter)
+      .select(projection)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeLimit)
+      .lean()
+      .exec();
     return employees;
   }
 
@@ -1884,6 +1919,21 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
     }
 
+    // Đồng bộ trạng thái khóa/mở khóa sang Auth Service để thu hồi JWT
+    if (this.authClient && typeof this.authClient.emit === 'function') {
+      try {
+        this.authClient.emit('auth.employee.status_sync', {
+          _id: updatedEmployee._id ? updatedEmployee._id.toString() : id,
+          email: updatedEmployee.email,
+          isActive: updatedEmployee.isActive,
+          role: updatedEmployee.role,
+          branchId: updatedEmployee.branchId,
+        });
+      } catch (err: any) {
+        this.logger.warn(`Lỗi đồng bộ trạng thái khóa nhân sự sang Auth Service: ${err.message}`);
+      }
+    }
+
     const result = updatedEmployee.toObject();
     delete result.passwordHash;
     return result;
@@ -1912,6 +1962,21 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     }
 
     await this.userModel.findByIdAndDelete(id).exec();
+
+    // Đồng bộ sự kiện xóa nhân sự sang Auth Service để khóa và thu hồi toàn bộ JWT
+    if (this.authClient && typeof this.authClient.emit === 'function') {
+      try {
+        this.authClient.emit('auth.employee.status_sync', {
+          _id: employee._id ? employee._id.toString() : id,
+          email: employee.email,
+          isActive: false,
+          deleted: true,
+        });
+      } catch (err: any) {
+        this.logger.warn(`Lỗi đồng bộ xóa nhân sự sang Auth Service: ${err.message}`);
+      }
+    }
+
     return { success: true, message: 'Xóa nhân viên thành công' };
   }
 

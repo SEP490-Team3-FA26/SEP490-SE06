@@ -506,8 +506,25 @@ export class UserServiceController {
   }
 
   @MessagePattern('hr.swap.manager_respond')
-  handleManagerRespond(@Payload() data: { swapId: string; managerId: string; response: any; rejectReason?: string }) {
-    return this.hrService.managerRespond(data.swapId, data.managerId, data.response, data.rejectReason);
+  handleManagerRespond(
+    @Payload()
+    data: {
+      swapId: string;
+      managerId: string;
+      managerBranchId?: string;
+      managerRole?: string;
+      response: any;
+      rejectReason?: string;
+    },
+  ) {
+    return this.hrService.managerRespond(
+      data.swapId,
+      data.managerId,
+      data.response,
+      data.rejectReason,
+      data.managerBranchId,
+      data.managerRole,
+    );
   }
 
   // --- HR: NOTIFICATION ---

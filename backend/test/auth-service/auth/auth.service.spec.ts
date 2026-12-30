@@ -428,7 +428,9 @@ describe('AuthService', () => {
       };
       const mockSavedToken = {
         ...mockToken,
+        token: require('crypto').createHash('sha256').update('123456').digest('hex'),
         isUsed: false,
+        attempts: 0,
         save: jest.fn().mockResolvedValue(true),
       };
 

@@ -167,12 +167,49 @@ describe('HrService', () => {
       exec: jest.fn().mockResolvedValue(true)
     });
 
-    await service.managerRespond('swap-1', 'manager-1', 'approved');
+    await service.managerRespond('swap-1', 'manager-1', 'approved', undefined, 'BR-001', 'branch');
 
     expect(mockSwap.status).toBe('approved');
     expect(mockSwap.save).toHaveBeenCalled();
     expect(scheduleModel.updateMany).toHaveBeenCalledTimes(2);
     expect(notificationModel.create).toHaveBeenCalled();
+  });
+
+  // Kiểm thử khóa chi nhánh khi quản lý duyệt đổi ca (#34)
+  it('[Normal Values] managerRespond cho phép vai trò admin toàn chuỗi duyệt yêu cầu đổi ca', async () => {
+    const mockSwap = {
+      _id: 'swap-admin',
+      branchId: 'BR-002',
+      requesterId: 'user-1',
+      targetId: 'user-2',
+      status: 'pending_manager',
+      save: jest.fn().mockResolvedValue(true),
+    };
+    (swapModel.findById as jest.Mock).mockReturnValue({
+      exec: jest.fn().mockResolvedValue(mockSwap),
+    });
+    await service.managerRespond('swap-admin', 'admin-1', 'rejected', 'Không phù hợp', 'CENTRAL_WH', 'admin');
+    expect(mockSwap.status).toBe('rejected');
+  });
+
+  it('[Boundary Values] managerRespond từ chối 403 khi quản lý chi nhánh thiếu branchId', async () => {
+    const mockSwap = { _id: 'swap-b1', branchId: 'BR-001', status: 'pending_manager' };
+    (swapModel.findById as jest.Mock).mockReturnValue({
+      exec: jest.fn().mockResolvedValue(mockSwap),
+    });
+    await expect(
+      service.managerRespond('swap-b1', 'mgr-no-br', 'approved', undefined, undefined, 'branch'),
+    ).rejects.toMatchObject({ error: { statusCode: 403 } });
+  });
+
+  it('[Abnormal Values] managerRespond từ chối 403 khi quản lý chi nhánh BR-002 duyệt đổi ca của BR-001', async () => {
+    const mockSwap = { _id: 'swap-x', branchId: 'BR-001', status: 'pending_manager' };
+    (swapModel.findById as jest.Mock).mockReturnValue({
+      exec: jest.fn().mockResolvedValue(mockSwap),
+    });
+    await expect(
+      service.managerRespond('swap-x', 'mgr-br2', 'approved', undefined, 'BR-002', 'branch'),
+    ).rejects.toMatchObject({ error: { statusCode: 403 } });
   });
 
   // --- LEAVE MANAGEMENT TESTS (T-01, T-02, T-04, T-05, T-07, T-INV-01) ---

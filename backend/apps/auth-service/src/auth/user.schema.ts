@@ -85,6 +85,10 @@ export class User extends Document {
   @Prop({ default: true })
   isActive: boolean;
 
+  /** Phiên bản token JWT hiện tại; tăng lên để thu hồi toàn bộ phiên cũ khi khóa/đổi mật khẩu/đổi quyền */
+  @Prop({ default: 0 })
+  tokenVersion?: number;
+
   /** Số lần đăng nhập sai mật khẩu liên tiếp hiện tại */
   @Prop({ default: 0 })
   failedLoginAttempts?: number;

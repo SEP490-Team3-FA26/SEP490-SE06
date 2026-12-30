@@ -741,8 +741,24 @@ export class PurchaseService {
     const pr = await this.prModel.findById(id).exec();
     if (!pr)
       throw new RpcException({
+        statusCode: 404,
         message: `Không tìm thấy phiếu yêu cầu PR: ${id}`,
       });
+
+    // Kiểm tra quyền chi nhánh đối với yêu cầu mua hàng (chặn sửa chéo chi nhánh)
+    const isGlobalRole = ["admin", "director", "head_branch", "warehouse"].includes(
+      String(data?.callerRole || "").toLowerCase(),
+    );
+    if (
+      !isGlobalRole &&
+      (data?.callerRole || data?.callerBranchId) &&
+      (!data?.callerBranchId || String(pr.branchId || "") !== String(data.callerBranchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: "Bạn không có quyền chỉnh sửa yêu cầu mua hàng của chi nhánh khác.",
+      });
+    }
 
     const allowedStatuses = ["DRAFT", "SUBMITTED", "URGENT_PENDING"];
     if (!allowedStatuses.includes(pr.status)) {
@@ -816,13 +832,32 @@ export class PurchaseService {
     };
   }
 
-  async deletePurchaseRequisition(id: string) {
+  async deletePurchaseRequisition(
+    id: string,
+    caller?: { callerBranchId?: string; callerRole?: string },
+  ) {
     this.logger.log(`Deleting Purchase Requisition: ${id}`);
     const pr = await this.prModel.findById(id).exec();
     if (!pr)
       throw new RpcException({
+        statusCode: 404,
         message: `Không tìm thấy phiếu yêu cầu PR: ${id}`,
       });
+
+    // Kiểm tra quyền chi nhánh đối với yêu cầu mua hàng (chặn xóa chéo chi nhánh)
+    const isGlobalRole = ["admin", "director", "head_branch", "warehouse"].includes(
+      String(caller?.callerRole || "").toLowerCase(),
+    );
+    if (
+      !isGlobalRole &&
+      (caller?.callerRole || caller?.callerBranchId) &&
+      (!caller?.callerBranchId || String(pr.branchId || "") !== String(caller.callerBranchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: "Bạn không có quyền xóa yêu cầu mua hàng của chi nhánh khác.",
+      });
+    }
 
     const allowedStatuses = ["DRAFT", "SUBMITTED", "URGENT_PENDING"];
     if (!allowedStatuses.includes(pr.status)) {
@@ -2503,6 +2538,8 @@ export class PurchaseService {
   async confirmStockTransferReceipt(data: {
     transferId: string;
     receivedBy: string;
+    callerBranchId?: string;
+    callerRole?: string;
     traceId?: string;
     inspectionItems?: {
       medicineId: string;
@@ -2530,6 +2567,22 @@ export class PurchaseService {
         throw new RpcException({
           message: `Không tìm thấy phiếu chuyển kho: ${data.transferId}`,
           statusCode: 404,
+        });
+      }
+
+      // Chặn chi nhánh khác xác nhận nhận hàng chuyển kho không thuộc chi nhánh đích
+      const isGlobalRole = ["admin", "director", "head_branch", "warehouse"].includes(
+        String(data.callerRole || "").toLowerCase(),
+      );
+      if (
+        !isGlobalRole &&
+        (data.callerRole || data.callerBranchId) &&
+        (!data.callerBranchId ||
+          String(transfer.toBranchId || "") !== String(data.callerBranchId))
+      ) {
+        throw new RpcException({
+          statusCode: 403,
+          message: "Bạn không có quyền xác nhận nhận hàng chuyển kho của chi nhánh khác.",
         });
       }
 

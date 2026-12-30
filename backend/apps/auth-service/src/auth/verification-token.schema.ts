@@ -21,6 +21,10 @@ export class VerificationToken extends Document {
   @Prop({ default: false })
   isUsed: boolean;
 
+  /** Số lần nhập sai OTP liên tiếp để chặn tấn công dò mã (Brute Force) */
+  @Prop({ default: 0 })
+  attempts: number;
+
   @Prop({ type: String, required: true })
   userId: string;
 }

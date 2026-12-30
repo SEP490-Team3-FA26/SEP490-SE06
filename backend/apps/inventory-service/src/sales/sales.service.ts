@@ -121,11 +121,23 @@ export class SalesService implements OnModuleInit {
     };
   }
 
+  // Kiểm tra vai trò toàn chuỗi được phép truy cập chéo chi nhánh
+  private isGlobalSalesRole(role?: string): boolean {
+    return ['admin', 'director', 'head_branch', 'warehouse'].includes(
+      String(role || '').toLowerCase(),
+    );
+  }
+
   async listPrescriptions(query: any = {}) {
     try {
       this.logger.log('Listing prescriptions with limit from database');
       const limit = Math.min(Math.max(1, Number(query?.limit) || 20), 100);
-      const prescriptions = await this.prescriptionModel.find().sort({ createdAt: -1 }).limit(limit).lean().exec();
+      const filter: any = {};
+      // Áp dụng bộ lọc branchId khi truy vấn không phải vai trò toàn chuỗi
+      if (query?.branchId && !this.isGlobalSalesRole(query?.role)) {
+        filter.branchId = String(query.branchId);
+      }
+      const prescriptions = await this.prescriptionModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean().exec();
       return (prescriptions || []).map(p => ({
         id: p._id.toString(),
         prescriptionCode: p.prescriptionCode,
@@ -748,8 +760,12 @@ export class SalesService implements OnModuleInit {
     return { success: true, message: 'Sales order reverted successfully' };
   }
 
-  async listSalesOrders(search?: string, type?: string) {
+  async listSalesOrders(search?: string, type?: string, branchId?: string, role?: string) {
     const filter: any = {};
+    // Khóa phạm vi hóa đơn theo chi nhánh cho người dùng không thuộc vai trò toàn chuỗi
+    if (branchId && !this.isGlobalSalesRole(role)) {
+      filter.branchId = branchId;
+    }
     if (search) {
       if (search.match(/^[0-9a-fA-F]{24}$/)) {
         filter._id = search;
@@ -780,7 +796,18 @@ export class SalesService implements OnModuleInit {
     this.logger.log(`Processing return for Sales Order: ${salesOrderId}`);
     const salesOrder = await this.saleModel.findById(salesOrderId).exec();
     if (!salesOrder) {
-      throw new RpcException({ message: `Không tìm thấy hóa đơn có ID: ${salesOrderId}` });
+      throw new RpcException({ statusCode: 404, message: `Không tìm thấy hóa đơn có ID: ${salesOrderId}` });
+    }
+    // Chặn trả hàng chéo chi nhánh đối với tài khoản tuyến cơ sở
+    if (
+      !this.isGlobalSalesRole(data?.role) &&
+      (data?.branchId || data?.role) &&
+      (!data?.branchId || String(salesOrder.branchId || '') !== String(data.branchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Bạn không có quyền xử lý trả hàng cho hóa đơn của chi nhánh khác.',
+      });
     }
 
     const returnLogItems = [];
@@ -891,7 +918,18 @@ export class SalesService implements OnModuleInit {
     this.logger.log(`Processing exchange for Sales Order: ${salesOrderId}`);
     const salesOrder = await this.saleModel.findById(salesOrderId).exec();
     if (!salesOrder) {
-      throw new RpcException({ message: `Không tìm thấy hóa đơn có ID: ${salesOrderId}` });
+      throw new RpcException({ statusCode: 404, message: `Không tìm thấy hóa đơn có ID: ${salesOrderId}` });
+    }
+    // Chặn đổi hàng chéo chi nhánh đối với tài khoản tuyến cơ sở
+    if (
+      !this.isGlobalSalesRole(data?.role) &&
+      (data?.branchId || data?.role) &&
+      (!data?.branchId || String(salesOrder.branchId || '') !== String(data.branchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Bạn không có quyền xử lý đổi hàng cho hóa đơn của chi nhánh khác.',
+      });
     }
 
     const today = new Date();
