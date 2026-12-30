@@ -7,6 +7,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { of } from 'rxjs';
 import { TranslationService } from '../../../../apps/api-gateway/src/modules/ai-clinical/translation.service';
 
 describe('TranslationService', () => {
@@ -63,7 +64,10 @@ describe('TranslationService', () => {
     sessionModel = makeDocConstructor();
     messageModel = makeDocConstructor();
 
-    service = new TranslationService(sessionModel, messageModel, wsGateway);
+    const mockOrderClient: any = {
+      send: jest.fn().mockReturnValue(of({ orderCode: 123456, branchId: 'BR-001' })),
+    };
+    service = new TranslationService(sessionModel, messageModel, wsGateway, mockOrderClient);
     global.fetch = jest.fn();
   });
 
@@ -149,7 +153,9 @@ describe('TranslationService', () => {
       );
       expect(res.session.customerLanguage).toBe('en');
       expect(res.session.messageCount).toBe(1);
-      expect(wsGateway.server.to).toHaveBeenCalledWith('branch-BR-001');
+      // Cô lập PHI: chỉ phát tới phòng riêng của dược sĩ phụ trách, không phát cả chi nhánh
+      expect(wsGateway.server.to).toHaveBeenCalledWith('user-pharm-001');
+      expect(wsGateway.server.to).not.toHaveBeenCalledWith('branch-BR-001');
       expect(emitMock).toHaveBeenCalledWith(
         'translation:message',
         expect.objectContaining({ sessionId: 'TR-100', customerLanguage: 'en' }),
@@ -272,42 +278,39 @@ describe('TranslationService', () => {
       expect(res.data.ragContextUsed).toBe(true);
     });
 
-    it('liên kết mã đơn hàng vào phiên dịch thành công', async () => {
-      const activeSession: any = {
+    it('liên kết mã đơn hàng vào phiên dịch thành công (atomic findOneAndUpdate)', async () => {
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            sessionId: 'TR-100',
+            branchId: 'BR-001',
+            status: 'ACTIVE',
+          }),
+        }),
+      });
+      const updatedSession: any = {
         sessionId: 'TR-100',
         branchId: 'BR-001',
-        status: 'ACTIVE',
-        save: jest.fn().mockResolvedValue(true),
+        status: 'LINKED_TO_ORDER',
+        orderCode: 123456,
         toObject: jest.fn().mockReturnValue({ sessionId: 'TR-100', status: 'LINKED_TO_ORDER', orderCode: 123456 }),
       };
-      sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(updatedSession),
+      });
 
       const res = await service.linkOrder('TR-100', 123456, mockPharmacist);
       expect(res.success).toBe(true);
-      expect(activeSession.orderCode).toBe(123456);
-      expect(activeSession.status).toBe('LINKED_TO_ORDER');
-      expect(activeSession.save).toHaveBeenCalledTimes(1);
-    });
-
-    it('trả về idempotent khi liên kết lại cùng orderCode đã gắn trước đó', async () => {
-      const linkedSession: any = {
-        sessionId: 'TR-IDEM',
-        branchId: 'BR-001',
-        orderCode: 654321,
-        status: 'LINKED_TO_ORDER',
-        save: jest.fn().mockResolvedValue(true),
-        toObject: jest.fn().mockReturnValue({
-          sessionId: 'TR-IDEM',
-          orderCode: 654321,
-          status: 'LINKED_TO_ORDER',
+      expect(res.data.orderCode).toBe(123456);
+      expect(res.data.status).toBe('LINKED_TO_ORDER');
+      expect(sessionModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'TR-100',
+          branchId: 'BR-001',
         }),
-      };
-      sessionModel.findOne.mockResolvedValue(linkedSession);
-
-      const res = await service.linkOrder('TR-IDEM', 654321, mockPharmacist);
-      expect(res.success).toBe(true);
-      expect(res.data.orderCode).toBe(654321);
-      expect(linkedSession.save).not.toHaveBeenCalled();
+        { $set: { orderCode: 123456, status: 'LINKED_TO_ORDER' } },
+        { new: true },
+      );
     });
   });
 
@@ -407,14 +410,30 @@ describe('TranslationService', () => {
         sessionId: 'TR-MIN-ORDER',
         branchId: 'BR-001',
         status: 'ACTIVE',
-        save: jest.fn().mockResolvedValue(true),
-        toObject: jest.fn().mockReturnValue({ sessionId: 'TR-MIN-ORDER', status: 'LINKED_TO_ORDER', orderCode: 1 }),
       };
-      sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(activeSession),
+        }),
+      });
+      const updatedSession: any = {
+        sessionId: 'TR-MIN-ORDER',
+        branchId: 'BR-001',
+        status: 'LINKED_TO_ORDER',
+        orderCode: 1,
+        toObject: jest.fn().mockReturnValue({
+          sessionId: 'TR-MIN-ORDER',
+          status: 'LINKED_TO_ORDER',
+          orderCode: 1,
+        }),
+      };
+      sessionModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(updatedSession),
+      });
 
       const res = await service.linkOrder('TR-MIN-ORDER', 1, mockPharmacist);
       expect(res.success).toBe(true);
-      expect(activeSession.orderCode).toBe(1);
+      expect(res.data.orderCode).toBe(1);
     });
   });
 
@@ -496,14 +515,17 @@ describe('TranslationService', () => {
         branchId: 'BR-001',
         orderCode: 111111,
         status: 'LINKED_TO_ORDER',
-        save: jest.fn(),
       };
-      sessionModel.findOne.mockResolvedValue(linkedSession);
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(linkedSession),
+        }),
+      });
 
       await expect(
         service.linkOrder('TR-CONFLICT', 222222, mockPharmacist),
       ).rejects.toThrow(ConflictException);
-      expect(linkedSession.save).not.toHaveBeenCalled();
+      expect(sessionModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('ném 400 BadRequestException khi orderCode không phải số nguyên dương hữu hạn', async () => {

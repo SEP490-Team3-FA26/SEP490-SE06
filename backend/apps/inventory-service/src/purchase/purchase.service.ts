@@ -3839,12 +3839,12 @@ export class PurchaseService {
       const dateStr = this.getVietnamDateString();
       const rfqCode = await this.generateRfqCode(dateStr);
 
-      // Tự động sinh One-time Token định danh bí mật riêng cho từng Sales / NCC
+      // Luôn tự sinh One-time Token 32 bytes CSPRNG phía server (bỏ s.token từ client)
       const targetSuppliers = (payload.targetSuppliers || []).map((s: any) => ({
         ...s,
-        token: s.token || crypto.randomBytes(16).toString('hex'),
+        token: crypto.randomBytes(32).toString('hex'),
         linkExpiresAt: s.linkExpiresAt || payload.deadline || new Date(Date.now() + 7 * 86400000),
-        status: s.status || 'INVITED',
+        status: 'INVITED',
         sentAt: new Date(),
       }));
 
@@ -3938,7 +3938,7 @@ export class PurchaseService {
       if (Array.isArray(rfq.targetSuppliers)) {
         rfq.targetSuppliers.forEach((s) => {
           if (!s.token) {
-            s.token = crypto.randomBytes(16).toString('hex');
+            s.token = crypto.randomBytes(32).toString('hex');
           }
           s.linkExpiresAt = rfq.deadline || new Date(Date.now() + 7 * 86400000);
           s.status = s.status === 'SUBMITTED' ? 'SUBMITTED' : 'INVITED';
@@ -3970,7 +3970,19 @@ export class PurchaseService {
       if (!targetSupplier) {
         throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp tương ứng với mã truy cập.', statusCode: 404 });
       }
-      const isExpired = new Date() > new Date(rfq.deadline);
+      const effectiveExpiry = targetSupplier.linkExpiresAt || rfq.deadline;
+      const isExpired = effectiveExpiry ? new Date() > new Date(effectiveExpiry) : false;
+      // Ẩn giá mục tiêu/giá kê khai nội bộ khi trả dữ liệu cho cổng báo giá công khai
+      const publicItems = (rfq.items || []).map((it: any) => ({
+        medicineId: it.medicineId,
+        medicineName: it.medicineName,
+        sku: it.sku,
+        unit: it.unit,
+        quantityRequested: it.quantityRequested,
+        nationalDrugCode: it.nationalDrugCode,
+        gppCompliant: it.gppCompliant,
+        notes: it.notes,
+      }));
       return {
         _id: rfq._id,
         rfqCode: rfq.rfqCode,
@@ -3979,19 +3991,18 @@ export class PurchaseService {
         isExpired,
         minShelfLifeMonths: rfq.minShelfLifeMonths || 18,
         requiredPaymentTermDays: rfq.requiredPaymentTermDays || 30,
-        notes: rfq.notes,
-        items: rfq.items,
+        notes: isExpired ? undefined : rfq.notes,
+        // Ẩn danh sách mặt hàng và báo giá cũ khi liên kết đã hết hạn
+        items: isExpired ? [] : publicItems,
         supplier: {
           supplierId: targetSupplier.supplierId,
           supplierName: targetSupplier.supplierName,
-          email: targetSupplier.email,
-          phone: targetSupplier.phone,
-          salesRepName: targetSupplier.salesRepName,
-          salesRepPhone: targetSupplier.salesRepPhone,
           status: targetSupplier.status,
         },
         hasSubmitted: targetSupplier.status === 'SUBMITTED',
-        existingQuotation: rfq.quotations?.find((q) => q.supplierId === targetSupplier.supplierId),
+        existingQuotation: isExpired
+          ? null
+          : rfq.quotations?.find((q) => q.supplierId === targetSupplier.supplierId),
       };
     } catch (error) {
       if (error instanceof RpcException) throw error;
@@ -4012,16 +4023,66 @@ export class PurchaseService {
       if (!targetSupplier) {
         throw new RpcException({ message: 'Không tìm thấy thông tin Nhà cung cấp.', statusCode: 404 });
       }
+      const effectiveExpiry = targetSupplier.linkExpiresAt || rfq.deadline;
+      if (effectiveExpiry && new Date() > new Date(effectiveExpiry)) {
+        throw new RpcException({ message: 'Thời hạn nhận báo giá của RFQ này đã kết thúc.', statusCode: 400 });
+      }
       if (targetSupplier.status === 'SUBMITTED') {
         throw new RpcException({ message: 'Link báo giá đã được sử dụng trước đó.', statusCode: 409 });
       }
 
-      return await this.submitSupplierQuotation(rfq._id.toString(), {
-        ...quotationDto,
-        supplierId: targetSupplier.supplierId,
-        supplierName: targetSupplier.supplierName,
-        submittedViaToken: true,
-      });
+      // Chiếm slot nộp báo giá nguyên tử kèm điều kiện hạn dùng deadline/linkExpiresAt > now
+      const claimNow = new Date();
+      if (typeof this.rfqModel.findOneAndUpdate === 'function') {
+        const claimed = await this.rfqModel
+          .findOneAndUpdate(
+            {
+              _id: rfq._id,
+              deadline: { $gt: claimNow },
+              targetSuppliers: {
+                $elemMatch: {
+                  token,
+                  status: { $ne: 'SUBMITTED' },
+                  $or: [
+                    { linkExpiresAt: { $exists: false } },
+                    { linkExpiresAt: null },
+                    { linkExpiresAt: { $gt: claimNow } },
+                  ],
+                },
+              },
+            },
+            { $set: { 'targetSuppliers.$.status': 'SUBMITTED' } },
+            { new: true },
+          )
+          .exec();
+        if (!claimed) {
+          throw new RpcException({
+            message: 'Link báo giá đã được sử dụng hoặc đã hết hạn.',
+            statusCode: 409,
+          });
+        }
+      }
+
+      try {
+        return await this.submitSupplierQuotation(rfq._id.toString(), {
+          ...quotationDto,
+          supplierId: targetSupplier.supplierId,
+          supplierName: targetSupplier.supplierName,
+          submittedViaToken: true,
+        });
+      } catch (submitErr) {
+        // Hoàn trả trạng thái INVITED nếu ghi báo giá lỗi
+        if (typeof this.rfqModel.updateOne === 'function') {
+          await this.rfqModel
+            .updateOne(
+              { _id: rfq._id, 'targetSuppliers.token': token },
+              { $set: { 'targetSuppliers.$.status': 'INVITED' } },
+            )
+            .exec()
+            .catch(() => undefined);
+        }
+        throw submitErr;
+      }
     } catch (error) {
       if (error instanceof RpcException) throw error;
       throw new RpcException({ message: error.message || 'Lỗi khi gửi báo giá', statusCode: 500 });
@@ -4045,7 +4106,7 @@ export class PurchaseService {
       // Kiểm tra tuân thủ HSD (FEFO), đối chiếu MOQ, tính Đơn giá theo bậc số lượng và Chốt chặn Giá trần kê khai BYT (NĐ 54/2017)
       let computedTotalAmount = 0;
       const formattedItems = (quotationDto.items || []).map((item: any) => {
-        const offeredShelfLife = Number(item.committedShelfLifeMonths || item.offeredShelfLifeMonths || 24);
+        const offeredShelfLife = Number(item.committedShelfLifeMonths ?? item.offeredShelfLifeMonths ?? 24);
         const isCompliantShelfLife = offeredShelfLife >= minShelfLife;
 
         // Đối chiếu giá kê khai, SĐK và số lượng đặt yêu cầu từ mặt hàng trong RFQ
@@ -4152,6 +4213,29 @@ export class PurchaseService {
       const quotation = rfq.quotations.find((q) => q.quotationId === awardDto.quotationId);
       if (!quotation) {
         throw new RpcException({ message: 'Không tìm thấy bảng báo giá tương ứng', statusCode: 404 });
+      }
+
+      // Chặn race condition tạo PO trùng: chỉ cho phép chọn thầu RFQ đang ở trạng thái SENT/IN_REVIEW
+      if (rfq.status === 'AWARDED' || rfq.status === 'CANCELLED') {
+        throw new RpcException({
+          message: `RFQ ${rfq.rfqCode} đang ở trạng thái ${rfq.status}, không thể chọn thầu lại.`,
+          statusCode: 409,
+        });
+      }
+      if (typeof this.rfqModel.findOneAndUpdate === 'function') {
+        const claimed = await this.rfqModel
+          .findOneAndUpdate(
+            { _id: rfq._id, status: { $in: ['SENT', 'IN_REVIEW'] } },
+            { $set: { status: 'AWARDED', awardedSupplierId: quotation.supplierId } },
+            { new: true, session },
+          )
+          .exec();
+        if (!claimed) {
+          throw new RpcException({
+            message: `RFQ ${rfq.rfqCode} đã được xử lý bởi yêu cầu khác.`,
+            statusCode: 409,
+          });
+        }
       }
 
       // Đánh dấu trúng thầu

@@ -62,7 +62,7 @@ describe('SocketService (Dịch Vụ Kết Nối Thời Gian Thực Mobile)', ()
         'https://pharmacy.mock-gateway.vn',
         expect.objectContaining({
           path: '/socket.io',
-          transports: ['websocket', 'polling'],
+          transports: ['polling', 'websocket'],
           reconnection: true,
           reconnectionAttempts: Infinity,
           auth: { token: validToken },
@@ -193,12 +193,12 @@ describe('SocketService (Dịch Vụ Kết Nối Thời Gian Thực Mobile)', ()
       const receivedGood: any[] = [];
 
       // Listener 1: Ném lỗi
-      SocketService.subscribe(() => {
+      const unsub1 = SocketService.subscribe(() => {
         throw new Error('Lỗi cố tình trong listener 1');
       });
 
       // Listener 2: Bình thường
-      SocketService.subscribe((n) => {
+      const unsub2 = SocketService.subscribe((n) => {
         receivedGood.push(n);
       });
 
@@ -208,6 +208,8 @@ describe('SocketService (Dịch Vụ Kết Nối Thời Gian Thực Mobile)', ()
       }).not.toThrow();
 
       expect(receivedGood).toHaveLength(1);
+      unsub1();
+      unsub2();
     });
 
     it('Xử lý an toàn khi payload data nhận vào là null hoặc undefined', () => {

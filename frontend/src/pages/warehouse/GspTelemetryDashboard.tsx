@@ -131,8 +131,8 @@ const METRIC_DEFINITIONS: Record<
   MetricKey,
   { label: string; unit: string; color: string; desc: string; minRange: number }
 > = {
-  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 15 - 30°C", minRange: 2.0 },
-  humidity: { label: "Độ Ẩm Không Khí", unit: "%RH", color: "#06b6d4", desc: "Chuẩn GSP ≤ 70%RH", minRange: 5.0 },
+  temperature: { label: "Nhiệt Độ Kho", unit: "°C", color: "#0284c7", desc: "Chuẩn GSP 10 - 30°C", minRange: 2.0 },
+  humidity: { label: "Độ Ẩm Không Khí", unit: "%RH", color: "#06b6d4", desc: "Chuẩn GSP ≤ 90%RH", minRange: 5.0 },
   dewPoint: { label: "Điểm Sương (Td)", unit: "°C", color: "#6366f1", desc: "Công thức Magnus Eq", minRange: 2.0 },
   vpd: { label: "Áp Suất Hơi (VPD)", unit: "kPa", color: "#a855f7", desc: "Tốc độ bay hơi ẩm dược phẩm", minRange: 0.5 },
   chipTemp: { label: "Nhiệt Độ Chip ESP32", unit: "°C", color: "#f59e0b", desc: "Ngưỡng mát an toàn < 75°C", minRange: 5.0 },
@@ -432,8 +432,9 @@ export function GspTelemetryDashboard() {
   useEffect(() => {
     const handleRealtimePacket = (data: any) => {
       const activeId = selectedStationIdRef.current;
-      if (activeId && data?.deviceId && data.deviceId !== activeId) {
-        return; // Bỏ qua gói tin của trạm ESP32 khác để tránh trộn biểu đồ
+      const incomingId = typeof data?.deviceId === "string" ? data.deviceId.trim() : "";
+      if (!activeId || !incomingId || incomingId !== activeId) {
+        return; // Fail-closed: bỏ qua gói thiếu deviceId hoặc thuộc trạm ESP32 khác để tránh trộn biểu đồ
       }
       setHasReceivedAny(true);
       setIsLiveConnected(true);

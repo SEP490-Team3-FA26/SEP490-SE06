@@ -21,12 +21,14 @@ export class VerificationToken extends Document {
   @Prop({ default: false })
   isUsed: boolean;
 
-  /** Số lần nhập sai OTP liên tiếp để chặn tấn công dò mã (Brute Force) */
-  @Prop({ default: 0 })
-  attempts: number;
+  @Prop({ type: Number, default: 0 })
+  failedAttempts: number;
 
   @Prop({ type: String, required: true })
   userId: string;
 }
 
 export const VerificationTokenSchema = SchemaFactory.createForClass(VerificationToken);
+// TTL index tự dọn token hết hạn và composite index tối ưu tra cứu OTP mới nhất
+VerificationTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+VerificationTokenSchema.index({ userId: 1, type: 1, isUsed: 1, createdAt: -1 });

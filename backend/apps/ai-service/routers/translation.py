@@ -59,7 +59,7 @@ async def translate_text_endpoint(payload: TranslateTextRequest):
         logger.exception("Lỗi hệ thống khi dịch văn bản y tế")
         raise HTTPException(
             status_code=503,
-            detail="Dịch vụ phiên dịch AI tạm gián đoạn, vui lòng thử lại sau.",
+            detail="Dịch vụ phiên dịch AI tạm thời gián đoạn, vui lòng thử lại sau.",
         ) from exc
 
 
@@ -129,5 +129,5 @@ async def translate_audio_endpoint(
         logger.exception("Lỗi hệ thống khi phiên dịch giọng nói")
         raise HTTPException(
             status_code=503,
-            detail="Dịch vụ phiên dịch giọng nói tạm gián đoạn, vui lòng thử lại sau.",
+            detail="Dịch vụ phiên dịch giọng nói tạm thời gián đoạn, vui lòng thử lại sau.",
         ) from exc

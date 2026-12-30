@@ -760,6 +760,35 @@ export class OrdersServiceService implements OnModuleInit {
     };
   }
 
+  /**
+   * Tra cứu thông tin cơ bản của đơn hàng theo orderCode (chỉ đọc, không gọi PayOS hay trừ kho)
+   * Phục vụ xác minh chéo branchId khi liên kết phiên dịch quầy thuốc với đơn hàng POS.
+   */
+  async getOrderSummaryByCode(orderCode: unknown) {
+    if (typeof orderCode !== 'number' || !Number.isSafeInteger(orderCode) || orderCode <= 0) {
+      throw new RpcException({
+        message: 'Mã đơn hàng không hợp lệ',
+        statusCode: 400,
+      });
+    }
+    const order = await this.orderModel
+      .findOne({ orderCode })
+      .select('orderCode branchId paymentStatus createdAt')
+      .lean()
+      .exec();
+    if (!order) {
+      throw new RpcException({
+        message: `Không tìm thấy đơn hàng với mã: ${orderCode}`,
+        statusCode: 404,
+      });
+    }
+    return {
+      orderCode: order.orderCode,
+      branchId: order.branchId || null,
+      paymentStatus: order.paymentStatus,
+    };
+  }
+
   async getMyOrders(userId?: string, fullName?: string, phone?: string) {
     const cleanUserId = userId && userId.trim() !== '' ? userId.trim() : null;
     let cleanPhone = phone && phone.trim() !== '' ? phone.trim() : null;

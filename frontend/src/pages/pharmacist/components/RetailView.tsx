@@ -2298,7 +2298,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-sky-100 text-sky-800 border border-sky-300 flex items-center gap-1 shadow-2xs">
-                    <CheckCircle2 size={11} className="text-sky-700" /> ĐÃ XÁC NHẬN BƯỚC CUỐI • CHUẨN GPP
+                    <CheckCircle2 size={11} className="text-sky-700" /> Đã xác nhận thẩm định đơn thuốc (Chuẩn GPP)
                   </span>
                   <span className="text-xs font-mono font-bold text-slate-500">
                     Mã duyệt: <strong className="text-sky-700 font-extrabold">{aiPharmacistConfirmation.auditCode}</strong>

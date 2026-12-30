@@ -1,5 +1,6 @@
 import os
 import re
+import asyncio
 import base64
 import httpx
 from fastapi import UploadFile
@@ -14,6 +15,16 @@ GEMINI_STT_MODELS: tuple[str, ...] = (
     "gemini-3.1-flash-lite-preview",
     "gemini-flash-latest",
 )
+
+# Giới hạn tối đa số lượng request phiên âm audio xử lý đồng thời (chống OOM khi upload dồn dập)
+_STT_SEMAPHORE: asyncio.Semaphore | None = None
+
+
+def _get_stt_semaphore() -> asyncio.Semaphore:
+    global _STT_SEMAPHORE
+    if _STT_SEMAPHORE is None:
+        _STT_SEMAPHORE = asyncio.Semaphore(4)
+    return _STT_SEMAPHORE
 
 # Các cụm từ ảo giác (hallucination) phổ biến của Whisper khi gặp khoảng lặng hoặc tạp âm ngắn
 WHISPER_HALLUCINATION_PHRASES = {
@@ -77,16 +88,20 @@ async def transcribe_audio(audio_file: UploadFile) -> str:
     Chuyển đổi âm thanh thành văn bản tiếng Việt.
     Chiến lược đa tầng: Groq Whisper Large V3 -> Fallback Google Gemini Audio -> Hậu xử lý STT.
     """
-    content = await audio_file.read(MAX_AUDIO_BYTES + 1)
-    if len(content) > MAX_AUDIO_BYTES:
-        raise ValueError("File âm thanh vượt quá giới hạn 25MB")
-    # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về chuỗi rỗng an toàn
-    if len(content) < 500:
-        return ""
+    # Chiếm semaphore TRƯỚC khi đọc audio vào RAM để chặn OOM khi nhiều upload xếp hàng đồng thời
+    async with _get_stt_semaphore():
+        content = await audio_file.read(MAX_AUDIO_BYTES + 1)
+        if len(content) > MAX_AUDIO_BYTES:
+            raise ValueError("File âm thanh vượt quá giới hạn 25MB")
+        # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về chuỗi rỗng an toàn
+        if len(content) < 500:
+            return ""
+        filename = audio_file.filename or "audio.webm"
+        content_type = audio_file.content_type or "audio/webm"
+        return await _execute_transcribe_audio(content, filename, content_type)
 
-    filename = audio_file.filename or "audio.webm"
-    content_type = audio_file.content_type or "audio/webm"
 
+async def _execute_transcribe_audio(content: bytes, filename: str, content_type: str) -> str:
     # Bước 1: Ưu tiên Groq Whisper Large v3
     groq_key = os.getenv("GROQ_API_KEY") or os.getenv("EXPO_PUBLIC_GROQ_API_KEY")
     if groq_key:
@@ -204,15 +219,25 @@ async def transcribe_audio_multilingual(
     - Hỗ trợ tự động phát hiện ngôn ngữ khi `language` là None hoặc 'auto'.
     - Chiến lược đa tầng: Groq Whisper Large V3 (verbose_json) -> Dự phòng Google Gemini Audio.
     """
-    content = await audio_file.read(MAX_AUDIO_BYTES + 1)
-    if len(content) > MAX_AUDIO_BYTES:
-        raise ValueError("File âm thanh vượt quá giới hạn 25MB")
-    # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
-    if len(content) < 500:
-        return {"text": "", "detected_language": ""}
+    # Chiếm semaphore TRƯỚC khi đọc audio vào RAM để chặn OOM khi nhiều upload xếp hàng đồng thời
+    async with _get_stt_semaphore():
+        content = await audio_file.read(MAX_AUDIO_BYTES + 1)
+        if len(content) > MAX_AUDIO_BYTES:
+            raise ValueError("File âm thanh vượt quá giới hạn 25MB")
+        # Nếu file ghi âm quá nhỏ (dưới 500 bytes) là do chưa có sóng âm thanh, trả về rỗng an toàn
+        if len(content) < 500:
+            return {"text": "", "detected_language": ""}
+        filename = audio_file.filename or "audio.webm"
+        content_type = audio_file.content_type or "audio/webm"
+        return await _execute_transcribe_audio_multilingual(content, filename, content_type, language)
 
-    filename = audio_file.filename or "audio.webm"
-    content_type = audio_file.content_type or "audio/webm"
+
+async def _execute_transcribe_audio_multilingual(
+    content: bytes,
+    filename: str,
+    content_type: str,
+    language: str | None = None,
+) -> dict:
     normalized_lang = (language or "").strip().lower()
     use_explicit_lang = bool(normalized_lang and normalized_lang != "auto")
 

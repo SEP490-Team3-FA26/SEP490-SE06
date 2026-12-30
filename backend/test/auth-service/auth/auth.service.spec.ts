@@ -420,7 +420,13 @@ describe('AuthService', () => {
   });
 
   describe('verifyEmail', () => {
-    it('should verify email successfully', async () => {
+    const hashForTest = (email: string, type: TokenType, otp: string) =>
+      require('crypto')
+        .createHmac('sha256', (process.env.OTP_HASH_SECRET || process.env.JWT_SECRET || 'jest-unit-test-otp-pepper').trim())
+        .update(`${email.trim().toLowerCase()}:${type}:${otp}`)
+        .digest('hex');
+
+    it('should verify email successfully with hashed OTP', async () => {
       const mockSavedUser = {
         ...mockUser,
         isEmailVerified: false,
@@ -428,9 +434,9 @@ describe('AuthService', () => {
       };
       const mockSavedToken = {
         ...mockToken,
-        token: require('crypto').createHash('sha256').update('123456').digest('hex'),
+        token: hashForTest('test@example.com', TokenType.EMAIL_VERIFICATION, '123456'),
+        failedAttempts: 0,
         isUsed: false,
-        attempts: 0,
         save: jest.fn().mockResolvedValue(true),
       };
 
@@ -446,6 +452,46 @@ describe('AuthService', () => {
       expect(result.message).toContain('Xác thực email thành công!');
     });
 
+    it('[Abnormal Values] không lưu OTP plaintext vào DB và không ghi log OTP khi email service tắt', async () => {
+      const origEnabled = (emailService as any).isEnabled;
+      (emailService as any).isEnabled = false;
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      userModel.findOne.mockResolvedValue({ ...mockUser, isEmailVerified: false });
+
+      await service.resendVerificationOtp('test@example.com');
+
+      const createdToken = tokenModel.create.mock.calls[0][0].token;
+      expect(createdToken).toMatch(/^[0-9a-f]{64}$/);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(String(warnSpy.mock.calls[0][0])).not.toMatch(/\b\d{6}\b/);
+      warnSpy.mockRestore();
+      (emailService as any).isEnabled = origEnabled;
+    });
+
+    it('[Abnormal Values] vô hiệu hóa OTP sau 5 lần nhập sai liên tiếp (chống brute-force)', async () => {
+      const mockSavedToken = {
+        ...mockToken,
+        token: hashForTest('test@example.com', TokenType.EMAIL_VERIFICATION, '123456'),
+        failedAttempts: 0,
+        isUsed: false,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      tokenModel.findOne.mockResolvedValue(mockSavedToken);
+
+      for (let i = 0; i < 4; i += 1) {
+        await expect(service.verifyEmail('test@example.com', '000000')).rejects.toThrow(
+          UnauthorizedException,
+        );
+        expect(mockSavedToken.isUsed).toBe(false);
+      }
+
+      await expect(service.verifyEmail('test@example.com', '000000')).rejects.toThrow(
+        'quá 5 lần',
+      );
+      expect(mockSavedToken.failedAttempts).toBe(5);
+      expect(mockSavedToken.isUsed).toBe(true);
+    });
+
     it('should throw UnauthorizedException if token not found', async () => {
       tokenModel.findOne.mockResolvedValue(null);
 
@@ -457,13 +503,16 @@ describe('AuthService', () => {
     it('should throw UnauthorizedException if token has expired', async () => {
       const expiredToken = {
         ...mockToken,
+        token: hashForTest('test@example.com', TokenType.EMAIL_VERIFICATION, '123456'),
         expiresAt: new Date(Date.now() - 5000), // 5s in past
+        save: jest.fn().mockResolvedValue(true),
       };
       tokenModel.findOne.mockResolvedValue(expiredToken);
 
       await expect(
         service.verifyEmail('test@example.com', '123456'),
       ).rejects.toThrow(UnauthorizedException);
+      expect(expiredToken.isUsed).toBe(true);
     });
   });
 
