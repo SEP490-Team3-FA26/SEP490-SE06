@@ -1,10 +1,12 @@
 import React, { useState, useMemo } from "react";
-import { CheckCircle2, Plus, ShoppingBag, AlertCircle, Heart, ShieldAlert, Star } from "lucide-react";
+import { CheckCircle2, Plus, ShoppingBag, AlertCircle, Heart, ShieldAlert, Star, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isPrescriptionMedicine } from "../utils/prescriptionUtils";
 import { formatVND } from "../i18n/format";
 import {
+  EN_DEMO_DISCLAIMER,
   getEnglishSubtitle,
+  isDemoEnglishTranslation,
   translateOrigin,
   translatePackagingSpec,
   translateUnit,
@@ -99,6 +101,7 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
   const displayCountry = translateOrigin(countryName, activeLng);
   const displayPackSpec = translatePackagingSpec(packSpec, activeLng);
   const englishSubtitle = getEnglishSubtitle(med, activeLng);
+  const isDemoTranslation = activeLng.toLowerCase().startsWith("en") && isDemoEnglishTranslation(med);
 
   return (
     <div
@@ -188,6 +191,16 @@ const MedicineCardInner: React.FC<MedicineCardProps> = ({
           {englishSubtitle && (
             <p className="text-[11px] font-medium text-slate-500 italic line-clamp-1 mt-0.5" title={englishSubtitle}>
               {englishSubtitle}
+            </p>
+          )}
+          {/* Cảnh báo rõ ràng nếu thuốc đang hiển thị bản dịch demo chưa được dược sĩ duyệt */}
+          {isDemoTranslation && (
+            <p
+              title={EN_DEMO_DISCLAIMER}
+              className="mt-1 px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-semibold leading-tight flex items-start gap-1"
+            >
+              <Info size={11} className="shrink-0 text-[#0057cd] mt-0.5" />
+              <span>{EN_DEMO_DISCLAIMER}</span>
             </p>
           )}
         </div>
@@ -300,6 +313,7 @@ export const MedicineCard = React.memo(MedicineCardInner, (prev, next) => {
     prev.allowPrescriptionPurchase === next.allowPrescriptionPurchase &&
     prev.enableI18n === next.enableI18n &&
     prev.med?.translation_en?.status === next.med?.translation_en?.status &&
-    prev.med?.translation_en?.name === next.med?.translation_en?.name
+    prev.med?.translation_en?.name === next.med?.translation_en?.name &&
+    prev.med?.translation_en?.reviewedBy === next.med?.translation_en?.reviewedBy
   );
 });

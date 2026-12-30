@@ -330,6 +330,30 @@ assert.ok(
 );
 console.log(`PASS [ProductDetailView] Đã xác minh ${preLineMatches.length} khối whitespace-pre-line và fallback trường trống EN.`);
 
+// =========================================================================
+// 7. [Demo Disclaimer] Mọi component hiển thị bản dịch EN đều phải cảnh báo DEMO-UNREVIEWED
+// =========================================================================
+console.log('\n--- 7. [Demo Disclaimer] Kiểm tra cảnh báo bản dịch demo trên toàn bộ giao diện ---');
+const demoCheckedComponents = [
+  '../../src/components/customer/ProductDetailView.tsx',
+  '../../src/components/MedicineCard.tsx',
+  '../../src/components/common/CustomerHeader.tsx',
+  '../../src/components/common/Landing.tsx',
+];
+for (const rel of demoCheckedComponents) {
+  const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
+  assert.ok(
+    src.includes('isDemoEnglishTranslation') && src.includes('EN_DEMO_DISCLAIMER'),
+    `${rel} phải kiểm tra isDemoEnglishTranslation và hiển thị EN_DEMO_DISCLAIMER khi dùng bản dịch demo`,
+  );
+}
+const cardSrc = fs.readFileSync(path.resolve(__dirname, '../../src/components/MedicineCard.tsx'), 'utf8');
+assert.ok(
+  cardSrc.includes('reviewedBy'),
+  'MedicineCard React.memo phải so sánh translation_en.reviewedBy để cập nhật cảnh báo demo',
+);
+console.log(`PASS [Demo Disclaimer] Đã xác minh cảnh báo bản dịch demo trên cả ${demoCheckedComponents.length} component.`);
+
 console.log('\n====================================================================');
 console.log('✅ TOÀN BỘ BÀI KIỂM THỬ MEDICINE LOCALIZATION ĐỀU PASS!');
 console.log('====================================================================');

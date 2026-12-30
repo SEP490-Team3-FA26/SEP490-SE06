@@ -3,7 +3,14 @@ import { Link, useNavigate, useLocation, useSearchParams } from "react-router-do
 import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
-import { getEnglishSubtitle, getLocalizedMedicineField, translateUnit, translateUnitOrPackaging } from "../../i18n/medicineLocalization";
+import {
+  EN_DEMO_DISCLAIMER,
+  getEnglishSubtitle,
+  getLocalizedMedicineField,
+  isDemoEnglishTranslation,
+  translateUnit,
+  translateUnitOrPackaging,
+} from "../../i18n/medicineLocalization";
 import {
   Search, ShoppingCart, Heart, Award, Truck, ShieldCheck,
   PhoneCall, FileText, MapPin, UploadCloud, ChevronDown,
@@ -11,7 +18,7 @@ import {
   User, ClipboardList, Pill, Flame, CheckCircle2, AlertCircle,
   Menu, XCircle, PackageSearch, Mic, ScanLine, Smartphone, Square,
   Sparkles, HeartPulse, Stethoscope, Scale, Eye, Apple, Brain,
-  Droplets, Wind, Bone, MoreHorizontal, Activity
+  Droplets, Wind, Bone, MoreHorizontal, Activity, Info
 } from "lucide-react";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { authService, userService, cartService, medicineService } from "../../services";
@@ -1155,8 +1162,11 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               </div>
             </form>
 
-            {/* Giữ chỗ hàng từ khóa để header không đổi chiều cao khi mở tìm kiếm. */}
-              <div aria-hidden={showSearchDropdown} className={`h-4 shrink-0 flex items-center gap-2 overflow-x-auto scrollbar-none text-[11px] text-sky-100 font-medium px-1 ${showSearchDropdown ? "invisible pointer-events-none" : "visible"}`}>
+            {/* Giữ chỗ hàng từ khóa (tự xuống dòng ở màn hình hẹp để không cắt tag cuối như Vitamin C). */}
+              <div
+                aria-hidden={showSearchDropdown}
+                className={`min-h-4 shrink-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-tight text-[10.5px] xl:text-[11px] text-sky-100 font-medium px-1 ${showSearchDropdown ? "invisible pointer-events-none" : "visible"}`}
+              >
                 {headerTrendingTags.map((tag, idx) => (
                   <button
                     key={idx}
@@ -1319,6 +1329,16 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                   {getEnglishSubtitle(med, currentLng) && (
                                     <p className="text-[10px] text-slate-500 italic truncate">
                                       {getEnglishSubtitle(med, currentLng)}
+                                    </p>
+                                  )}
+                                  {/* Cảnh báo rõ ràng khi kết quả tìm kiếm dùng bản dịch demo chưa được dược sĩ duyệt */}
+                                  {isEnglish && isDemoEnglishTranslation(med) && (
+                                    <p
+                                      title={EN_DEMO_DISCLAIMER}
+                                      className="mt-0.5 px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-semibold leading-tight flex items-start gap-1"
+                                    >
+                                      <Info size={10} className="shrink-0 text-[#0057cd] mt-0.5" />
+                                      <span>{EN_DEMO_DISCLAIMER}</span>
                                     </p>
                                   )}
                                   <p className="text-[10px] text-slate-500 truncate mt-0.5">

@@ -3,7 +3,14 @@ import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
-import { getEnglishSubtitle, getLocalizedMedicineField, translateCategory, translateUnit } from "../../i18n/medicineLocalization";
+import {
+  EN_DEMO_DISCLAIMER,
+  getEnglishSubtitle,
+  getLocalizedMedicineField,
+  isDemoEnglishTranslation,
+  translateCategory,
+  translateUnit,
+} from "../../i18n/medicineLocalization";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
@@ -1171,6 +1178,16 @@ export function Landing() {
                         {getEnglishSubtitle(med, currentLng) && (
                           <p className="text-[11px] text-slate-500 italic line-clamp-1 -mt-1 mb-1.5">
                             {getEnglishSubtitle(med, currentLng)}
+                          </p>
+                        )}
+                        {/* Cảnh báo rõ ràng nếu thẻ thuốc trên trang chủ hiển thị bản dịch demo chưa duyệt */}
+                        {currentLng.toLowerCase().startsWith("en") && isDemoEnglishTranslation(med) && (
+                          <p
+                            title={EN_DEMO_DISCLAIMER}
+                            className="mb-1.5 px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-semibold leading-tight flex items-start gap-1"
+                          >
+                            <Info size={11} className="shrink-0 text-[#0057cd] mt-0.5" />
+                            <span>{EN_DEMO_DISCLAIMER}</span>
                           </p>
                         )}
                         <div className="text-[11px] text-slate-500 font-medium mb-2">

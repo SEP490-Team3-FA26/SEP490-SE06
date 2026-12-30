@@ -186,4 +186,59 @@ describe('import-medicine-translations script & draft JSON', () => {
     expect(resolvedOverride.uri).toBe('');
     expect(importer.parseCliArgs(['--uri-env', 'MONGODB_INVENTORY_URI']).uriEnv).toBe('MONGODB_INVENTORY_URI');
   });
+
+  it('[Abnormal Values] chế độ --demo --apply chặn ghi đè bản ghi APPROVED/REJECTED đang có trong DB', async () => {
+    const raw = JSON.parse(fs.readFileSync(DRAFT_JSON_PATH, 'utf8'));
+    const twoDrafts = { items: raw.items.slice(0, 3) };
+    const plan = importer.planTranslationImport(twoDrafts, { demo: true });
+    expect(plan.mode).toBe('DEMO');
+    expect(plan.toUpdate).toHaveLength(3);
+
+    // Giả lập trạng thái thực tế trong DB:
+    // - Mục 0: chưa có translation_en -> được cập nhật
+    // - Mục 1: đã APPROVED trong DB -> BỊ BỎ QUA, không ghi đè
+    // - Mục 2: đã REJECTED trong DB -> BỊ BỎ QUA, không ghi đè
+    const fakeDb: Record<string, any> = {
+      [plan.toUpdate[0].id]: { _id: plan.toUpdate[0].id },
+      [plan.toUpdate[1].id]: {
+        _id: plan.toUpdate[1].id,
+        translation_en: { status: 'APPROVED', reviewedBy: 'pharmacist.qa' },
+      },
+      [plan.toUpdate[2].id]: {
+        _id: plan.toUpdate[2].id,
+        translation_en: { status: 'REJECTED', reviewedBy: 'pharmacist.qa' },
+      },
+    };
+
+    const mockCollection = {
+      updateOne: jest.fn(async (filter: any, updateDoc: any) => {
+        const doc = fakeDb[filter._id];
+        if (!doc) return { matchedCount: 0, modifiedCount: 0 };
+        const excluded = filter?.['translation_en.status']?.$nin;
+        if (Array.isArray(excluded) && excluded.includes(doc.translation_en?.status)) {
+          return { matchedCount: 0, modifiedCount: 0 };
+        }
+        doc.translation_en = updateDoc.$set.translation_en;
+        return { matchedCount: 1, modifiedCount: 1 };
+      }),
+      findOne: jest.fn(async (filter: any) => fakeDb[filter._id] || null),
+    };
+
+    const summary = await importer.executeTranslationPlan(mockCollection, plan, { apply: true });
+    expect(summary.updatedCount).toBe(1);
+    expect(summary.skippedProtectedIds).toEqual([plan.toUpdate[1].id, plan.toUpdate[2].id]);
+    expect(summary.notFoundIds).toEqual([]);
+
+    // Đảm bảo filter MongoDB luôn chứa điều kiện $nin bảo vệ APPROVED/REJECTED
+    for (const call of mockCollection.updateOne.mock.calls) {
+      expect(call[0]['translation_en.status']).toEqual({ $nin: ['APPROVED', 'REJECTED'] });
+    }
+
+    // Dữ liệu DB của mục APPROVED và REJECTED hoàn toàn nguyên vẹn
+    expect(fakeDb[plan.toUpdate[0].id].translation_en.reviewedBy).toBe('DEMO-UNREVIEWED');
+    expect(fakeDb[plan.toUpdate[1].id].translation_en.status).toBe('APPROVED');
+    expect(fakeDb[plan.toUpdate[1].id].translation_en.reviewedBy).toBe('pharmacist.qa');
+    expect(fakeDb[plan.toUpdate[2].id].translation_en.status).toBe('REJECTED');
+    expect(fakeDb[plan.toUpdate[2].id].translation_en.reviewedBy).toBe('pharmacist.qa');
+  });
 });

@@ -245,10 +245,13 @@ function planTranslationImport(rawJson, options = {}) {
 
 /**
  * Thực thi kế hoạch lên MongoDB collection (hoặc chỉ mô phỏng nếu apply === false).
+ * Ở chế độ DEMO, luôn thêm điều kiện `$nin: ['APPROVED', 'REJECTED']` ngay trong filter
+ * để đảm bảo không bao giờ ghi đè bản dịch đã duyệt hoặc đã từ chối có sẵn trong DB.
  */
 async function executeTranslationPlan(collection, plan, options = {}) {
   const apply = Boolean(options.apply);
   const { ObjectId } = options;
+  const isDemo = plan.mode === 'DEMO';
 
   const summary = {
     mode: apply ? 'APPLY' : 'DRY_RUN',
@@ -256,6 +259,7 @@ async function executeTranslationPlan(collection, plan, options = {}) {
     approvedCount: plan.approvedCount,
     skippedCount: plan.skippedCount,
     updatedCount: 0,
+    skippedProtectedIds: [],
     notFoundIds: [],
   };
 
@@ -265,8 +269,27 @@ async function executeTranslationPlan(collection, plan, options = {}) {
 
   for (const entry of plan.toUpdate) {
     const filterId = ObjectId ? new ObjectId(entry.id) : entry.id;
-    const result = await collection.updateOne({ _id: filterId }, entry.updateDoc);
+    const filter = isDemo
+      ? {
+          _id: filterId,
+          'translation_en.status': { $nin: ['APPROVED', 'REJECTED'] },
+        }
+      : { _id: filterId };
+
+    const result = await collection.updateOne(filter, entry.updateDoc);
     if (!result || result.matchedCount === 0) {
+      // Phân biệt bản ghi bị khóa bảo vệ (APPROVED/REJECTED trong DB) với bản ghi không tồn tại
+      if (isDemo && typeof collection.findOne === 'function') {
+        const existing = await collection.findOne(
+          { _id: filterId },
+          { projection: { 'translation_en.status': 1 } },
+        );
+        const existingStatus = existing?.translation_en?.status;
+        if (existingStatus === 'APPROVED' || existingStatus === 'REJECTED') {
+          summary.skippedProtectedIds.push(entry.id);
+          continue;
+        }
+      }
       summary.notFoundIds.push(entry.id);
     } else {
       summary.updatedCount += 1;
@@ -395,6 +418,9 @@ async function runCli(argv = process.argv.slice(2)) {
     const summary = await executeTranslationPlan(collection, plan, { apply: true, ObjectId });
 
     console.log(`\n✅ Đã cập nhật thành công: ${summary.updatedCount}/${summary.approvedCount} thuốc (chỉ trường translation_en).`);
+    if (summary.skippedProtectedIds.length > 0) {
+      console.log(`🛡️ Bỏ qua ${summary.skippedProtectedIds.length} thuốc đã có trạng thái APPROVED/REJECTED trong DB: ${summary.skippedProtectedIds.join(', ')}`);
+    }
     if (summary.notFoundIds.length > 0) {
       console.log(`⚠️ Không tìm thấy trong DB (${summary.notFoundIds.length}): ${summary.notFoundIds.join(', ')}`);
     }
