@@ -191,6 +191,14 @@ export class User extends Document {
   @Prop({ default: false })
   hasCompletedHealthOnboarding?: boolean;
 
+  /** Mã băm toàn vẹn HMAC-SHA256 (có gắn userId) cho hồ sơ y khoa */
+  @Prop({ default: null })
+  clinicalProfileIntegrityHash?: string;
+
+  /** Phiên bản thuật toán mã hóa hồ sơ y khoa (vd: 'aes-256-gcm:v1') */
+  @Prop({ default: null })
+  clinicalProfileEncryptionVersion?: string;
+
   /** Lịch sử chỉnh sửa hồ sơ y khoa (lưu vết before/after để không mất dấu vết dị ứng cũ) */
   @Prop({ type: [Object], default: [] })
   clinicalProfileHistory?: Array<{
