@@ -76,7 +76,11 @@ export class PrescriptionController implements OnModuleInit {
     // Bắt buộc INTERNAL_SERVICE_TOKEN riêng biệt khớp với ai-service (bỏ fallback JWT_SECRET)
     const internalToken = process.env.INTERNAL_SERVICE_TOKEN?.trim();
     if (!internalToken) {
-      throw new Error("Thiếu biến môi trường INTERNAL_SERVICE_TOKEN");
+      // Fail-closed với HTTP 503 khi máy chủ chưa cấu hình token giao tiếp nội bộ
+      throw new HttpException(
+        "Thiếu biến môi trường INTERNAL_SERVICE_TOKEN",
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
     }
     const headers: Record<string, string> = {
       "X-Internal-Token": internalToken,
@@ -1089,6 +1093,10 @@ export class PrescriptionController implements OnModuleInit {
       }
       return await response.json();
     } catch (error) {
+      // Giữ nguyên mã lỗi HttpException gốc (502/503...) thay vì ép toàn bộ thành 500
+      if (error instanceof HttpException) {
+        throw error;
+      }
       throw new HttpException(error.message || "Lỗi lưu phiên trò chuyện", HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }

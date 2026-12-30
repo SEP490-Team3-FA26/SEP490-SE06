@@ -797,19 +797,38 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             minute: "2-digit",
           }),
         };
-        updateCurrentSessionMessages([...newMessages, errorMsg]);
+        updateCurrentSessionMessages([...newMessages, errorMsg], undefined, true);
       }
-    } catch {
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const serverMessage = err?.response?.data?.message;
+
+      // Trường hợp server trả 403 (chưa ghi nhận chấp thuận nội quy AI trên máy chủ)
+      if (status === 403) {
+        try {
+          sessionStorage.removeItem(STORAGE_KEY_AI_TERMS_ACCEPTED);
+        } catch {
+          // Bỏ qua lỗi truy cập sessionStorage trong chế độ ẩn danh
+        }
+        setHasAcceptedTerms(false);
+        setShowTermsModal(true);
+        showToast(t("widget.toasts.mustAcceptTerms"));
+      }
+
       const fallbackMsg: MessageItem = {
         id: `bot-err-${Date.now()}`,
         sender: "bot",
-        text: t("widget.connectErrorReply"),
+        text:
+          status === 403
+            ? serverMessage || t("widget.toasts.mustAcceptTerms")
+            : t("widget.connectErrorReply"),
         timestamp: new Date().toLocaleTimeString(intlLocale, {
           hour: "2-digit",
           minute: "2-digit",
         }),
       };
-      updateCurrentSessionMessages([...newMessages, fallbackMsg]);
+      // Không đồng bộ tin nhắn lỗi lên cloud session để tránh spam POST /chat/sessions
+      updateCurrentSessionMessages([...newMessages, fallbackMsg], undefined, true);
     } finally {
       setIsLoading(false);
     }

@@ -142,3 +142,6 @@ backend/docker/mongo/*.key
 # Generated Loadtest User Fixtures
 backend/scripts/loadtest-users.csv
 backend/scripts/loadtest-users.json
+
+# Prometheus scrape token secret (generated on VPS)
+gitops/monitoring/prometheus/metrics_token
