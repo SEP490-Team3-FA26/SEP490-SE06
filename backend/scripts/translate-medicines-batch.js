@@ -141,11 +141,25 @@ function extractStrengthTokens(text) {
 }
 
 /**
+ * Quy đổi các từ chỉ số liều tiếng Anh (`once`, `twice`, `thrice`, `half`) sang dạng số
+ * CHỈ trên chuỗi tạm phục vụ tự kiểm, tuyệt đối KHÔNG sửa nội dung bản dịch đầu ra.
+ */
+function normalizeDosageWordsForCheck(text) {
+  return cleanText(text)
+    .toLowerCase()
+    .replace(/\bonce\b/g, '1 time')
+    .replace(/\btwice\b/g, '2 times')
+    .replace(/\bthrice\b/g, '3 times')
+    .replace(/\bhalf\s+(?:a|an|one)\b/g, '1/2')
+    .replace(/\bhalf\b/g, '1/2');
+}
+
+/**
  * Trích xuất tập số liều / tần suất trong trường `cach_dung` (cả VI và EN).
  * Tập trung bắt các cặp số gắn với đơn vị liều hoặc tần suất dùng thuốc để tránh lệch liều.
  */
 function extractDosageNumbers(text) {
-  const str = cleanText(text).toLowerCase();
+  const str = normalizeDosageWordsForCheck(text);
   if (!str) return [];
 
   // Chỉ trích số đứng trước các đơn vị liều/tần suất phổ biến trong cả tiếng Việt và tiếng Anh
@@ -224,6 +238,105 @@ function extractAgeTokens(text) {
   }
 
   return Array.from(set).sort();
+}
+
+// Các mẫu phủ định cần kiểm tra bảo toàn nghĩa khi dịch sang tiếng Anh
+const VI_MAX_LIMIT_REGEX = /không\s+quá/gi;
+const EN_MAX_LIMIT_REGEX = /\b(no more than|not more than|not exceed|do not exceed|should not exceed|must not exceed|at most|maximum|max\.?|up to)\b/gi;
+const VI_CONTRA_REGEX = /(?:chống\s+chỉ\s+định|trường\s+hợp\s+không\s+dùng)/gi;
+const EN_CONTRA_REGEX = /\b(contraindicat\w*|do not use|should not be used|must not be used|not recommended|avoid use)\b/gi;
+const VI_NEG_REGEX = /\bkhông\b/gi;
+const EN_NEG_REGEX = /\b(no|not|never|none|neither|nor|without|avoid|cannot|can't|don't|do\s+not|doesn't|must\s+not|should\s+not|will\s+not|won't|may\s+not|unlikely|free\s+of|non-\w+)\b/gi;
+const LONG_DESC_FIELDS = ['cong_dung', 'cach_dung', 'chong_chi_dinh', 'tac_dung_phu', 'canh_bao'];
+
+/**
+ * Đếm số lần khớp regex an toàn (không làm mutate lastIndex).
+ */
+function countRegexMatches(text, regex) {
+  const str = cleanText(text);
+  if (!str) return 0;
+  const clone = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`);
+  const matches = str.match(clone);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Kiểm tra độ dài bản EN có ngắn bất thường so với bản gốc hay không (nghi bị tóm tắt/cắt cụt).
+ */
+function checkTranslationLengthRatio(field, srcText, outText) {
+  const srcLen = srcText.length;
+  const outLen = outText.length;
+  if (srcLen === 0 || outLen === 0) return null;
+  const ratio = outLen / srcLen;
+
+  if (LONG_DESC_FIELDS.includes(field)) {
+    if (srcLen >= 120 && ratio < 0.45) {
+      return {
+        code: 'TOO_SHORT_TRANSLATION',
+        field,
+        message: `Trường '${field}' ngắn bất thường (${outLen}/${srcLen} ký tự, tỷ lệ ${(ratio * 100).toFixed(0)}% < 45%)`,
+      };
+    }
+    if (srcLen >= 40 && srcLen < 120 && ratio < 0.35) {
+      return {
+        code: 'TOO_SHORT_TRANSLATION',
+        field,
+        message: `Trường '${field}' ngắn bất thường (${outLen}/${srcLen} ký tự, tỷ lệ ${(ratio * 100).toFixed(0)}% < 35%)`,
+      };
+    }
+  } else if (srcLen >= 30 && ratio < 0.3) {
+    return {
+      code: 'TOO_SHORT_TRANSLATION',
+      field,
+      message: `Trường '${field}' ngắn bất thường (${outLen}/${srcLen} ký tự, tỷ lệ ${(ratio * 100).toFixed(0)}% < 30%)`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Đối chiếu các từ phủ định ("không", "chống chỉ định", "không quá") để ĐÁNH DẤU cảnh báo
+ * nếu bản EN có dấu hiệu mất nghĩa phủ định (không loại tự động để người duyệt rà lại).
+ */
+function checkNegationPreservation(field, srcText, outText) {
+  const flags = [];
+
+  const viMaxCount = countRegexMatches(srcText, VI_MAX_LIMIT_REGEX);
+  const enMaxCount = countRegexMatches(outText, EN_MAX_LIMIT_REGEX);
+  if (viMaxCount > 0 && enMaxCount < viMaxCount) {
+    flags.push({
+      code: 'NEGATION_MAX_LIMIT_MISSING',
+      field,
+      message: `Trường '${field}' nghi thiếu nghĩa "không quá" (VI: ${viMaxCount}, EN tương đương: ${enMaxCount})`,
+    });
+  }
+
+  const viContraCount = countRegexMatches(srcText, VI_CONTRA_REGEX);
+  const enContraCount = countRegexMatches(outText, EN_CONTRA_REGEX);
+  if (viContraCount > 0 && enContraCount === 0) {
+    flags.push({
+      code: 'NEGATION_CONTRAINDICATION_MISSING',
+      field,
+      message: `Trường '${field}' nghi mất nghĩa "chống chỉ định" (VI: ${viContraCount}, EN tương đương: ${enContraCount})`,
+    });
+  }
+
+  // Loại cụm cố định "tác dụng không mong muốn" trên bản sao tạm trước khi đếm "không"
+  // để tránh cảnh báo giả khi dịch chuẩn sang "undesirable / unwanted / adverse effects"
+  const srcForNegCount = cleanText(srcText).replace(/tác\s+dụng\s+không\s+mong\s+muốn/gi, 'ADR_PHRASE');
+  const viNegCount = countRegexMatches(srcForNegCount, VI_NEG_REGEX);
+  const enNegCount = countRegexMatches(outText, EN_NEG_REGEX);
+  const minExpectedEnNeg = viNegCount <= 1 ? viNegCount : Math.ceil(viNegCount * 0.6);
+  if (viNegCount > 0 && enNegCount < minExpectedEnNeg) {
+    flags.push({
+      code: 'NEGATION_COUNT_DROP',
+      field,
+      message: `Trường '${field}' nghi giảm/mất phủ định "không" (VI: ${viNegCount}, EN: ${enNegCount})`,
+    });
+  }
+
+  return flags;
 }
 
 /**
@@ -338,12 +451,25 @@ function validateTranslation(extracted, rawTranslated) {
         });
       }
     }
+
+    // 6. Chặn bản dịch ngắn bất thường (nghi tóm tắt hoặc bị cắt cụt)
+    const lengthIssue = checkTranslationLengthRatio(field, srcText, outText);
+    if (lengthIssue) {
+      errors.push(lengthIssue);
+    }
+
+    // 7. Đánh dấu cảnh báo nếu nghi mất nghĩa phủ định ("không", "chống chỉ định", "không quá")
+    const negationFlags = checkNegationPreservation(field, srcText, outText);
+    if (negationFlags.length > 0) {
+      warnings.push(...negationFlags);
+    }
   }
 
   return {
     ok: errors.length === 0,
     errors,
     warnings,
+    needsReview: warnings.some((w) => String(w.code).startsWith('NEGATION_')),
     sanitized,
   };
 }
@@ -431,12 +557,16 @@ function buildTranslationPrompt(extracted) {
     ? [
         'You are a medical translator translating Vietnamese prescription medicine metadata to English.',
         'Translate ONLY the provided keys (`name`, `active_ingredient`). Return strictly valid JSON with those exact keys.',
+        'Write `name` in natural pharmaceutical English; NEVER start `name` with "Medicine" or "Drug".',
+        'Use preferred terms: "nhức mỏi" = "body aches", "sạm da" = "skin darkening".',
         'Keep ALL numeric strengths, units (mg, mcg, g, ml, IU, %), and brand names accurate. Do NOT leave Vietnamese diacritics.',
         'Do NOT add dosage, indications, contraindications, warnings, or any other medical text.',
       ].join(' ')
     : [
         'You are a medical translator translating Vietnamese OTC medicine records to English.',
         'Translate faithfully WITHOUT summarizing or adding medical claims. Return strictly valid JSON with the EXACT same keys provided.',
+        'Write `name` in natural pharmaceutical English; NEVER start `name` with "Medicine" or "Drug".',
+        'Use preferred terms: "nhức mỏi" = "body aches", "sạm da" = "skin darkening".',
         'Preserve line breaks (\\n), ALL numbers, strengths, units (mg, mcg, g, ml, IU, %), dosage counts/frequencies, and age ranges exactly.',
         'Do NOT leave Vietnamese diacritics anywhere in the output. Translate Vietnamese manufacturer/origin terms cleanly if present.',
         'For any key omitted in the input, do NOT invent it.',
@@ -518,15 +648,70 @@ async function callProviderJson({ provider, systemPrompt, userPrompt, fetchImpl 
 }
 
 /**
- * Thực thi luồng dịch theo lô (có thể inject `translator` giả khi chạy unit test).
+ * Kiểm tra lỗi có phải tạm thời (rớt mạng, timeout, HTTP 429/5xx) để retry an toàn.
+ */
+function isRetryableError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('terminated') ||
+    msg.includes('timeout') ||
+    msg.includes('abort') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed') ||
+    msg.includes('http 429') ||
+    msg.includes('http 500') ||
+    msg.includes('http 502') ||
+    msg.includes('http 503') ||
+    msg.includes('http 504')
+  );
+}
+
+/**
+ * Chờ theo mili-giây phục vụ backoff khi retry.
+ */
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Thực thi translator kèm retry tự động (mặc định tối đa 2 lần thử lại khi lỗi mạng/tạm thời).
+ */
+async function translateWithRetry(translator, prompt, extracted, doc, options = {}) {
+  const maxRetries = options.maxRetries !== undefined ? Math.max(0, Number(options.maxRetries)) : 2;
+  const retryDelayMs = options.retryDelayMs !== undefined ? Math.max(0, Number(options.retryDelayMs)) : 1500;
+  let lastError;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await translator(prompt, extracted, doc);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxRetries || !isRetryableError(err)) {
+        throw err;
+      }
+      if (retryDelayMs > 0) {
+        await sleep(retryDelayMs * (attempt + 1));
+      }
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Thực thi luồng dịch theo lô (hỗ trợ concurrency, retry mạng, log tiến độ từng thuốc).
+ * Có thể inject `translator` giả khi chạy unit test.
  */
 async function runBatchTranslation(docs, options = {}) {
   const batchSize = Math.max(1, Number(options.batchSize) || DEFAULT_BATCH_SIZE);
   const scope = options.scope || 'all';
   const callApi = Boolean(options.callApi);
   const maxBatches = Number(options.maxBatches) > 0 ? Number(options.maxBatches) : Infinity;
+  const concurrency = Math.min(8, Math.max(1, Number(options.concurrency) || 3));
+  const maxRetries = options.maxRetries !== undefined ? Math.max(0, Number(options.maxRetries)) : 2;
+  const retryDelayMs = options.retryDelayMs !== undefined ? Math.max(0, Number(options.retryDelayMs)) : 1500;
   const skipIds = options.skipIds instanceof Set ? options.skipIds : new Set();
   const translator = options.translator;
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
 
   const plan = buildBatches(docs, { batchSize, scope, skipIds });
   const accepted = [];
@@ -536,6 +721,7 @@ async function runBatchTranslation(docs, options = {}) {
     return {
       mode: 'DRY_RUN',
       batchSize,
+      concurrency,
       scope,
       totalDocs: docs.length,
       eligibleCount: plan.eligibleCount,
@@ -549,63 +735,115 @@ async function runBatchTranslation(docs, options = {}) {
   const targetBatches = plan.batches.slice(0, maxBatches);
   for (let bIdx = 0; bIdx < targetBatches.length; bIdx++) {
     const batch = targetBatches[bIdx];
-    for (const entry of batch) {
-      const { doc, extracted } = entry;
-      const id = String(doc._id);
-      const sku = doc.sku || '';
-      const originalNameVi = cleanText(doc.name);
-      try {
-        const prompt = buildTranslationPrompt(extracted);
-        const rawTranslated = await translator(prompt, extracted, doc);
-        const check = validateTranslation(extracted, rawTranslated);
+    // Giữ đúng thứ tự item gốc trong lô kể cả khi chạy song song
+    const results = new Array(batch.length);
+    let cursor = 0;
+    let completed = 0;
 
-        if (!check.ok) {
-          rejected.push({
-            _id: id,
-            sku,
-            originalNameVi,
-            isRxStrict: extracted.isRxStrict,
-            batchIndex: bIdx + 1,
-            errors: check.errors,
-            warnings: check.warnings,
-            rejectedAt: new Date().toISOString(),
+    async function worker() {
+      while (cursor < batch.length) {
+        const idx = cursor++;
+        const { doc, extracted } = batch[idx];
+        const id = String(doc._id);
+        const sku = doc.sku || '';
+        const originalNameVi = cleanText(doc.name);
+        let outcome;
+        try {
+          const prompt = buildTranslationPrompt(extracted);
+          const rawTranslated = await translateWithRetry(translator, prompt, extracted, doc, {
+            maxRetries,
+            retryDelayMs,
           });
-          continue;
+          const check = validateTranslation(extracted, rawTranslated);
+
+          if (!check.ok) {
+            outcome = {
+              kind: 'rejected',
+              record: {
+                _id: id,
+                sku,
+                originalNameVi,
+                isRxStrict: extracted.isRxStrict,
+                batchIndex: bIdx + 1,
+                errors: check.errors,
+                warnings: check.warnings,
+                rejectedAt: new Date().toISOString(),
+              },
+            };
+          } else {
+            // Format tương thích trực tiếp với `import-medicine-translations.js --demo`
+            const reviewFlags = check.warnings
+              .filter((w) => String(w.code).startsWith('NEGATION_'))
+              .map((w) => w.message);
+            outcome = {
+              kind: 'accepted',
+              needsReview: Boolean(check.needsReview),
+              record: {
+                _id: id,
+                sku,
+                originalNameVi,
+                category: cleanText(doc.category),
+                prescription_status: doc.prescription_status === 1 ? 1 : 0,
+                isRxStrict: extracted.isRxStrict,
+                missingSourceFields: extracted.missingSourceFields,
+                ...(check.needsReview ? { needsReview: true, reviewFlags } : {}),
+                notes: extracted.isRxStrict
+                  ? 'Thuốc kê đơn (Rx strict): chỉ dịch name và active_ingredient.'
+                  : check.warnings.length > 0
+                  ? check.warnings.map((w) => w.message).join(' | ')
+                  : '',
+                translation_en: {
+                  ...check.sanitized,
+                  status: 'DRAFT',
+                  reviewedBy: '',
+                  reviewedAt: null,
+                },
+              },
+            };
+          }
+        } catch (err) {
+          outcome = {
+            kind: 'rejected',
+            record: {
+              _id: id,
+              sku,
+              originalNameVi,
+              isRxStrict: extracted.isRxStrict,
+              batchIndex: bIdx + 1,
+              errors: [{ code: 'TRANSLATOR_ERROR', message: err.message }],
+              warnings: [],
+              rejectedAt: new Date().toISOString(),
+            },
+          };
         }
 
-        // Format tương thích trực tiếp với `import-medicine-translations.js --demo`
-        accepted.push({
-          _id: id,
-          sku,
-          originalNameVi,
-          category: cleanText(doc.category),
-          prescription_status: doc.prescription_status === 1 ? 1 : 0,
-          isRxStrict: extracted.isRxStrict,
-          missingSourceFields: extracted.missingSourceFields,
-          notes: extracted.isRxStrict
-            ? 'Thuốc kê đơn (Rx strict): chỉ dịch name và active_ingredient.'
-            : check.warnings.length > 0
-            ? check.warnings.map((w) => w.message).join(' ')
-            : '',
-          translation_en: {
-            ...check.sanitized,
-            status: 'DRAFT',
-            reviewedBy: '',
-            reviewedAt: null,
-          },
-        });
-      } catch (err) {
-        rejected.push({
-          _id: id,
-          sku,
-          originalNameVi,
-          isRxStrict: extracted.isRxStrict,
-          batchIndex: bIdx + 1,
-          errors: [{ code: 'TRANSLATOR_ERROR', message: err.message }],
-          warnings: [],
-          rejectedAt: new Date().toISOString(),
-        });
+        results[idx] = outcome;
+        completed += 1;
+        if (onProgress) {
+          const statusLabel =
+            outcome.kind === 'rejected'
+              ? `REJECTED (${outcome.record.errors.map((e) => e.code).join(',')})`
+              : outcome.needsReview
+              ? 'FLAGGED'
+              : 'OK';
+          onProgress({
+            batchIndex: bIdx + 1,
+            totalBatches: targetBatches.length,
+            completed,
+            batchLength: batch.length,
+            sku: sku || id,
+            statusLabel,
+          });
+        }
       }
+    }
+
+    const workerCount = Math.min(concurrency, batch.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+    for (const outcome of results) {
+      if (outcome.kind === 'accepted') accepted.push(outcome.record);
+      else rejected.push(outcome.record);
     }
 
     if (typeof options.onBatchComplete === 'function') {
@@ -621,6 +859,7 @@ async function runBatchTranslation(docs, options = {}) {
   return {
     mode: 'CALL_API',
     batchSize,
+    concurrency,
     scope,
     totalDocs: docs.length,
     eligibleCount: plan.eligibleCount,
@@ -660,6 +899,7 @@ function saveOutputFiles({ outputFile, rejectedFile, existingAccepted, newAccept
           draft: mergedItems.filter((i) => i.translation_en?.status === 'DRAFT').length,
           approved: mergedItems.filter((i) => i.translation_en?.status === 'APPROVED').length,
           rejected: mergedItems.filter((i) => i.translation_en?.status === 'REJECTED').length,
+          needsReviewFlagged: mergedItems.filter((i) => Boolean(i.needsReview)).length,
         },
         items: mergedItems,
       },
@@ -705,6 +945,7 @@ function parseCliArgs(argv) {
     scope: 'all',
     batchSize: DEFAULT_BATCH_SIZE,
     maxBatches: 0,
+    concurrency: 3,
     outputFile: DEFAULT_OUTPUT_FILE,
     rejectedFile: DEFAULT_REJECTED_FILE,
     skipFiles: [DEFAULT_EXISTING_DRAFT],
@@ -719,6 +960,7 @@ function parseCliArgs(argv) {
     else if (token === '--scope' && argv[i + 1]) args.scope = argv[++i].trim().toLowerCase();
     else if (token === '--batch-size' && argv[i + 1]) args.batchSize = Math.max(1, Number(argv[++i]) || DEFAULT_BATCH_SIZE);
     else if (token === '--max-batches' && argv[i + 1]) args.maxBatches = Math.max(0, Number(argv[++i]) || 0);
+    else if (token === '--concurrency' && argv[i + 1]) args.concurrency = Math.min(8, Math.max(1, Number(argv[++i]) || 3));
     else if (token === '--out' && argv[i + 1]) args.outputFile = path.resolve(process.cwd(), argv[++i]);
     else if (token === '--rejected' && argv[i + 1]) args.rejectedFile = path.resolve(process.cwd(), argv[++i]);
     else if (token === '--skip-file' && argv[i + 1]) args.skipFiles.push(path.resolve(process.cwd(), argv[++i]));
@@ -786,9 +1028,14 @@ async function runCli(argv = process.argv.slice(2)) {
       scope: args.scope,
       callApi: args.callApi,
       maxBatches: args.maxBatches,
+      concurrency: args.concurrency,
+      maxRetries: 2,
       skipIds,
       translator: async ({ systemPrompt, userPrompt }) =>
         callProviderJson({ provider: args.provider, systemPrompt, userPrompt }),
+      onProgress: ({ batchIndex, totalBatches, completed, batchLength, sku, statusLabel }) => {
+        console.log(`  [Lô ${batchIndex}/${totalBatches} | ${completed}/${batchLength}] ${statusLabel} - ${sku}`);
+      },
       onBatchComplete: async ({ batchIndex, totalBatches, accepted, rejected }) => {
         saveOutputFiles({
           outputFile: args.outputFile,
@@ -836,8 +1083,13 @@ module.exports = {
   hasExistingTranslation,
   extractSourceFields,
   extractStrengthTokens,
+  normalizeDosageWordsForCheck,
   extractDosageNumbers,
   extractAgeTokens,
+  checkTranslationLengthRatio,
+  checkNegationPreservation,
+  isRetryableError,
+  translateWithRetry,
   validateTranslation,
   buildBatches,
   loadExistingIdsFromFile,

@@ -993,7 +993,7 @@ export class MedicineService implements OnModuleInit {
           filterQuery.$and = conditionsCopy;
 
           const [data, total] = await Promise.all([
-            this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description').skip(skip).limit(Number(limit)).lean().exec(),
+            this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(Number(limit)).lean().exec(),
             this.medicineModel.countDocuments(filterQuery).exec(),
           ]);
 
@@ -1106,7 +1106,7 @@ export class MedicineService implements OnModuleInit {
         }
 
         const [data, total] = await Promise.all([
-          this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description').skip(skip).limit(Number(limit)).lean().exec(),
+          this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(Number(limit)).lean().exec(),
           this.medicineModel.countDocuments(filterQuery).exec(),
         ]);
 
