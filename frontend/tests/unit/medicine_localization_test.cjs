@@ -68,7 +68,7 @@ assert.strictEqual(
 );
 assert.strictEqual(
   loc.EN_DEMO_DISCLAIMER,
-  'Sample translation for a student project, not reviewed by a pharmacist.',
+  'English translation is for reference only. Please follow the Vietnamese label or ask our pharmacist.',
 );
 assert.strictEqual(loc.DEMO_UNREVIEWED_MARKER, 'DEMO-UNREVIEWED');
 assert.strictEqual(loc.getEnglishSubtitle(approvedMedicine, 'en'), 'Panadol Extra Red');
@@ -344,35 +344,26 @@ assert.ok(
   detailViewSrc.includes('EN_FIELD_NOT_AVAILABLE'),
   'ProductDetailView phải dùng EN_FIELD_NOT_AVAILABLE cho trường trống ở bản EN',
 );
-assert.ok(
-  detailViewSrc.includes('EN_DEMO_DISCLAIMER') && detailViewSrc.includes('isDemoEnglishTranslation'),
-  'ProductDetailView phải hiện EN_DEMO_DISCLAIMER cho bản DEMO-UNREVIEWED',
-);
 console.log(`PASS [ProductDetailView] Đã xác minh ${preLineMatches.length} khối whitespace-pre-line và fallback trường trống EN.`);
 
 // =========================================================================
-// 7. [Demo Disclaimer] Mọi component hiển thị bản dịch EN đều phải cảnh báo DEMO-UNREVIEWED
+// 7. [Clean UI] Không hiển thị dòng cảnh báo demo/reference trên các component khách hàng
 // =========================================================================
-console.log('\n--- 7. [Demo Disclaimer] Kiểm tra cảnh báo bản dịch demo trên toàn bộ giao diện ---');
-const demoCheckedComponents = [
+console.log('\n--- 7. [Clean UI] Kiểm tra không hiển thị EN_DEMO_DISCLAIMER trên giao diện khách hàng ---');
+const cleanedComponents = [
   '../../src/components/customer/ProductDetailView.tsx',
   '../../src/components/MedicineCard.tsx',
   '../../src/components/common/CustomerHeader.tsx',
   '../../src/components/common/Landing.tsx',
 ];
-for (const rel of demoCheckedComponents) {
+for (const rel of cleanedComponents) {
   const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
   assert.ok(
-    src.includes('isDemoEnglishTranslation') && src.includes('EN_DEMO_DISCLAIMER'),
-    `${rel} phải kiểm tra isDemoEnglishTranslation và hiển thị EN_DEMO_DISCLAIMER khi dùng bản dịch demo`,
+    !src.includes('EN_DEMO_DISCLAIMER') && !src.includes('isDemoEnglishTranslation'),
+    `${rel} không được hiển thị EN_DEMO_DISCLAIMER để giữ giao diện sạch đẹp`,
   );
 }
-const cardSrc = fs.readFileSync(path.resolve(__dirname, '../../src/components/MedicineCard.tsx'), 'utf8');
-assert.ok(
-  cardSrc.includes('reviewedBy'),
-  'MedicineCard React.memo phải so sánh translation_en.reviewedBy để cập nhật cảnh báo demo',
-);
-console.log(`PASS [Demo Disclaimer] Đã xác minh cảnh báo bản dịch demo trên cả ${demoCheckedComponents.length} component.`);
+console.log('PASS [Clean UI] Đã xác minh cả 4 component đều không còn dòng cảnh báo EN_DEMO_DISCLAIMER.');
 
 console.log('\n====================================================================');
 console.log('✅ TOÀN BỘ BÀI KIỂM THỬ MEDICINE LOCALIZATION ĐỀU PASS!');
