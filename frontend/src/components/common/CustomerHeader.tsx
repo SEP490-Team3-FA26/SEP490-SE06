@@ -1155,11 +1155,8 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
               </div>
             </form>
 
-            {/* Giữ chỗ hàng từ khóa (tự xuống dòng ở màn hình hẹp để không cắt tag cuối như Vitamin C). */}
-              <div
-                aria-hidden={showSearchDropdown}
-                className={`min-h-4 shrink-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-tight text-[10.5px] xl:text-[11px] text-sky-100 font-medium px-1 ${showSearchDropdown ? "invisible pointer-events-none" : "visible"}`}
-              >
+            {/* Giữ chỗ hàng từ khóa để header không đổi chiều cao khi mở tìm kiếm. */}
+              <div aria-hidden={showSearchDropdown} className={`h-4 shrink-0 flex items-center gap-2 overflow-x-auto scrollbar-none text-[11px] text-sky-100 font-medium px-1 ${showSearchDropdown ? "invisible pointer-events-none" : "visible"}`}>
                 {headerTrendingTags.map((tag, idx) => (
                   <button
                     key={idx}
