@@ -3,9 +3,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UserService } from '../../apps/user-service/src/user-service.service';
 import { getModelToken, getConnectionToken } from '@nestjs/mongoose';
 import { RpcException } from '@nestjs/microservices';
+import * as crypto from 'crypto';
 
 describe('UserService - getExportJobStatus', () => {
   let service: UserService;
+  const originalEnv = { ...process.env };
 
   const mockModel = {};
   const mockKafkaClient = {
@@ -16,6 +18,10 @@ describe('UserService - getExportJobStatus', () => {
   };
 
   beforeEach(async () => {
+    process.env.MEDICAL_DATA_ENCRYPTION_KEY =
+      process.env.MEDICAL_DATA_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
+    process.env.MEDICAL_DATA_HMAC_KEY =
+      process.env.MEDICAL_DATA_HMAC_KEY || crypto.randomBytes(32).toString('hex');
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UserService,
@@ -39,6 +45,10 @@ describe('UserService - getExportJobStatus', () => {
     }).compile();
 
     service = module.get<UserService>(UserService);
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
   });
 
   it('should throw RpcException if job is not found', async () => {

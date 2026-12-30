@@ -180,5 +180,32 @@ describe('PurchaseRequisitionController (API Gateway)', () => {
 
       await expect(controller.getPurchaseRequisitionById(validId)).rejects.toThrow('Kafka Timeout');
     });
+
+    it('TC-PR-ABNORM-05: [Abnormal Values] update/delete PR ghi đè callerBranchId và callerRole từ JWT để chống giả mạo', async () => {
+      const validId = '6a1f195c9d723929bb2c6a99';
+      mockInventoryClient.send.mockReturnValue(of({ success: true }));
+      const req = { user: { branchId: 'BR-001', role: 'branch' } };
+
+      await controller.updatePurchaseRequisition(
+        validId,
+        { callerBranchId: 'BR-999', callerRole: 'admin', notes: 'test' },
+        req,
+      );
+      expect(mockInventoryClient.send).toHaveBeenLastCalledWith(
+        'inventory.pr.update',
+        expect.objectContaining({
+          id: validId,
+          callerBranchId: 'BR-001',
+          callerRole: 'branch',
+        }),
+      );
+
+      await controller.deletePurchaseRequisition(validId, req);
+      expect(mockInventoryClient.send).toHaveBeenLastCalledWith('inventory.pr.delete', {
+        id: validId,
+        callerBranchId: 'BR-001',
+        callerRole: 'branch',
+      });
+    });
   });
 });

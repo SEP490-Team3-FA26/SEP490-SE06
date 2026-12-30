@@ -626,6 +626,50 @@ describe('PrescriptionController - UC-107 Clinical Allergy & Safety Suite', () =
       expect(chatRes.success).toBe(true);
       expect(chatRes.reply).toContain('Xin chào');
     });
+
+    it('[Normal Values] saveChatSession lưu thành công khi ai-service phản hồi OK', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ success: true, session_id: 'sess-normal-1' }),
+      });
+
+      const res = await controller.saveChatSession(
+        { user: { sub: 'usr-1' } },
+        { session_id: 'sess-normal-1', title: 'Tư vấn Vitamin', messages: [] },
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.session_id).toBe('sess-normal-1');
+    });
+
+    it('[Abnormal Values] saveChatSession giữ nguyên HTTP 502 thay vì ép thành 500 khi ai-service lỗi', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        text: () => Promise.resolve('ai-service error'),
+      });
+
+      await expect(
+        controller.saveChatSession(
+          { user: { sub: 'usr-1' } },
+          { session_id: 'sess-err-1', title: 'Test', messages: [] },
+        ),
+      ).rejects.toMatchObject({ status: 502 });
+    });
+
+    it('[Abnormal Values] saveChatSession fail-closed trả về HTTP 503 khi thiếu INTERNAL_SERVICE_TOKEN', async () => {
+      const prev = process.env.INTERNAL_SERVICE_TOKEN;
+      delete process.env.INTERNAL_SERVICE_TOKEN;
+      try {
+        await expect(
+          controller.saveChatSession(
+            { user: { sub: 'usr-1' } },
+            { session_id: 'sess-no-token', title: 'Test', messages: [] },
+          ),
+        ).rejects.toMatchObject({ status: 503 });
+      } finally {
+        process.env.INTERNAL_SERVICE_TOKEN = prev;
+      }
+    });
   });
 });
 

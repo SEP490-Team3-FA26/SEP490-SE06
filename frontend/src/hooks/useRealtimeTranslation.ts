@@ -251,7 +251,7 @@ export function useRealtimeTranslation(enabled = true) {
         setIsTranslating(false);
       }
     },
-    [ensureSession, customerLanguage, appendTranslationResult],
+    [ensureSession, appendTranslationResult],
   );
 
   const stopRecordingAndTranslate = useCallback(() => {

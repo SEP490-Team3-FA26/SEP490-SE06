@@ -45,6 +45,7 @@ const SUPPORTED_LANGUAGE_LIST = [
 
 const RATE_LIMIT_MAX_REQUESTS = 30;
 const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_PRUNE_THRESHOLD = 200;
 
 @Injectable()
 export class TranslationService implements OnModuleInit {
@@ -124,8 +125,8 @@ export class TranslationService implements OnModuleInit {
 
   private enforceRateLimit(userId: string) {
     const now = Date.now();
-    // Dọn dẹp định kỳ các entry hết hạn để chống rò rỉ bộ nhớ RAM
-    if (this.rateLimits.size > 200) {
+    // Dọn dẹp định kỳ các entry hết hạn khi vượt ngưỡng để chống rò rỉ bộ nhớ RAM
+    if (this.rateLimits.size > RATE_LIMIT_PRUNE_THRESHOLD) {
       for (const [key, item] of this.rateLimits.entries()) {
         if (now > item.resetAt) {
           this.rateLimits.delete(key);
@@ -375,60 +376,84 @@ export class TranslationService implements OnModuleInit {
     });
     await message.save();
 
-    // Tự động cập nhật ngôn ngữ khách khi hệ thống nhận diện được ngôn ngữ khác 'vi'
+    // Cập nhật phiên dịch nguyên tử (atomic) bằng findOneAndUpdate để tránh ghi đè khi có nhiều request đồng thời
+    const setFields: Record<string, any> = {};
+    // Tự động cập nhật ngôn ngữ khách khi hệ thống nhận diện được ngôn ngữ khác 'auto'
     if (
       speakerRole === 'customer' &&
       session.customerLanguage === 'auto' &&
       aiData.source_lang &&
       aiData.source_lang !== 'auto'
     ) {
-      session.customerLanguage = aiData.source_lang;
+      setFields.customerLanguage = aiData.source_lang;
     }
-
-    session.messageCount = (session.messageCount || 0) + 1;
     if (redFlags.length > 0) {
-      session.hasRedFlags = true;
+      setFields.hasRedFlags = true;
     }
     if (aiData.needs_rx_warning) {
-      session.needsRxWarning = true;
-    }
-    if (allergies.length > 0) {
-      const merged = new Set([...(session.detectedAllergies || []), ...allergies]);
-      session.detectedAllergies = Array.from(merged);
+      setFields.needsRxWarning = true;
     }
     if (aiData.symptom_summary_vi) {
-      session.symptomSummaryVi = session.symptomSummaryVi
+      setFields.symptomSummaryVi = session.symptomSummaryVi
         ? `${session.symptomSummaryVi}; ${aiData.symptom_summary_vi}`.slice(0, 1000)
         : String(aiData.symptom_summary_vi).slice(0, 1000);
     }
-    await session.save();
+
+    const update: Record<string, any> = {
+      $inc: { messageCount: 1 },
+    };
+    if (Object.keys(setFields).length > 0) {
+      update.$set = setFields;
+    }
+    if (allergies.length > 0) {
+      update.$addToSet = {
+        detectedAllergies: { $each: allergies },
+      };
+    }
+
+    const updatedSession =
+      (await this.sessionModel.findOneAndUpdate(
+        { sessionId: session.sessionId },
+        update,
+        { new: true },
+      )) || session;
 
     const plainMessage = message.toObject();
-    this.emitRealtime(session.branchId, session.pharmacistId, 'translation:message', {
-      sessionId: session.sessionId,
-      message: plainMessage,
-      customerLanguage: session.customerLanguage,
-    });
+    this.emitRealtime(
+      updatedSession.branchId,
+      updatedSession.pharmacistId,
+      'translation:message',
+      {
+        sessionId: updatedSession.sessionId,
+        message: plainMessage,
+        customerLanguage: updatedSession.customerLanguage,
+      },
+    );
 
     if (redFlags.length > 0) {
-      this.emitRealtime(session.branchId, session.pharmacistId, 'translation:red_flag', {
-        sessionId: session.sessionId,
-        redFlags,
-        detectedAllergies: allergies,
-      });
+      this.emitRealtime(
+        updatedSession.branchId,
+        updatedSession.pharmacistId,
+        'translation:red_flag',
+        {
+          sessionId: updatedSession.sessionId,
+          redFlags,
+          detectedAllergies: allergies,
+        },
+      );
     }
 
     return {
       success: true,
       data: plainMessage,
       session: {
-        sessionId: session.sessionId,
-        customerLanguage: session.customerLanguage,
-        hasRedFlags: session.hasRedFlags,
-        needsRxWarning: session.needsRxWarning,
-        detectedAllergies: session.detectedAllergies,
-        symptomSummaryVi: session.symptomSummaryVi,
-        messageCount: session.messageCount,
+        sessionId: updatedSession.sessionId,
+        customerLanguage: updatedSession.customerLanguage,
+        hasRedFlags: updatedSession.hasRedFlags,
+        needsRxWarning: updatedSession.needsRxWarning,
+        detectedAllergies: updatedSession.detectedAllergies,
+        symptomSummaryVi: updatedSession.symptomSummaryVi,
+        messageCount: updatedSession.messageCount,
       },
     };
   }

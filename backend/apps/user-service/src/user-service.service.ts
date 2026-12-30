@@ -26,6 +26,17 @@ import { ExportJobStatusDto } from './dto/export-job-status.dto';
 import { RpcException } from '@nestjs/microservices';
 import * as bcrypt from 'bcryptjs';
 import { subscribeToKafkaTopics } from '../../api-gateway/src/utils/kafka/kafka.helper';
+import {
+  MEDICAL_ENCRYPTION_VERSION,
+  computeClinicalProfileHash,
+  decryptClinicalSnapshot,
+  decryptMedicalArray,
+  decryptMedicalString,
+  encryptClinicalSnapshot,
+  encryptMedicalArray,
+  encryptMedicalString,
+  verifyClinicalProfileHash,
+} from './utils/medical-crypto.util';
 
 @Injectable()
 export class UserService implements OnModuleInit, OnApplicationShutdown {
@@ -777,17 +788,55 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       tier: tierInfo.name,
       multiplier: tierInfo.multiplier,
       conversionRate: 1,
-      // Hồ sơ y khoa & tiền sử dị ứng theo chuẩn UC-107
-      allergies: user.allergies || [],
-      allergicMedicines: user.allergicMedicines || [],
-      allergicIngredients: user.allergicIngredients || [],
-      chronicConditions: user.chronicConditions || [],
-      bloodType: user.bloodType || null,
-      medicalNotes: user.medicalNotes || null,
+      // Hồ sơ y khoa & tiền sử dị ứng theo chuẩn UC-107 (đã giải mã + kiểm tra toàn vẹn)
+      ...this.buildDecryptedClinicalProfile(user),
+    };
+  }
+
+  /**
+   * Giải mã hồ sơ y khoa & lịch sử chỉnh sửa từ document MongoDB, đồng thời kiểm tra HMAC toàn vẹn.
+   * Fail-safe y tế: nếu chữ ký toàn vẹn không khớp vẫn trả dữ liệu kèm integrityVerified=false
+   * và ghi log cảnh báo để dược sĩ không bị mất thông tin dị ứng khi tư vấn.
+   */
+  private buildDecryptedClinicalProfile(user: any) {
+    const userId = user?._id ? user._id.toString() : '';
+    const decrypted = {
+      allergies: decryptMedicalArray(user.allergies),
+      allergicMedicines: decryptMedicalArray(user.allergicMedicines),
+      allergicIngredients: decryptMedicalArray(user.allergicIngredients),
+      chronicConditions: decryptMedicalArray(user.chronicConditions),
+      bloodType: decryptMedicalString(user.bloodType),
+      medicalNotes: decryptMedicalString(user.medicalNotes),
+    };
+
+    const integrityVerified = verifyClinicalProfileHash(
+      userId,
+      decrypted,
+      user.clinicalProfileIntegrityHash,
+    );
+    if (integrityVerified === false) {
+      this.logger.error(
+        `[SECURITY] Phát hiện hồ sơ y khoa có dấu hiệu chỉnh sửa trái phép ngoài DB: userId=${userId}`,
+      );
+    }
+
+    const decryptedHistory = Array.isArray(user.clinicalProfileHistory)
+      ? [...user.clinicalProfileHistory]
+          .slice(-20)
+          .reverse()
+          .map((entry: any) => ({
+            ...entry,
+            previous: decryptClinicalSnapshot(entry?.previous),
+            next: decryptClinicalSnapshot(entry?.next),
+          }))
+      : [];
+
+    return {
+      ...decrypted,
       hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding || false,
-      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
-        ? [...user.clinicalProfileHistory].slice(-20).reverse()
-        : [],
+      integrityVerified,
+      encryptionVersion: user.clinicalProfileEncryptionVersion || null,
+      clinicalProfileHistory: decryptedHistory,
     };
   }
 
@@ -812,16 +861,7 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       points: currentPoints,
       accumulatedPoints: accPoints,
       tier: tierInfo.name,
-      allergies: user.allergies || [],
-      allergicMedicines: user.allergicMedicines || [],
-      allergicIngredients: user.allergicIngredients || [],
-      chronicConditions: user.chronicConditions || [],
-      bloodType: user.bloodType || null,
-      medicalNotes: user.medicalNotes || null,
-      hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding || false,
-      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
-        ? [...user.clinicalProfileHistory].slice(-20).reverse()
-        : [],
+      ...this.buildDecryptedClinicalProfile(user),
     };
   }
 
@@ -860,6 +900,16 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Không tìm thấy hồ sơ người dùng để cập nhật bệnh án', statusCode: 404 };
     }
 
+    // Giải mã giá trị hiện tại trước khi so sánh để tránh ghi lịch sử sai do lệch ciphertext vs plaintext
+    const currentPlain: Record<string, any> = {
+      allergies: decryptMedicalArray(user.allergies),
+      allergicMedicines: decryptMedicalArray(user.allergicMedicines),
+      allergicIngredients: decryptMedicalArray(user.allergicIngredients),
+      chronicConditions: decryptMedicalArray(user.chronicConditions),
+      bloodType: decryptMedicalString(user.bloodType),
+      medicalNotes: decryptMedicalString(user.medicalNotes),
+    };
+
     // Lưu vết before/after cho từng trường y khoa có thay đổi thực tế
     const trackedFields = [
       'allergies',
@@ -876,8 +926,12 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
 
     for (const field of trackedFields) {
       if (data[field] === undefined) continue;
-      const oldVal = Array.isArray(user[field]) ? [...user[field]] : (user[field] ?? null);
-      const newVal = Array.isArray(data[field]) ? [...(data[field] as string[])] : (data[field] ?? null);
+      const oldVal = Array.isArray(currentPlain[field])
+        ? [...currentPlain[field]]
+        : (currentPlain[field] ?? null);
+      const newVal = Array.isArray(data[field])
+        ? [...(data[field] as string[])]
+        : (data[field] ?? null);
       if (JSON.stringify(oldVal) !== JSON.stringify(newVal)) {
         previous[field] = oldVal;
         next[field] = newVal;
@@ -885,15 +939,39 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       }
     }
 
-    // Cập nhật các trường thông tin y khoa nếu có truyền vào
-    if (data.allergies !== undefined) user.allergies = data.allergies;
-    if (data.allergicMedicines !== undefined) user.allergicMedicines = data.allergicMedicines;
-    if (data.allergicIngredients !== undefined) user.allergicIngredients = data.allergicIngredients;
-    if (data.chronicConditions !== undefined) user.chronicConditions = data.chronicConditions;
-    if (data.bloodType !== undefined) user.bloodType = data.bloodType;
-    if (data.medicalNotes !== undefined) user.medicalNotes = data.medicalNotes;
+    // Tổng hợp hồ sơ dạng rõ sau khi cập nhật
+    const nextPlain = {
+      allergies: data.allergies !== undefined ? data.allergies : currentPlain.allergies,
+      allergicMedicines:
+        data.allergicMedicines !== undefined
+          ? data.allergicMedicines
+          : currentPlain.allergicMedicines,
+      allergicIngredients:
+        data.allergicIngredients !== undefined
+          ? data.allergicIngredients
+          : currentPlain.allergicIngredients,
+      chronicConditions:
+        data.chronicConditions !== undefined
+          ? data.chronicConditions
+          : currentPlain.chronicConditions,
+      bloodType: data.bloodType !== undefined ? data.bloodType : currentPlain.bloodType,
+      medicalNotes: data.medicalNotes !== undefined ? data.medicalNotes : currentPlain.medicalNotes,
+    };
 
-    // Ghi thêm bản ghi lịch sử chỉnh sửa (chỉ append, không xóa vết dị ứng cũ)
+    // Mã hóa 2 chiều (AES-256-GCM) toàn bộ 6 trường y khoa trước khi lưu DB
+    user.allergies = encryptMedicalArray(nextPlain.allergies);
+    user.allergicMedicines = encryptMedicalArray(nextPlain.allergicMedicines);
+    user.allergicIngredients = encryptMedicalArray(nextPlain.allergicIngredients);
+    user.chronicConditions = encryptMedicalArray(nextPlain.chronicConditions);
+    user.bloodType = encryptMedicalString(nextPlain.bloodType);
+    user.medicalNotes = encryptMedicalString(nextPlain.medicalNotes);
+
+    // Gắn mã băm toàn vẹn HMAC-SHA256 (ràng buộc theo userId) và phiên bản mã hóa
+    const userIdStr = user._id.toString();
+    user.clinicalProfileIntegrityHash = computeClinicalProfileHash(userIdStr, nextPlain);
+    user.clinicalProfileEncryptionVersion = MEDICAL_ENCRYPTION_VERSION;
+
+    // Ghi thêm bản ghi lịch sử chỉnh sửa (chỉ append, mã hóa luôn previous/next, giữ rõ updatedBy ai chỉnh sửa)
     if (changedFields.length > 0) {
       const existingHistory = Array.isArray(user.clinicalProfileHistory)
         ? [...user.clinicalProfileHistory]
@@ -904,12 +982,12 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
         source: data.source || 'UNKNOWN',
         reason: data.reason || '',
         changedFields,
-        previous,
-        next,
+        previous: encryptClinicalSnapshot(previous),
+        next: encryptClinicalSnapshot(next),
       });
       user.clinicalProfileHistory = existingHistory;
     }
-    
+
     // Cập nhật trạng thái hoàn thành onboarding y tế
     if (data.hasCompletedHealthOnboarding !== undefined) {
       user.hasCompletedHealthOnboarding = data.hasCompletedHealthOnboarding;
@@ -921,20 +999,11 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
 
     return {
       success: true,
-      userId: user._id.toString(),
+      userId: userIdStr,
       fullName: user.fullName,
       phone: user.phone,
       email: user.email,
-      allergies: user.allergies || [],
-      allergicMedicines: user.allergicMedicines || [],
-      allergicIngredients: user.allergicIngredients || [],
-      chronicConditions: user.chronicConditions || [],
-      bloodType: user.bloodType || null,
-      medicalNotes: user.medicalNotes || null,
-      hasCompletedHealthOnboarding: user.hasCompletedHealthOnboarding,
-      clinicalProfileHistory: Array.isArray(user.clinicalProfileHistory)
-        ? [...user.clinicalProfileHistory].slice(-20).reverse()
-        : [],
+      ...this.buildDecryptedClinicalProfile(user),
     };
   }
 
@@ -1708,14 +1777,31 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
 
   async listEmployees(query: any) {
     this.logger.log('Admin listing employees');
-    // Mặc định bỏ qua role 'user' (khách hàng)
+    const ALLOWED_EMPLOYEE_ROLES = [
+      'admin',
+      'director',
+      'head_branch',
+      'warehouse',
+      'branch',
+      'pharmacist',
+      'moh_inspector',
+    ];
+    const reqRole = String(query?.requesterRole || '').toLowerCase();
+    const isBranchScoped = ['branch', 'pharmacist'].includes(reqRole);
+
+    // Mặc định chỉ trả tài khoản nhân sự, tuyệt đối không trả role 'user' (khách hàng)
     const filter: any = { role: { $ne: 'user' } };
     if (query?.role) {
-      filter.role = query.role;
+      const requestedRole = String(query.role).toLowerCase().trim();
+      if (!ALLOWED_EMPLOYEE_ROLES.includes(requestedRole)) {
+        return { error: true, message: 'Vai trò nhân viên không hợp lệ', statusCode: 400 };
+      }
+      filter.role = requestedRole;
     }
-    
-    if (query?.unassigned === 'true' || query?.unassigned === true) {
-      filter.branchId = { $in: [null, ""] };
+
+    // Dược sĩ / quản lý chi nhánh luôn bị khóa trong chi nhánh, không cho bỏ qua bằng unassigned=true
+    if (!isBranchScoped && (query?.unassigned === 'true' || query?.unassigned === true)) {
+      filter.branchId = { $in: [null, ''] };
     } else if (query?.branchId) {
       const branchConditions: any[] = [{ branchId: query.branchId }, { branchId: String(query.branchId) }];
       if (Types.ObjectId.isValid(query.branchId)) {
@@ -1724,7 +1810,25 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       filter.$or = branchConditions;
     }
 
-    const employees = await this.userModel.find(filter).select('-passwordHash').sort({ createdAt: -1 }).exec();
+    // Giới hạn phân trang nhằm tránh tràn gói tin Kafka 1MB
+    const safePage = Math.max(1, Number(query?.page) || 1);
+    const safeLimit = Math.min(Math.max(1, Number(query?.limit) || 20), 100);
+    const skip = (safePage - 1) * safeLimit;
+
+    // Ẩn các trường nhạy cảm bổ sung khi người gọi là dược sĩ
+    const projection =
+      reqRole === 'pharmacist'
+        ? '-passwordHash -salary -baseSalary -bankAccount -bankName -taxCode -idCardNumber -medicalNotes'
+        : '-passwordHash';
+
+    const employees = await this.userModel
+      .find(filter)
+      .select(projection)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeLimit)
+      .lean()
+      .exec();
     return employees;
   }
 
@@ -1884,6 +1988,21 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
       return { error: true, message: 'Nhân viên không tồn tại', statusCode: 404 };
     }
 
+    // Đồng bộ trạng thái khóa/mở khóa sang Auth Service để thu hồi JWT
+    if (this.authClient && typeof this.authClient.emit === 'function') {
+      try {
+        this.authClient.emit('auth.employee.status_sync', {
+          _id: updatedEmployee._id ? updatedEmployee._id.toString() : id,
+          email: updatedEmployee.email,
+          isActive: updatedEmployee.isActive,
+          role: updatedEmployee.role,
+          branchId: updatedEmployee.branchId,
+        });
+      } catch (err: any) {
+        this.logger.warn(`Lỗi đồng bộ trạng thái khóa nhân sự sang Auth Service: ${err.message}`);
+      }
+    }
+
     const result = updatedEmployee.toObject();
     delete result.passwordHash;
     return result;
@@ -1912,6 +2031,21 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
     }
 
     await this.userModel.findByIdAndDelete(id).exec();
+
+    // Đồng bộ sự kiện xóa nhân sự sang Auth Service để khóa và thu hồi toàn bộ JWT
+    if (this.authClient && typeof this.authClient.emit === 'function') {
+      try {
+        this.authClient.emit('auth.employee.status_sync', {
+          _id: employee._id ? employee._id.toString() : id,
+          email: employee.email,
+          isActive: false,
+          deleted: true,
+        });
+      } catch (err: any) {
+        this.logger.warn(`Lỗi đồng bộ xóa nhân sự sang Auth Service: ${err.message}`);
+      }
+    }
+
     return { success: true, message: 'Xóa nhân viên thành công' };
   }
 

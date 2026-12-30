@@ -82,9 +82,9 @@ describe('SalesController', () => {
       const mockResult = [{ _id: 'order-1', patientPhone: '09999999' }];
       mockSalesService.listSalesOrders.mockResolvedValue(mockResult);
 
-      const result = await controller.listSalesOrders({ search: '09999999' });
+      const result = await controller.listSalesOrders({ search: '09999999', branchId: 'BR-001', role: 'branch' });
       expect(result).toBe(mockResult);
-      expect(service.listSalesOrders).toHaveBeenCalledWith('09999999', undefined);
+      expect(service.listSalesOrders).toHaveBeenCalledWith('09999999', undefined, 'BR-001', 'branch');
     });
   });
 

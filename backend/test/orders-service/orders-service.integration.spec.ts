@@ -2,8 +2,8 @@
 /// <reference types="jest" />
 import mongoose, { Model } from 'mongoose';
 import { startTestContainer, TestContainerEnvironment } from '../test-container.helper';
-import { Order, OrderSchema } from '../../apps/orders-service/src/schemas/order.schema';
-import { Voucher, VoucherSchema } from '../../apps/orders-service/src/schemas/voucher.schema';
+import { Order, OrderSchema } from '../../apps/orders-service/src/orders/order.schema';
+import { Voucher, VoucherSchema } from '../../apps/orders-service/src/vouchers/schemas/voucher.schema';
 
 describe('Order Management Integration Test with Test Container (Report 5: F02 & F03)', () => {
   let testEnv: TestContainerEnvironment;
