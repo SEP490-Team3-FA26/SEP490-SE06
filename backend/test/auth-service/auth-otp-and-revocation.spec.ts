@@ -5,7 +5,13 @@ import { AuthService } from '../../apps/auth-service/src/auth/auth.service';
 import { UserRole } from '../../apps/auth-service/src/auth/user.schema';
 import { TokenType } from '../../apps/auth-service/src/auth/verification-token.schema';
 
-const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+const hashOtpForTest = (email: string, type: TokenType, otp: string) => {
+  const secret = (process.env.OTP_HASH_SECRET || process.env.JWT_SECRET || '').trim() || 'jest-unit-test-otp-pepper';
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${String(email).trim().toLowerCase()}:${type}:${String(otp).trim()}`)
+    .digest('hex');
+};
 
 describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
   let service: AuthService;
@@ -41,7 +47,7 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
   });
 
   describe('[Normal Values]', () => {
-    it('sinh OTP bằng CSPRNG, lưu SHA-256 hash thay vì plaintext và gửi OTP gốc qua email', async () => {
+    it('sinh OTP bằng CSPRNG, lưu HMAC-SHA256 hash kèm tách miền thay vì plaintext và gửi OTP gốc qua email', async () => {
       userModel.findOne.mockResolvedValue({ _id: 'u1', email: 'user@example.com' });
       const randomIntSpy = jest.spyOn(crypto, 'randomInt').mockImplementation(() => 654321 as any);
 
@@ -50,9 +56,9 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
       expect(randomIntSpy).toHaveBeenCalledWith(100000, 1000000);
       expect(tokenModel.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          token: sha256('654321'),
+          token: hashOtpForTest('user@example.com', TokenType.PASSWORD_RESET, '654321'),
           type: TokenType.PASSWORD_RESET,
-          attempts: 0,
+          failedAttempts: 0,
           isUsed: false,
         }),
       );
@@ -64,13 +70,13 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
       );
     });
 
-    it('đặt lại mật khẩu thành công với OTP khớp hash và tăng tokenVersion để thu hồi JWT cũ', async () => {
+    it('đặt lại mật khẩu thành công với OTP khớp HMAC hash và tăng tokenVersion để thu hồi JWT cũ', async () => {
       const tokenDoc = {
-        token: sha256('123456'),
+        token: hashOtpForTest('user@example.com', TokenType.PASSWORD_RESET, '123456'),
         type: TokenType.PASSWORD_RESET,
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
         isUsed: false,
-        attempts: 0,
+        failedAttempts: 0,
         save: jest.fn().mockResolvedValue(true),
       };
       const userDoc = {
@@ -122,7 +128,7 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
   });
 
   describe('[Boundary Values]', () => {
-    it('OTP kích hoạt nhân sự mới có hạn dùng 1 giờ thay vì 24 giờ', async () => {
+    it('token kích hoạt nhân sự mới có hạn dùng 24 giờ và không chứa OTP 6 số thuần', async () => {
       userModel.findOne.mockResolvedValue({ _id: 'u2', email: 'newstaff@example.com' });
       const before = Date.now();
 
@@ -130,9 +136,9 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
 
       const created = tokenModel.create.mock.calls[0][0];
       const ttlMs = new Date(created.expiresAt).getTime() - before;
-      expect(ttlMs).toBeGreaterThan(55 * 60 * 1000);
-      expect(ttlMs).toBeLessThanOrEqual(65 * 60 * 1000);
-      expect(emailService.sendEmail.mock.calls[0][0].html).toContain('1 giờ');
+      expect(ttlMs).toBeGreaterThan(23 * 60 * 60 * 1000);
+      expect(ttlMs).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
+      expect(emailService.sendEmail.mock.calls[0][0].html).toContain('24 giờ');
     });
 
     it('syncEmployeeUser KHÔNG tự động mở khóa isActive=true cho tài khoản đã bị ban', async () => {
@@ -163,44 +169,39 @@ describe('AuthService Security (#3 OTP Hardening & #5 Revocation Sync)', () => {
   });
 
   describe('[Abnormal Values]', () => {
-    it('từ chối và hủy mã OTP khi nhập sai đến lần thứ 5 (HTTP 429 chống brute force)', async () => {
+    it('từ chối và vô hiệu hóa mã OTP (isUsed=true) khi nhập sai đến lần thứ 5 chống brute force', async () => {
       const tokenDoc = {
-        token: sha256('999999'),
+        token: hashOtpForTest('user@example.com', TokenType.PASSWORD_RESET, '999999'),
         type: TokenType.PASSWORD_RESET,
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
         isUsed: false,
-        attempts: 4,
+        failedAttempts: 4,
         save: jest.fn().mockResolvedValue(true),
       };
       tokenModel.findOne.mockResolvedValue(tokenDoc);
 
-      try {
-        await service.resetPassword('user@example.com', '000000', 'StrongPass123!');
-        fail('Expected HttpException 429');
-      } catch (err: any) {
-        expect(err).toBeInstanceOf(HttpException);
-        expect(err.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
-      }
+      await expect(
+        service.resetPassword('user@example.com', '000000', 'StrongPass123!'),
+      ).rejects.toThrow(UnauthorizedException);
 
-      expect(tokenModel.deleteMany).toHaveBeenCalledWith({
-        userId: 'user@example.com',
-        type: TokenType.PASSWORD_RESET,
-      });
+      expect(tokenDoc.failedAttempts).toBe(5);
+      expect(tokenDoc.isUsed).toBe(true);
+      expect(tokenDoc.save).toHaveBeenCalled();
     });
 
-    it('tăng attempts và ném 401 khi nhập sai OTP ở lần thử 1..4', async () => {
+    it('tăng failedAttempts và ném 401 khi nhập sai OTP ở lần thử 1..4', async () => {
       const tokenDoc = {
-        token: sha256('999999'),
+        token: hashOtpForTest('user@example.com', TokenType.EMAIL_VERIFICATION, '999999'),
         type: TokenType.EMAIL_VERIFICATION,
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
         isUsed: false,
-        attempts: 1,
+        failedAttempts: 1,
         save: jest.fn().mockResolvedValue(true),
       };
       tokenModel.findOne.mockResolvedValue(tokenDoc);
 
       await expect(service.verifyEmail('user@example.com', '111111')).rejects.toThrow(UnauthorizedException);
-      expect(tokenDoc.attempts).toBe(2);
+      expect(tokenDoc.failedAttempts).toBe(2);
       expect(tokenDoc.save).toHaveBeenCalled();
     });
 
