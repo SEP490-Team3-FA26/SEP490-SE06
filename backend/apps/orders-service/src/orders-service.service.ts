@@ -6,14 +6,14 @@ import { ConfigService } from '@nestjs/config';
 import { ClientKafka } from '@nestjs/microservices';
 import { PayOS } from '@payos/node';
 import { timeout } from 'rxjs';
-import { Order } from './schemas/order.schema';
-import { CreateOrderDto } from './dto/create-order.dto';
-import { Voucher } from './schemas/voucher.schema';
-import { Expense } from './schemas/expense.schema';
-import { PaymentWebhookLog, PaymentWebhookLogDocument } from './schemas/payment-webhook-log.schema';
-import { PaymentReconciliation, PaymentReconciliationDocument } from './schemas/payment-reconciliation.schema';
-import { PaymentVoucher, PaymentVoucherDocument } from './schemas/payment-voucher.schema';
-import { MarketingCampaign } from './schemas/marketing-campaign.schema';
+import { Order } from './orders/order.schema';
+import { CreateOrderDto } from './orders/create-order.dto';
+import { Voucher } from './vouchers/schemas/voucher.schema';
+import { Expense } from './finance/schemas/expense.schema';
+import { PaymentWebhookLog, PaymentWebhookLogDocument } from './payments/schemas/payment-webhook-log.schema';
+import { PaymentReconciliation, PaymentReconciliationDocument } from './payments/schemas/payment-reconciliation.schema';
+import { PaymentVoucher, PaymentVoucherDocument } from './finance/schemas/payment-voucher.schema';
+import { MarketingCampaign } from './vouchers/schemas/marketing-campaign.schema';
 import { subscribeToKafkaTopics, sendKafkaMessage } from '../../api-gateway/src/utils/kafka/kafka.helper';
 
 const DEFAULT_PHONE_NUMBER = '0900000000';
@@ -44,6 +44,9 @@ export class OrdersServiceService implements OnModuleInit {
     this.payos = new PayOS({ clientId, apiKey, checksumKey });
   }
 
+  // =========================================================================
+  // 1. VÒNG ĐỜI MODULE & DỌN DẸP ĐƠN HÀNG QUÁ HẠN (LIFECYCLE)
+  // =========================================================================
   async onModuleInit() {
     await subscribeToKafkaTopics(
       this.inventoryClient,
@@ -114,6 +117,9 @@ export class OrdersServiceService implements OnModuleInit {
   }
 
 
+  // =========================================================================
+  // 2. NGHIỆP VỤ ĐƠN HÀNG & THANH TOÁN PAYOS (ORDERS DOMAIN)
+  // =========================================================================
   async createOrder(rawData: any) {
     let data = rawData;
     if (typeof rawData === 'string') {
@@ -1396,6 +1402,9 @@ export class OrdersServiceService implements OnModuleInit {
     };
   }
 
+  // =========================================================================
+  // 3. QUẢN LÝ CHI PHÍ & DÒNG TIỀN (FINANCE DOMAIN - EXPENSES)
+  // =========================================================================
   async createExpense(data: any) {
     try {
       this.logger.log(`[createExpense] Logging fixed expense: ${data?.title}`);
@@ -2353,6 +2362,9 @@ export class OrdersServiceService implements OnModuleInit {
     }
   }
 
+  // =========================================================================
+  // 4. TỔNG HỢP BÁO CÁO CA TRỰC, KPI DƯỢC SĨ & PHÂN TÍCH RFM (ANALYTICS)
+  // =========================================================================
   /**
    * Tổng hợp doanh số đơn hàng theo ca trực phục vụ Bàn Giao Ca (Shift Handover)
    */

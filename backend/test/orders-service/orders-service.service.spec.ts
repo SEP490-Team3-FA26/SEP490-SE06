@@ -2,13 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { OrdersServiceService } from '../../apps/orders-service/src/orders-service.service';
-import { Order } from '../../apps/orders-service/src/schemas/order.schema';
-import { Voucher } from '../../apps/orders-service/src/schemas/voucher.schema';
-import { Expense } from '../../apps/orders-service/src/schemas/expense.schema';
-import { PaymentWebhookLog } from '../../apps/orders-service/src/schemas/payment-webhook-log.schema';
-import { PaymentReconciliation } from '../../apps/orders-service/src/schemas/payment-reconciliation.schema';
-import { PaymentVoucher } from '../../apps/orders-service/src/schemas/payment-voucher.schema';
-import { MarketingCampaign } from '../../apps/orders-service/src/schemas/marketing-campaign.schema';
+import { Order } from '../../apps/orders-service/src/orders/order.schema';
+import { Voucher } from '../../apps/orders-service/src/vouchers/schemas/voucher.schema';
+import { Expense } from '../../apps/orders-service/src/finance/schemas/expense.schema';
+import { PaymentWebhookLog } from '../../apps/orders-service/src/payments/schemas/payment-webhook-log.schema';
+import { PaymentReconciliation } from '../../apps/orders-service/src/payments/schemas/payment-reconciliation.schema';
+import { PaymentVoucher } from '../../apps/orders-service/src/finance/schemas/payment-voucher.schema';
+import { MarketingCampaign } from '../../apps/orders-service/src/vouchers/schemas/marketing-campaign.schema';
 
 // Bộ kiểm thử đơn vị cho phân trang và giới hạn kích thước gói tin Kafka trong OrdersServiceService
 describe('OrdersServiceService - Pagination & Kafka Ceiling', () => {
