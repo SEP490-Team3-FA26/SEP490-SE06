@@ -276,9 +276,15 @@ export class PurchaseRequisitionController implements OnModuleInit {
   }
 
   @Patch(':id')
-  async updatePurchaseRequisition(@Param('id') id: string, @Body() data: any) {
+  async updatePurchaseRequisition(@Param('id') id: string, @Body() data: any, @Req() req: any) {
     assertValidObjectId(id, 'Mã PR');
-    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update', { id, ...data });
+    // Đặt callerBranchId/callerRole sau ...data để client không thể giả mạo phạm vi chi nhánh
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update', {
+      ...data,
+      id,
+      callerBranchId: req?.user?.branchId,
+      callerRole: req?.user?.role,
+    });
 
     if (this.websocketGateway.server) {
       this.websocketGateway.server.emit('pr_updated', { id });
@@ -288,9 +294,14 @@ export class PurchaseRequisitionController implements OnModuleInit {
   }
 
   @Delete(':id')
-  async deletePurchaseRequisition(@Param('id') id: string) {
+  async deletePurchaseRequisition(@Param('id') id: string, @Req() req: any) {
     assertValidObjectId(id, 'Mã PR');
-    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.delete', { id });
+    // Đính kèm thông tin chi nhánh và vai trò từ JWT để service chặn xóa chéo chi nhánh
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.delete', {
+      id,
+      callerBranchId: req?.user?.branchId,
+      callerRole: req?.user?.role,
+    });
 
     if (this.websocketGateway.server) {
       this.websocketGateway.server.emit('pr_updated', { id });

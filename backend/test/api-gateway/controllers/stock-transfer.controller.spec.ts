@@ -67,6 +67,8 @@ describe('StockTransferController - Routing, DTO & Branch Scoping', () => {
         expect.objectContaining({
           transferId: '507f1f77bcf86cd799439011',
           receivedBy: 'Dược sĩ Q3',
+          callerBranchId: 'BR_Q3',
+          callerRole: 'pharmacist',
         }),
       );
     });

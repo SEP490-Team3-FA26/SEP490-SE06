@@ -1,36 +1,77 @@
-from typing import List, Tuple, Dict, Any
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Query, Header, Depends, status, BackgroundTasks
-from fastapi.responses import FileResponse
+import base64
+import json
+import os
+import re
+import time
+import traceback
+import uuid
+from datetime import datetime
+from secrets import compare_digest
+from typing import Any, List, Tuple
 
-from services.stt_service import transcribe_audio
+import httpx
+import pymongo
+from bson import ObjectId
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse
+from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+from schemas.prescription import (
+    ChatMessage,
+    ChatRequest,
+    ExportMarkdownRequest,
+    InteractionRequest,
+    RenameSessionRequest,
+    SaveSessionRequest,
+    ScanSampleRequest,
+    SeasonalAnalysisRequest,
+    SymptomRequest,
+    VerifyCountRequest,
+)
+from services.business_validator import validate_and_consolidate
+from services.cache_service import prescription_cache
+from services.db_service import (
+    format_recent_orders_context,
+    get_mongo_collection,
+    get_mongo_db,
+    get_user_recent_orders,
+    validate_drugs_in_inventory,
+)
+from services.drug_normalizer import normalize_extracted_items
+from services.gemini_vision_service import analyze_prescription_images
 from services.llm_service import (
     check_drug_interactions,
-    generate_prescription,
-    generate_chat_consultation,
-    enforce_chat_policy_guardrails,
-    normalize_transcript_for_retrieval,
     check_safety_guardrails,
+    enforce_chat_policy_guardrails,
     extract_vision_keywords_for_rag,
+    generate_chat_consultation,
+    generate_prescription,
+    normalize_transcript_for_retrieval,
     summarize_chat_history,
 )
+from services.medicine_matcher import match_medicines_with_db
 from services.rag_service import (
     RAGServiceUnavailable,
-    retrieve_medical_context,
     get_embedding,
     get_qdrant_client,
+    retrieve_medical_context,
 )
-from services.db_service import (
-    validate_drugs_in_inventory,
-    get_user_recent_orders,
-    format_recent_orders_context,
-)
-import time
-import os
-from secrets import compare_digest
-import re
-import traceback
-import pymongo
-import json
+from services.stt_service import transcribe_audio
+
+# =============================================================================
+# 1. XÁC THỰC NỘI BỘ & KHỞI TẠO ROUTER (FAIL-CLOSED)
+# =============================================================================
 
 def _b64url_decode(data: str) -> bytes:
     """Giải mã Base64URL an toàn cho JWT (tự bù padding '=')."""
@@ -100,6 +141,10 @@ async def verify_internal_token(
 
 router = APIRouter(dependencies=[Depends(verify_internal_token)])
 
+# =============================================================================
+# 2. KẾT NỐI MONGODB & TIỆN ÍCH CHUẨN HÓA DỮ LIỆU
+# =============================================================================
+
 _mongo_client: pymongo.MongoClient | None = None
 
 def get_mongo_client() -> pymongo.MongoClient:
@@ -114,8 +159,6 @@ def get_mongo_client() -> pymongo.MongoClient:
             serverSelectionTimeoutMS=5000,
         )
     return _mongo_client
-
-from services.db_service import get_mongo_db, get_mongo_collection
 
 def get_chat_sessions_collection():
     db = get_mongo_db()
@@ -358,6 +401,10 @@ async def build_prescription_scan_response(ocr_result: dict, start_time: float):
         "processing_time_sec": round(time.time() - start_time, 2),
     }
 
+# =============================================================================
+# 3. CHUYỂN ĐỔI GIỌNG NÓI & TƯ VẤN KÊ ĐƠN (STT + RAG + LLM)
+# =============================================================================
+
 @router.post("/api/ai/transcribe")
 async def transcribe_speech_only(
     audio: UploadFile = File(...)
@@ -445,12 +492,6 @@ async def recommend_prescription(
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-from pydantic import BaseModel
-
-class SymptomRequest(BaseModel):
-    symptoms: str
-    branch_id: str | None = None
-
 @router.post("/api/ai/symptom-consult")
 async def symptom_consult(req: SymptomRequest):
     start_time = time.time()
@@ -497,6 +538,10 @@ async def symptom_consult(req: SymptomRequest):
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
+
+# =============================================================================
+# 4. CHATBOT TƯ VẤN SỨC KHỎE ĐA LƯỢT & QUẢN LÝ PHIÊN HỘI THOẠI
+# =============================================================================
 
 def enrich_drugs_with_inventory(recommended_drugs: list[dict]) -> list[dict]:
     """
@@ -669,27 +714,6 @@ def filter_safe_and_unique_drugs(
 
     final_warnings = " ".join(warnings_list).strip()
     return unique_drugs, final_warnings
-
-class ChatMessage(BaseModel):
-    role: str
-    content: str
-
-class ChatRequest(BaseModel):
-    user_id: str | None = None
-    message: str = ""
-    history: list[ChatMessage] = []
-    age_group: str | None = None
-    gender: str | None = None
-    allergies: list[str] = []
-    allergic_medicines: list[str] = []
-    allergic_ingredients: list[str] = []
-    chronic_conditions: list[str] = []
-    blood_type: str | None = None
-    medical_notes: str | None = None
-    image_base64: str | None = None
-    user_id: str | None = None
-    session_id: str | None = None
-    image_url: str | None = None
 
 
 async def _update_session_rolling_summary(user_id: str, session_id: str):
@@ -956,20 +980,6 @@ async def chat_consult(req: ChatRequest, background_tasks: BackgroundTasks):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-class SaveSessionRequest(BaseModel):
-    user_id: str
-    session_id: str
-    title: str
-    messages: list[dict] = []
-    created_at: int | None = None
-    updated_at: int | None = None
-    replace_messages: bool = False
-
-
-class RenameSessionRequest(BaseModel):
-    user_id: str
-    title: str
-
 
 @router.get("/api/ai/chat/sessions")
 async def get_chat_sessions(user_id: str, page: int = 1, limit: int = 20):
@@ -1225,6 +1235,10 @@ async def delete_chat_session(session_id: str, user_id: str):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+# =============================================================================
+# 5. ĐỒNG BỘ KHO TRI THỨC QDRANT & TRA CỨU THUỐC NGỮ NGHĨA
+# =============================================================================
+
 @router.post("/api/ai/sync-database")
 async def sync_database_to_ai(background_tasks: BackgroundTasks):
     """
@@ -1233,7 +1247,7 @@ async def sync_database_to_ai(background_tasks: BackgroundTasks):
     def run_sync():
         try:
             print("[AI Service] Đang đồng bộ hóa dữ liệu thuốc mới từ MongoDB sang Qdrant...", flush=True)
-            from scripts.index_from_mongo import main as index_db
+            from resources.scripts.index_from_mongo import main as index_db
             index_db()
             print("[AI Service] Đã hoàn tất đồng bộ hóa dữ liệu vào AI Knowledge Base!", flush=True)
         except Exception as e:
@@ -1244,8 +1258,6 @@ async def sync_database_to_ai(background_tasks: BackgroundTasks):
         "status": "triggered",
         "message": "Đã kích hoạt tiến trình đồng bộ dữ liệu mới từ MongoDB vào kho tri thức AI ngầm."
     }
-
-from qdrant_client.models import Filter, FieldCondition, MatchValue
 
 @router.get("/api/ai/medicines")
 async def get_medicines_ai(
@@ -1422,10 +1434,9 @@ async def get_medicines_ai(
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-from pydantic import BaseModel
-
-class InteractionRequest(BaseModel):
-    medicines: list[str]
+# =============================================================================
+# 6. KIỂM TRA TƯƠNG TÁC THUỐC & CHẤT CẤM
+# =============================================================================
 
 BANNED_SUBSTANCE_KEYWORDS = [
     "thuốc lá", "thuoc la", "cần sa", "can sa", "420", "cannabis", "marijuana",
@@ -1614,23 +1625,13 @@ async def check_interactions(req: InteractionRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-# ==========================================
-# GOODS RECEIPT INSPECTION & VERIFICATION API
-# ==========================================
-
-import base64
-import httpx
-from datetime import datetime
-from bson import ObjectId
-from fastapi import status
+# =============================================================================
+# 7. KIỂM ĐỊNH NHẬP KHO (GRN) & ĐẾM HỘP BẰNG ROBOFLOW VISION
+# =============================================================================
 
 # Ensure uploads directory exists
-UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "uploads")
+UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "static", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-class VerifyCountRequest(BaseModel):
-    actualQty: int
-    verifiedBy: str
 
 @router.get("/static/uploads/{filename}")
 async def get_uploaded_file(filename: str):
@@ -2201,14 +2202,12 @@ async def get_inspection_record(receiptId: str, receiptItemId: str):
 
 
 
+# =============================================================================
+# 8. PHÂN TÍCH XU HƯỚNG MÙA VỤ
+# =============================================================================
+
 # Tuyến /api/ai/forecast được quản lý và xử lý tập trung bởi routers/forecast.py (PyTorch GPU Batch Forecaster)
 
-
-class SeasonalAnalysisRequest(BaseModel):
-    dataset: list
-    weatherRegion: str
-    currentSeason: str
-    currentMonth: str
 
 @router.post("/api/ai/seasonal-analysis")
 async def generate_seasonal_analysis_endpoint(req: SeasonalAnalysisRequest):
@@ -2220,9 +2219,9 @@ async def generate_seasonal_analysis_endpoint(req: SeasonalAnalysisRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-# ==========================================
-# AI PRESCRIPTION SCAN – OCR + RAG + LLM
-# ==========================================
+# =============================================================================
+# 9. QUÉT ĐƠN THUỐC AI (V1 OCR + RAG + LLM & V2 GEMINI MULTIMODAL)
+# =============================================================================
 
 @router.post("/api/ai/scan-prescription")
 async def scan_prescription_image(
@@ -2285,12 +2284,6 @@ async def scan_prescription_image(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-class ExportMarkdownRequest(BaseModel):
-    ocr_result: dict
-    match_result: dict
-    inventory_status: dict | None = None
-
-
 @router.post("/api/ai/export-prescription-md")
 async def export_prescription_markdown(req: ExportMarkdownRequest):
     """
@@ -2308,17 +2301,13 @@ async def export_prescription_markdown(req: ExportMarkdownRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-class ScanSampleRequest(BaseModel):
-    filename: str = "image.png"
-
-
 @router.get("/api/ai/sample-prescriptions")
 async def get_sample_prescriptions():
     """
-    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu dataset/dataSamplePresition
+    Lấy danh sách các ảnh đơn thuốc mẫu trong kho dữ liệu mẫu resources/dataset/dataSamplePresition
     """
     sample_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
+        os.path.dirname(os.path.dirname(__file__)), "resources", "dataset", "dataSamplePresition"
     )
     if not os.path.exists(sample_dir):
         return {"success": True, "samples": []}
@@ -2359,7 +2348,7 @@ async def scan_sample_prescription(req: ScanSampleRequest):
     """
     sample_dir = os.path.realpath(
         os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "dataset", "dataSamplePresition"
+            os.path.dirname(os.path.dirname(__file__)), "resources", "dataset", "dataSamplePresition"
         )
     )
     # Chặn path traversal bằng realpath containment check
@@ -2392,13 +2381,6 @@ async def scan_sample_prescription(req: ScanSampleRequest):
 
     return await scan_prescription_image(MockUploadFile())
 
-
-from services.cache_service import prescription_cache
-from services.gemini_vision_service import analyze_prescription_images
-from services.drug_normalizer import normalize_extracted_items
-from services.business_validator import validate_and_consolidate
-from services.medicine_matcher import match_medicines_with_db
-import uuid
 
 @router.post("/api/ai/scan-prescription-v2")
 async def scan_prescription_v2(

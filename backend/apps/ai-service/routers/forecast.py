@@ -76,7 +76,7 @@ def get_hardware_status():
         gpu_info["vram_free_mb"] = round(total_mem - alloc_mem, 2)
         
     # Đọc metadata mô hình đã lưu
-    metadata_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models", "forecast_metadata.json"))
+    metadata_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "resources", "models", "forecast_metadata.json"))
     model_metadata = None
     if os.path.exists(metadata_path):
         try:
@@ -98,7 +98,7 @@ def _run_training_job(epochs: int, batch_size: int, learning_rate: float):
     TRAINING_STATE["error"] = None
     
     try:
-        from scripts.train_forecast_gpu import train_pharma_forecast_model
+        from resources.scripts.train_forecast_gpu import train_pharma_forecast_model
         res = train_pharma_forecast_model(
             epochs=epochs,
             batch_size=batch_size,

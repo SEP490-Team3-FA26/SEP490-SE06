@@ -127,7 +127,7 @@ class TorchGPUForecaster(IForecaster):
     def __init__(self, model_path: str = None):
         import os
         if model_path is None:
-            models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models"))
+            models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "resources", "models"))
             pth_path = os.path.join(models_dir, "pharma_forecast_model.pth")
             pt_path = os.path.join(models_dir, "pharma_forecast_model.pt")
             self.model_path = pth_path if os.path.exists(pth_path) else pt_path

@@ -17,7 +17,13 @@ export class MetricsController {
       throw new UnauthorizedException('Metrics endpoint disabled: METRICS_TOKEN is not configured');
     }
     if (configuredToken) {
-      const provided = String(req.headers['x-metrics-token'] || '').trim();
+      // Hỗ trợ cả header riêng x-metrics-token và chuẩn Bearer của Prometheus
+      const xMetricsToken = String(req.headers['x-metrics-token'] || '').trim();
+      const authHeader = String(req.headers['authorization'] || '').trim();
+      const bearerToken = /^bearer\s+/i.test(authHeader)
+        ? authHeader.replace(/^bearer\s+/i, '').trim()
+        : '';
+      const provided = xMetricsToken || bearerToken;
       const a = Buffer.from(configuredToken, 'utf8');
       const b = Buffer.from(provided, 'utf8');
       if (a.length !== b.length || !timingSafeEqual(a, b)) {

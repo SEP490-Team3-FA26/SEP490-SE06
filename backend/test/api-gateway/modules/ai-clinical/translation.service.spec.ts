@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -107,6 +108,12 @@ describe('TranslationService', () => {
         save: jest.fn().mockResolvedValue(true),
       };
       sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockResolvedValue({
+        ...activeSession,
+        customerLanguage: 'en',
+        messageCount: 1,
+        symptomSummaryVi: 'Đau đầu dữ dội',
+      });
 
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
@@ -133,16 +140,103 @@ describe('TranslationService', () => {
 
       expect(res.success).toBe(true);
       expect(res.data.translatedText).toBe('Tôi bị đau đầu dữ dội');
-      expect(activeSession.customerLanguage).toBe('en');
+      expect(sessionModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { sessionId: 'TR-100' },
+        {
+          $inc: { messageCount: 1 },
+          $set: {
+            customerLanguage: 'en',
+            symptomSummaryVi: 'Đau đầu dữ dội',
+          },
+        },
+        { new: true },
+      );
+      expect(res.session.customerLanguage).toBe('en');
+      expect(res.session.messageCount).toBe(1);
+      // Cô lập PHI: chỉ phát tới phòng riêng của dược sĩ phụ trách, không phát cả chi nhánh
       expect(wsGateway.server.to).toHaveBeenCalledWith('user-pharm-001');
       expect(wsGateway.server.to).not.toHaveBeenCalledWith('branch-BR-001');
       expect(emitMock).toHaveBeenCalledWith(
         'translation:message',
-        expect.objectContaining({ sessionId: 'TR-100' }),
+        expect.objectContaining({ sessionId: 'TR-100', customerLanguage: 'en' }),
       );
       // Xác nhận gateway luôn truyền đúng branch_id của phiên xuống ai-service để lọc tồn kho
       const fetchCallBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
       expect(fetchCallBody.branch_id).toBe('BR-001');
+    });
+
+    it('cập nhật nguyên tử cờ đỏ, cảnh báo Rx và dị ứng bằng $addToSet/$each trong findOneAndUpdate', async () => {
+      const activeSession: any = {
+        sessionId: 'TR-ATOMIC',
+        branchId: 'BR-001',
+        pharmacistId: 'pharm-001',
+        customerLanguage: 'auto',
+        status: 'ACTIVE',
+        messageCount: 2,
+        detectedAllergies: ['Aspirin'],
+        symptomSummaryVi: 'Sốt cao',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockResolvedValue({
+        ...activeSession,
+        customerLanguage: 'en',
+        messageCount: 3,
+        hasRedFlags: true,
+        needsRxWarning: true,
+        detectedAllergies: ['Aspirin', 'Penicillin'],
+        symptomSummaryVi: 'Sốt cao; Khó thở',
+      });
+
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          source_lang: 'en',
+          target_lang: 'vi',
+          original_text: 'I cannot breathe and am allergic to penicillin',
+          translated_text: 'Tôi khó thở và bị dị ứng penicillin',
+          symptom_summary_vi: 'Khó thở',
+          red_flags: ['Khó thở cấp'],
+          detected_allergies: ['Penicillin'],
+          needs_rx_warning: true,
+        }),
+      });
+
+      const res = await service.translateText(
+        'TR-ATOMIC',
+        { text: 'I cannot breathe', speakerRole: 'customer' },
+        mockPharmacist,
+      );
+
+      expect(activeSession.save).not.toHaveBeenCalled();
+      expect(sessionModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { sessionId: 'TR-ATOMIC' },
+        {
+          $inc: { messageCount: 1 },
+          $set: {
+            customerLanguage: 'en',
+            hasRedFlags: true,
+            needsRxWarning: true,
+            symptomSummaryVi: 'Sốt cao; Khó thở',
+          },
+          $addToSet: {
+            detectedAllergies: { $each: ['Penicillin'] },
+          },
+        },
+        { new: true },
+      );
+      expect(res.session.hasRedFlags).toBe(true);
+      expect(res.session.needsRxWarning).toBe(true);
+      expect(res.session.detectedAllergies).toEqual(['Aspirin', 'Penicillin']);
+      expect(res.session.messageCount).toBe(3);
+      expect(emitMock).toHaveBeenCalledWith(
+        'translation:red_flag',
+        expect.objectContaining({
+          sessionId: 'TR-ATOMIC',
+          redFlags: ['Khó thở cấp'],
+        }),
+      );
     });
 
     it('chỉ lưu các thuốc có stock > 0 từ phản hồi AI (chặn lọt thuốc hết hàng)', async () => {
@@ -157,6 +251,7 @@ describe('TranslationService', () => {
         save: jest.fn().mockResolvedValue(true),
       };
       sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockResolvedValue({ ...activeSession, messageCount: 1 });
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
         json: async () => ({
@@ -249,6 +344,7 @@ describe('TranslationService', () => {
         save: jest.fn().mockResolvedValue(true),
       };
       sessionModel.findOne.mockResolvedValue(activeSession);
+      sessionModel.findOneAndUpdate.mockResolvedValue({ ...activeSession, messageCount: 1 });
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
         json: async () => ({
@@ -261,6 +357,7 @@ describe('TranslationService', () => {
       });
 
       const rateLimitedUser = { ...mockPharmacist, sub: 'pharm-rl-user' };
+      sessionModel.findOneAndUpdate.mockResolvedValue({ ...activeSession, messageCount: 1 });
       for (let i = 0; i < 30; i += 1) {
         await service.translateText('TR-RL', { text: 'hi', speakerRole: 'customer' }, rateLimitedUser);
       }
@@ -273,6 +370,70 @@ describe('TranslationService', () => {
       } catch (err: any) {
         expect(err.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
       }
+    });
+
+    it('dọn các bản ghi rateLimits hết hạn khi kích thước Map vượt ngưỡng 200 và giữ bản ghi còn hạn', () => {
+      const rateLimitsMap: Map<string, { count: number; resetAt: number }> = (service as any).rateLimits;
+      const now = Date.now();
+      for (let i = 0; i < 150; i += 1) {
+        rateLimitsMap.set(`expired-${i}`, { count: 5, resetAt: now - 1000 });
+      }
+      for (let i = 0; i < 51; i += 1) {
+        rateLimitsMap.set(`active-${i}`, { count: 2, resetAt: now + 60_000 });
+      }
+      expect(rateLimitsMap.size).toBe(201);
+
+      (service as any).enforceRateLimit('new-user');
+
+      expect(rateLimitsMap.has('expired-0')).toBe(false);
+      expect(rateLimitsMap.has('active-0')).toBe(true);
+      expect(rateLimitsMap.has('new-user')).toBe(true);
+      expect(rateLimitsMap.size).toBe(52);
+    });
+
+    it('không dọn các bản ghi rateLimits hết hạn khi kích thước Map bằng đúng ngưỡng 200', () => {
+      const rateLimitsMap: Map<string, { count: number; resetAt: number }> = (service as any).rateLimits;
+      const now = Date.now();
+      for (let i = 0; i < 200; i += 1) {
+        rateLimitsMap.set(`expired-${i}`, { count: 1, resetAt: now - 1000 });
+      }
+      expect(rateLimitsMap.size).toBe(200);
+
+      (service as any).enforceRateLimit('user-201');
+
+      expect(rateLimitsMap.has('expired-0')).toBe(true);
+      expect(rateLimitsMap.size).toBe(201);
+    });
+
+    it('chấp nhận orderCode nguyên dương nhỏ nhất hợp lệ (= 1)', async () => {
+      const activeSession: any = {
+        sessionId: 'TR-MIN-ORDER',
+        branchId: 'BR-001',
+        status: 'ACTIVE',
+      };
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(activeSession),
+        }),
+      });
+      const updatedSession: any = {
+        sessionId: 'TR-MIN-ORDER',
+        branchId: 'BR-001',
+        status: 'LINKED_TO_ORDER',
+        orderCode: 1,
+        toObject: jest.fn().mockReturnValue({
+          sessionId: 'TR-MIN-ORDER',
+          status: 'LINKED_TO_ORDER',
+          orderCode: 1,
+        }),
+      };
+      sessionModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(updatedSession),
+      });
+
+      const res = await service.linkOrder('TR-MIN-ORDER', 1, mockPharmacist);
+      expect(res.success).toBe(true);
+      expect(res.data.orderCode).toBe(1);
     });
   });
 
@@ -346,6 +507,35 @@ describe('TranslationService', () => {
       await expect(
         service.translateText('TR-ERR', { text: 'fever', speakerRole: 'customer' }, mockPharmacist),
       ).rejects.toThrow(ServiceUnavailableException);
+    });
+
+    it('ném 409 ConflictException khi cố ghi đè orderCode khác cho phiên đã liên kết đơn hàng', async () => {
+      const linkedSession: any = {
+        sessionId: 'TR-CONFLICT',
+        branchId: 'BR-001',
+        orderCode: 111111,
+        status: 'LINKED_TO_ORDER',
+      };
+      sessionModel.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(linkedSession),
+        }),
+      });
+
+      await expect(
+        service.linkOrder('TR-CONFLICT', 222222, mockPharmacist),
+      ).rejects.toThrow(ConflictException);
+      expect(sessionModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('ném 400 BadRequestException khi orderCode không phải số nguyên dương hữu hạn', async () => {
+      const invalidOrderCodes: any[] = [0, -10, 12.5, NaN, Infinity, '123456', null, undefined];
+      for (const badCode of invalidOrderCodes) {
+        await expect(
+          service.linkOrder('TR-BAD-ORDER', badCode, mockPharmacist),
+        ).rejects.toThrow(BadRequestException);
+      }
+      expect(sessionModel.findOne).not.toHaveBeenCalled();
     });
   });
 });

@@ -110,11 +110,25 @@ export class HrController implements OnModuleInit {
     return await sendKafkaMessage(this.kafkaClient, 'hr.shift.list', { branchId: req.user.branchId });
   }
 
+  // Chỉ các vai trò toàn chuỗi mới được truyền branchId khác ngoài JWT
+  private resolveBranchId(req: any, requestedBranchId?: string): string | undefined {
+    const role = String(req?.user?.role || '').toLowerCase();
+    const isGlobalRole = ['admin', 'director', 'head_branch'].includes(role);
+    if (isGlobalRole && requestedBranchId) {
+      return requestedBranchId;
+    }
+    return req?.user?.branchId;
+  }
+
   @Post('shifts')
   @Roles('branch', 'admin')
   @ApiOperation({ summary: 'Tạo ca làm việc' })
   async createShift(@Request() req, @Body() data: any) {
-    return await sendKafkaMessage(this.kafkaClient, 'hr.shift.create', { branchId: req.user.branchId, ...data });
+    // Đặt ...data trước các trường định danh từ JWT để chống giả mạo branchId
+    return await sendKafkaMessage(this.kafkaClient, 'hr.shift.create', {
+      ...data,
+      branchId: this.resolveBranchId(req, data?.branchId),
+    });
   }
 
   @Patch('shifts/:id')
@@ -122,7 +136,12 @@ export class HrController implements OnModuleInit {
   @ApiOperation({ summary: 'Sửa ca làm việc' })
   async updateShift(@Request() req, @Param('id') shiftId: string, @Body() data: any) {
     assertValidObjectId(shiftId, 'ID ca làm việc');
-    return await sendKafkaMessage(this.kafkaClient, 'hr.shift.update', { shiftId, branchId: req.user.branchId, ...data });
+    // Đặt ...data trước shiftId/branchId từ JWT để chống ghi đè trái phép
+    return await sendKafkaMessage(this.kafkaClient, 'hr.shift.update', {
+      ...data,
+      shiftId,
+      branchId: this.resolveBranchId(req, data?.branchId),
+    });
   }
 
   @Patch('shifts/:id/toggle')
@@ -145,10 +164,11 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'admin')
   @ApiOperation({ summary: 'Tạo / cập nhật lịch tuần (draft)' })
   async upsertSchedule(@Request() req, @Body() data: any) {
-    return await sendKafkaMessage(this.kafkaClient, 'hr.schedule.upsert', { 
-      branchId: req.user.branchId, 
-      managerId: req.user.sub, 
-      ...data 
+    // Đặt ...data trước branchId/managerId từ JWT để chống giả mạo quản lý/chi nhánh
+    return await sendKafkaMessage(this.kafkaClient, 'hr.schedule.upsert', {
+      ...data,
+      branchId: this.resolveBranchId(req, data?.branchId),
+      managerId: req.user.sub,
     });
   }
 
@@ -220,11 +240,14 @@ export class HrController implements OnModuleInit {
   @ApiOperation({ summary: 'Duyệt yêu cầu đổi ca (Manager)' })
   async managerRespond(@Request() req, @Param('id') swapId: string, @Body() data: { response: string, rejectReason?: string }) {
     assertValidObjectId(swapId, 'ID yêu cầu đổi ca');
-    return await sendKafkaMessage(this.kafkaClient, 'hr.swap.manager_respond', { 
-      swapId, 
-      managerId: req.user.sub, 
-      response: data.response, 
-      rejectReason: data.rejectReason 
+    // Đính kèm branchId và role từ JWT để service khóa phạm vi chi nhánh
+    return await sendKafkaMessage(this.kafkaClient, 'hr.swap.manager_respond', {
+      swapId,
+      managerId: req.user.sub,
+      managerBranchId: req.user.branchId,
+      managerRole: req.user.role,
+      response: data.response,
+      rejectReason: data.rejectReason,
     });
   }
 
@@ -451,10 +474,11 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'warehouse', 'admin')
   @ApiOperation({ summary: 'Nhân viên nộp hồ sơ văn bằng / CCHN mới' })
   async submitCertificate(@Request() req, @Body() data: any) {
+    // Đặt ...data trước userId/branchId từ JWT để chống giả mạo danh tính nộp bằng cấp
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.submit', {
-      userId: req.user.sub,
-      branchId: req.user.branchId,
       ...data,
+      userId: req.user.sub,
+      branchId: this.resolveBranchId(req, data?.branchId),
     });
   }
 
@@ -472,10 +496,11 @@ export class HrController implements OnModuleInit {
   @ApiOperation({ summary: 'Chỉnh sửa lại hồ sơ văn bằng khi bị từ chối' })
   async updateCertificate(@Request() req, @Param('id') id: string, @Body() data: any) {
     assertValidObjectId(id, 'ID hồ sơ văn bằng');
+    // Đặt ...data trước userId/certificateId từ JWT và URL để chống IDOR
     return await sendKafkaMessage(this.kafkaClient, 'hr.certificate.update', {
+      ...data,
       userId: req.user.sub,
       certificateId: id,
-      ...data,
     });
   }
 
@@ -547,11 +572,12 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'warehouse', 'admin')
   @ApiOperation({ summary: 'Nhân viên điểm danh vào ca bằng GPS Geofencing' })
   async attendanceCheckIn(@Request() req, @Body() data: { latitude: number; longitude: number; shiftId?: string; isMockLocation?: boolean; note?: string }) {
+    // Đặt ...data trước danh tính nhân viên từ JWT để chống chấm công hộ
     return await sendKafkaMessage(this.kafkaClient, 'hr.attendance.check_in', {
+      ...data,
       employeeId: req.user.sub,
       employeeEmail: req.user.email,
       branchId: req.user.branchId,
-      ...data,
     });
   }
 
@@ -559,11 +585,12 @@ export class HrController implements OnModuleInit {
   @Roles('branch', 'pharmacist', 'warehouse', 'admin')
   @ApiOperation({ summary: 'Nhân viên check-out kết thúc ca làm việc' })
   async attendanceCheckOut(@Request() req, @Body() data: { latitude?: number; longitude?: number; note?: string }) {
+    // Đặt ...data trước danh tính nhân viên từ JWT để chống check-out hộ
     return await sendKafkaMessage(this.kafkaClient, 'hr.attendance.check_out', {
+      ...data,
       employeeId: req.user.sub,
       employeeEmail: req.user.email,
       branchId: req.user.branchId,
-      ...data,
     });
   }
 

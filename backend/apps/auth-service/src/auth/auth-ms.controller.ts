@@ -442,6 +442,20 @@ export class AuthMsController {
   }
 
   /**
+   * Sự kiện đồng bộ trạng thái khóa/mở khóa hoặc xóa nhân sự từ User Service để thu hồi phiên JWT
+   */
+  @EventPattern('auth.employee.status_sync')
+  async handleEmployeeStatusSync(@Payload() data: any) {
+    try {
+      const payload = typeof data === 'string' ? JSON.parse(data) : data;
+      console.log(`[Auth MS] Đồng bộ trạng thái nhân viên: ${payload.email || payload._id}`);
+      await this.authService.syncEmployeeStatus(payload);
+    } catch (error: any) {
+      console.error(`[Auth MS] Lỗi xử lý đồng bộ trạng thái nhân viên:`, error.message);
+    }
+  }
+
+  /**
    * Su kien gui lich lam viec tuan cho tung nhan vien qua email
    */
   @EventPattern('hr.schedule.email.send')

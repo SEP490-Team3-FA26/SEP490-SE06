@@ -288,6 +288,8 @@ export class StockTransferController implements OnModuleInit {
       const result = await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.receive', {
         transferId: id,
         receivedBy,
+        callerBranchId: req.user?.branchId,
+        callerRole: req.user?.role,
         inspectionItems: body.inspectionItems,
         inspectionNote: body.inspectionNote,
         traceId,

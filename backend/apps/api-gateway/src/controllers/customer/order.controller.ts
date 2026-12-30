@@ -272,11 +272,14 @@ export class OrderController implements OnModuleInit {
     if (!/^[0-9a-fA-F]{24}$/.test(id)) {
       throw new BadRequestException('ID biên bản đối soát không hợp lệ');
     }
-    const resolvedBy = req.user?.name || req.user?.email || 'Accountant';
+    // Ưu tiên định danh ID từ JWT để đối soát người tạo/người đóng và kèm scope chi nhánh
+    const resolvedBy = req.user?.sub || req.user?.id || req.user?.name || req.user?.email || 'Accountant';
     return await sendKafkaMessage(this.orderClient, 'orders.reconciliation.resolve', {
       id,
       resolutionNotes: body.resolutionNotes,
       resolvedBy,
+      branchId: req.user?.branchId,
+      role: req.user?.role,
     });
   }
 
