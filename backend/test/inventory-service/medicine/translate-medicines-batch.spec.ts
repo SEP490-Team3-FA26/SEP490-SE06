@@ -4,9 +4,11 @@ import {
   extractStrengthTokens,
   extractDosageNumbers,
   extractAgeTokens,
+  buildTranslationPrompt,
   validateTranslation,
   buildBatches,
   runBatchTranslation,
+  parseCliArgs,
 } from '../../../scripts/translate-medicines-batch';
 import { planTranslationImport } from '../../../scripts/import-medicine-translations';
 
@@ -112,14 +114,76 @@ describe('translate-medicines-batch (batch planner & strict validator)', () => {
       expect(built.batches.map((b: unknown[]) => b.length)).toEqual([50, 50, 1]);
     });
 
-    it('chuẩn hóa đúng dấu phẩy thập phân VN và đơn vị UI/IU, µg/mcg', () => {
+    it('chuẩn hóa đúng dấu phẩy thập phân VN, đơn vị UI/IU, µg/mcg và quy đổi once/twice/thrice/half khi tự kiểm', () => {
       expect(extractStrengthTokens('Vitamin D3 1000 UI, Biotin 0,15 mg, Acid folic 400 µg')).toEqual([
         '0.15mg',
         '1000iu',
         '400mcg',
       ]);
       expect(extractDosageNumbers('Uống 1 - 2 viên/lần, ngày 3 lần')).toEqual(['1', '2', '3']);
+      expect(extractDosageNumbers('Take half a tablet twice daily or once before sleep, thrice max')).toEqual([
+        '1',
+        '1/2',
+        '2',
+        '3',
+      ]);
       expect(extractAgeTokens('Trẻ từ 6 - 9 tuổi và trẻ 6 tháng tuổi')).toEqual(['6m', '6y', '9y']);
+    });
+
+    it('không sửa bản dịch gốc khi quy đổi once/twice/half lúc tự kiểm và không báo giả với "tác dụng không mong muốn"', () => {
+      const adrOtc = {
+        ...sampleOtc,
+        cach_dung: 'Uống 1/2 viên/lần, ngày 2 lần.',
+        tac_dung_phu: 'Khi dùng thuốc có thể gặp tác dụng không mong muốn (ADR) như buồn ngủ.',
+      };
+      const originalEn = {
+        ...sampleOtcEnValid,
+        cach_dung: 'Take half a tablet twice daily.',
+        tac_dung_phu: 'Undesirable effects (ADR) such as drowsiness may occur.',
+      };
+      const res = validateTranslation(extractSourceFields(adrOtc), originalEn);
+      expect(res.ok).toBe(true);
+      expect(res.needsReview).toBe(false);
+      // Tuyệt đối giữ nguyên văn bản dịch gốc, không bị đổi half/twice thành số
+      expect(res.sanitized.cach_dung).toBe('Take half a tablet twice daily.');
+    });
+
+    it('prompt yêu cầu tên phụ tự nhiên (không bắt đầu bằng Medicine) và thuật ngữ body aches / skin darkening', () => {
+      const prompt = buildTranslationPrompt(extractSourceFields(sampleOtc));
+      expect(prompt.systemPrompt).toContain('NEVER start `name` with "Medicine"');
+      expect(prompt.systemPrompt).toContain('body aches');
+      expect(prompt.systemPrompt).toContain('skin darkening');
+    });
+
+    it('retry tự động khi gặp lỗi mạng tạm thời và hỗ trợ concurrency giữ đúng thứ tự kết quả', async () => {
+      const docs = [
+        { ...sampleOtc, _id: '000000000000000000000001', sku: 'SKU-1' },
+        { ...sampleOtc, _id: '000000000000000000000002', sku: 'SKU-2' },
+        { ...sampleOtc, _id: '000000000000000000000003', sku: 'SKU-3' },
+      ];
+      let attemptsSku2 = 0;
+      const progressEvents: string[] = [];
+      const res = await runBatchTranslation(docs, {
+        callApi: true,
+        concurrency: 2,
+        maxRetries: 2,
+        retryDelayMs: 0,
+        translator: async (_prompt: unknown, _extracted: unknown, doc: { sku: string }) => {
+          if (doc.sku === 'SKU-2' && attemptsSku2 === 0) {
+            attemptsSku2 += 1;
+            throw new Error('terminated');
+          }
+          return sampleOtcEnValid;
+        },
+        onProgress: (ev: { sku: string; statusLabel: string }) => {
+          progressEvents.push(`${ev.sku}:${ev.statusLabel}`);
+        },
+      });
+      expect(attemptsSku2).toBe(1);
+      expect(res.accepted.map((i: { sku: string }) => i.sku)).toEqual(['SKU-1', 'SKU-2', 'SKU-3']);
+      expect(res.rejected).toHaveLength(0);
+      expect(progressEvents).toHaveLength(3);
+      expect(parseCliArgs(['--concurrency', '4']).concurrency).toBe(4);
     });
 
     it('mặc định dry-run không gọi API dịch khi callApi = false', async () => {
@@ -158,6 +222,46 @@ describe('translate-medicines-batch (batch planner & strict validator)', () => {
       expect(codes).toContain('STRENGTH_MISMATCH');
       expect(codes).toContain('DOSAGE_NUMBER_MISMATCH');
       expect(codes).toContain('AGE_MISMATCH');
+    });
+
+    it('loại bản dịch ngắn bất thường (nghi tóm tắt hoặc cắt cụt)', () => {
+      const longSource = {
+        ...sampleOtc,
+        cong_dung:
+          'Điều trị triệu chứng viêm mũi dị ứng theo mùa ở người lớn và trẻ em từ 12 tuổi trở lên, bao gồm hắt hơi, chảy nước mũi, ngứa mũi, ngứa vòm họng và ngứa mắt do dị ứng gây ra.',
+      };
+      const extracted = extractSourceFields(longSource);
+      const res = validateTranslation(extracted, {
+        ...sampleOtcEnValid,
+        cong_dung: 'Allergy relief in 12 years old.',
+      });
+      expect(res.ok).toBe(false);
+      expect(res.errors.some((e: { code: string }) => e.code === 'TOO_SHORT_TRANSLATION')).toBe(true);
+    });
+
+    it('đánh dấu cảnh báo (không loại) khi câu phủ định "không", "chống chỉ định", "không quá" nghi mất nghĩa', async () => {
+      const negSource = {
+        ...sampleOtc,
+        cach_dung: 'Uống 1 viên/lần, ngày 2 lần, không quá 2 viên mỗi ngày và không dùng cùng nước cam.',
+        thong_tin_chi_tiet: {
+          'Thuốc cần kê toa': 'Không',
+          'Trường hợp không dùng': 'Chống chỉ định cho người quá mẫn với thành phần thuốc.',
+        },
+      };
+      const res = await runBatchTranslation([negSource], {
+        callApi: true,
+        translator: async () => ({
+          ...sampleOtcEnValid,
+          cach_dung: 'Take 1 tablet per dose, 2 times daily (2 tablets per day) with water.',
+          chong_chi_dinh: 'People with hypersensitivity to the active ingredient.',
+        }),
+      });
+      expect(res.accepted).toHaveLength(1);
+      expect(res.rejected).toHaveLength(0);
+      expect(res.accepted[0].needsReview).toBe(true);
+      expect(res.accepted[0].reviewFlags.length).toBeGreaterThanOrEqual(2);
+      expect(res.accepted[0].notes).toContain('không quá');
+      expect(res.accepted[0].notes).toContain('chống chỉ định');
     });
 
     it('loại bản dịch bị rỗng khi dữ liệu gốc có nội dung và fail-closed Rx khi object bất thường', async () => {
