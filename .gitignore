@@ -147,3 +147,7 @@ backend/scripts/loadtest-users.json
 
 # Prometheus scrape token secret (generated on VPS)
 gitops/monitoring/prometheus/metrics_token
+
+# Sao lưu dữ liệu MongoDB cục bộ (tuyệt đối không commit)
+backend/scripts/backups/
+*.ejson

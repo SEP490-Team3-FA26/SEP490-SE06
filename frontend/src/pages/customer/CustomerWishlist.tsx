@@ -16,6 +16,7 @@ import { useWishlist } from '../../hooks/useWishlist';
 import { cartService } from '../../services/sales/cart.service';
 import { useTranslation } from 'react-i18next';
 import { formatVND } from '../../i18n/format';
+import { translateCategory, translateDosageForm, translateUnit } from '../../i18n/medicineLocalization';
 
 /**
  * Trang giao diện Danh sách sản phẩm yêu thích (Wishlist) dành cho Khách hàng (UC-96)
@@ -23,6 +24,7 @@ import { formatVND } from '../../i18n/format';
  */
 export function CustomerWishlist() {
   const { t, i18n } = useTranslation('wishlist');
+  const currentLng = i18n.resolvedLanguage || i18n.language || 'vi';
   const navigate = useNavigate();
   const { items, loading, removeFromWishlist, clearWishlist, totalCount } = useWishlist();
 
@@ -221,7 +223,7 @@ export function CustomerWishlist() {
                 <option value="ALL">{t('allCategories')}</option>
                 {categories.map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {translateCategory(c, currentLng)}
                   </option>
                 ))}
               </select>
@@ -354,7 +356,7 @@ export function CustomerWishlist() {
                   {/* Badge danh mục */}
                   {item.category && (
                     <span className="absolute bottom-3 left-3 px-2.5 py-1 bg-white/95 backdrop-blur-xs text-[10px] font-bold text-slate-600 rounded-lg shadow-2xs border border-slate-100">
-                      {item.category}
+                      {translateCategory(item.category, currentLng)}
                     </span>
                   )}
 
@@ -387,8 +389,8 @@ export function CustomerWishlist() {
 
                     {/* Đơn vị tính */}
                     <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                      <span>{t('unitLabel', { unit: item.unit || t('defaultUnit') })}</span>
-                      {item.dosage_form && <span>• {item.dosage_form}</span>}
+                      <span>{t('unitLabel', { unit: item.unit ? translateUnit(item.unit, currentLng) : t('defaultUnit') })}</span>
+                      {item.dosage_form && <span>• {translateDosageForm(item.dosage_form, currentLng)}</span>}
                     </div>
                   </div>
 
@@ -398,7 +400,7 @@ export function CustomerWishlist() {
                       <span className="text-base font-black text-rose-600">
                         {formatVND(item.price || 0, i18n.resolvedLanguage)}
                       </span>
-                      <span className="text-[10px] text-slate-400 block font-semibold">/ {item.unit || t('defaultUnit')}</span>
+                      <span className="text-[10px] text-slate-400 block font-semibold">/ {item.unit ? translateUnit(item.unit, currentLng) : t('defaultUnit')}</span>
                     </div>
 
                     <button

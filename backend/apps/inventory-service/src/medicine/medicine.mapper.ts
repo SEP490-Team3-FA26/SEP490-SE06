@@ -13,6 +13,19 @@ export interface MedicineUnitDto {
   barcode?: string;
 }
 
+export interface MedicineEnglishTranslationDto {
+  name?: string;
+  active_ingredient?: string;
+  cong_dung?: string;
+  cach_dung?: string;
+  chong_chi_dinh?: string;
+  tac_dung_phu?: string;
+  canh_bao?: string;
+  status?: 'DRAFT' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string;
+  reviewedAt?: string | Date;
+}
+
 export interface MedicineListItemDto {
   id: string;
   name: string;
@@ -43,6 +56,8 @@ export interface MedicineListItemDto {
   supplierId: string;
   priceTiers: any[];
   batches: MedicineBatchDto[];
+  /** Chỉ trả về khi bản dịch tiếng Anh đã ở trạng thái APPROVED */
+  translation_en?: MedicineEnglishTranslationDto;
 }
 
 export interface MedicineMappingContext {
@@ -203,6 +218,72 @@ export class MedicineMapper {
   /**
    * Chuyển đổi dữ liệu thuốc thô + danh sách lô hàng sang DTO phản hồi chuẩn hóa cho Client
    */
+  /**
+   * Hằng số đánh dấu bản dịch mẫu phục vụ demo đồ án (chưa có dược sĩ duyệt).
+   */
+  public static readonly DEMO_UNREVIEWED_MARKER = 'DEMO-UNREVIEWED';
+
+  /**
+   * Chỉ trích xuất bản dịch tiếng Anh khi đã được duyệt (status === 'APPROVED').
+   */
+  public static pickApprovedTranslationEn(
+    rawTranslationEn: any,
+  ): MedicineEnglishTranslationDto | undefined {
+    if (!rawTranslationEn || typeof rawTranslationEn !== 'object') {
+      return undefined;
+    }
+    if (rawTranslationEn.status !== 'APPROVED') {
+      return undefined;
+    }
+    return {
+      name: rawTranslationEn.name,
+      active_ingredient: rawTranslationEn.active_ingredient,
+      cong_dung: rawTranslationEn.cong_dung,
+      cach_dung: rawTranslationEn.cach_dung,
+      chong_chi_dinh: rawTranslationEn.chong_chi_dinh,
+      tac_dung_phu: rawTranslationEn.tac_dung_phu,
+      canh_bao: rawTranslationEn.canh_bao,
+      status: 'APPROVED',
+      reviewedBy: rawTranslationEn.reviewedBy,
+      reviewedAt: rawTranslationEn.reviewedAt,
+    };
+  }
+
+  /**
+   * Trích xuất bản dịch tiếng Anh được phép hiển thị cho khách hàng:
+   * - Bản đã duyệt (status === 'APPROVED')
+   * - Bản demo đồ án (status === 'DRAFT' && reviewedBy === 'DEMO-UNREVIEWED') để UI hiện kèm cảnh báo.
+   * Các bản DRAFT thông thường hoặc REJECTED tuyệt đối bị chặn.
+   */
+  public static pickDisplayableTranslationEn(
+    rawTranslationEn: any,
+  ): MedicineEnglishTranslationDto | undefined {
+    const approved = MedicineMapper.pickApprovedTranslationEn(rawTranslationEn);
+    if (approved) return approved;
+
+    if (
+      rawTranslationEn &&
+      typeof rawTranslationEn === 'object' &&
+      rawTranslationEn.status === 'DRAFT' &&
+      rawTranslationEn.reviewedBy === MedicineMapper.DEMO_UNREVIEWED_MARKER
+    ) {
+      return {
+        name: rawTranslationEn.name,
+        active_ingredient: rawTranslationEn.active_ingredient,
+        cong_dung: rawTranslationEn.cong_dung,
+        cach_dung: rawTranslationEn.cach_dung,
+        chong_chi_dinh: rawTranslationEn.chong_chi_dinh,
+        tac_dung_phu: rawTranslationEn.tac_dung_phu,
+        canh_bao: rawTranslationEn.canh_bao,
+        status: 'DRAFT',
+        reviewedBy: MedicineMapper.DEMO_UNREVIEWED_MARKER,
+        reviewedAt: rawTranslationEn.reviewedAt,
+      };
+    }
+
+    return undefined;
+  }
+
   public static toListItemDto(
     med: any,
     medBatches: any[] = [],
@@ -298,6 +379,11 @@ export class MedicineMapper {
       return aExp - bExp;
     });
 
+    // Chỉ gắn bản dịch tiếng Anh đã APPROVED hoặc bản demo gắn nhãn DEMO-UNREVIEWED
+    const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEn(
+      med.translation_en || dbMed?.translation_en,
+    );
+
     return {
       id: medId,
       name: med.name,
@@ -337,6 +423,7 @@ export class MedicineMapper {
         stock: b.stock,
         status: b.status,
       })),
+      ...(approvedTranslationEn ? { translation_en: approvedTranslationEn } : {}),
     };
   }
 }

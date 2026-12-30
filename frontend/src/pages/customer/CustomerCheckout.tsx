@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatDateTime, formatNumber, formatVND } from "../../i18n/format";
+import { translateUnit } from "../../i18n/medicineLocalization";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import { Loader2, CreditCard, Banknote, QrCode, ClipboardList, Printer, ShoppingBag, FileCheck, CheckCircle2, ChevronRight, XCircle, ShieldAlert } from "lucide-react";
 import { isPrescriptionMedicine } from "../../utils/prescriptionUtils";
@@ -641,7 +642,7 @@ export function CustomerCheckout() {
                             </span>
                           )}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-bold block mt-0.5">{t("summary.itemMeta", { qty: item.quantity, unit: item.unit || t("alert.defaultUnit"), price: formatVND(item.price, currentLng) })}</span>
+                        <span className="text-[10px] text-slate-400 font-bold block mt-0.5">{t("summary.itemMeta", { qty: item.quantity, unit: item.unit ? translateUnit(item.unit, currentLng) : t("alert.defaultUnit"), price: formatVND(item.price, currentLng) })}</span>
                       </div>
                       <span className="font-bold text-xs text-slate-800">{formatVND(item.price * item.quantity, currentLng)}</span>
                     </div>
@@ -851,7 +852,7 @@ export function CustomerCheckout() {
                     <div className="space-y-2">
                       {cartItems.map((it: any, index: number) => (
                         <div key={it.id || it.medicineId || index} className="flex justify-between items-center font-bold text-slate-900 text-xs">
-                          <span>{it.name} ({it.quantity} {it.unit})</span>
+                          <span>{it.name} ({it.quantity} {it.unit ? translateUnit(it.unit, currentLng) : it.unit})</span>
                           <span>{formatVND(it.price * it.quantity, currentLng)}</span>
                         </div>
                       ))}
