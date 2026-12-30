@@ -28,7 +28,7 @@ export const EN_FIELD_NOT_AVAILABLE =
 export const DEMO_UNREVIEWED_MARKER = 'DEMO-UNREVIEWED';
 
 export const EN_DEMO_DISCLAIMER =
-  'Sample translation for a student project, not reviewed by a pharmacist.';
+  'English translation is for reference only. Please follow the Vietnamese label or ask our pharmacist.';
 
 // Bảng ánh xạ chung: Xuất xứ / Nước sản xuất
 export const ORIGIN_EN_MAP: Record<string, string> = {
