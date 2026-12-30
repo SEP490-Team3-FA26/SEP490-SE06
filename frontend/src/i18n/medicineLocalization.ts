@@ -513,7 +513,7 @@ export function translatePackagingSpec(raw: string | undefined | null, lng?: str
 
   // Mẫu 0: Quy cách 3 tầng, ví dụ "Hộp 2 Vỉ x 10 Ống x 5ml"
   const mTriple = value.match(
-    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|khay|túi)\s*[x×]\s*(\d+)\s+(ống|tép|chai|lọ|tuýp|viên|gói|miếng)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(ml|g|mg|l|viên)?$/i,
+    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|khay|túi)\s*[x×]\s*(\d+)\s+(ống|tép|chai|lọ|tuýp|viên|gói|miếng)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(ml|g|mg|l|viên|miếng|gói)?$/i,
   );
   if (mTriple) {
     const container = lookupCaseInsensitive(UNIT_EN_MAP, mTriple[1]) || mTriple[1];
@@ -531,9 +531,9 @@ export function translatePackagingSpec(raw: string | undefined | null, lng?: str
     return `${container} of ${outerQty} ${pluralizeEnUnit(outerUnit.toLowerCase(), outerQty)} x ${midQty} ${pluralizeEnUnit(midUnit.toLowerCase(), midQty)} x ${innerQty}${innerUnit}`;
   }
 
-  // Mẫu 1: "Hộp 10 vỉ x 10 viên" / "Hộp 20 gói x 3g" / "Hộp 10 tép x 5ml" / "Lọ 2 vỉ x 10 viên"
+  // Mẫu 1: "Hộp 10 vỉ x 10 viên" / "Hộp 2 Gói x 10 Miếng" / "Hộp 20 gói x 3g" / "Hộp 10 tép x 5ml"
   const mFull = value.match(
-    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|ống|tép|chai|lọ|tuýp|túi|miếng|cái|chiếc)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(viên nang mềm|viên nang cứng|viên nang|viên nén|viên sủi|viên ngậm|viên|ml|g|mg|l|cái|chiếc)?$/i,
+    /^(Hộp|Lọ|Chai|Túi|Thùng|Bộ)\s+(\d+)\s+(vỉ|gói|ống|tép|chai|lọ|tuýp|túi|miếng|cái|chiếc)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(viên nang mềm|viên nang cứng|viên nang|viên nén|viên sủi|viên ngậm|viên|miếng|gói|ml|g|mg|l|cái|chiếc)?$/i,
   );
   if (mFull) {
     const container = lookupCaseInsensitive(UNIT_EN_MAP, mFull[1]) || mFull[1];

@@ -117,6 +117,26 @@ assert.strictEqual(
   loc.translatePackagingSpec('Hộp 2 Vỉ x 10 Ống X 5ml', 'en'),
   'Box of 2 blisters x 10 ampoules x 5ml',
 );
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 2 Gói x 10 Miếng', 'en'),
+  'Box of 2 sachets x 10 patches',
+);
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 12 Túi x 3 Miếng', 'en'),
+  'Box of 12 pouches x 3 patches',
+);
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 1 Gói x 1 Miếng', 'en'),
+  'Box of 1 sachet x 1 patch',
+);
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 2 Túi x 5 Gói', 'en'),
+  'Box of 2 pouches x 5 sachets',
+);
+assert.strictEqual(
+  loc.translatePackagingSpec('Hộp 2 Gói x 10 Miếng', 'vi'),
+  'Hộp 2 Gói x 10 Miếng',
+);
 assert.strictEqual(loc.translateUnitOrPackaging('Hộp', 'en'), 'Box');
 assert.strictEqual(loc.translateUnitOrPackaging('Hộp 15 vỉ', 'en'), 'Box of 15 blisters');
 assert.strictEqual(loc.translateUnitOrPackaging('Tuýp 10 viên', 'en'), 'Tube of 10 tablets');
