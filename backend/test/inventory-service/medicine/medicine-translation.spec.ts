@@ -185,4 +185,77 @@ describe('MedicineMapper - translation_en (optional & approval-gated)', () => {
     const detailRejectedDemo = await svcRejectedDemo.getMedicineById(baseMed._id);
     expect(detailRejectedDemo.translation_en).toBeUndefined();
   });
+
+  describe('buildDisplayableTranslationSearchClauses (EN search gate)', () => {
+    it('[Normal Values] tạo điều kiện tìm kiếm trên translation_en.name và active_ingredient kèm khóa APPROVED hoặc DEMO-UNREVIEWED', () => {
+      const clauses = MedicineMapper.buildDisplayableTranslationSearchClauses('Film.*Coated');
+      expect(clauses).toHaveLength(1);
+      const andParts = clauses[0].$and;
+      expect(andParts).toHaveLength(2);
+      expect(andParts[0].$or).toEqual([
+        { 'translation_en.status': 'APPROVED' },
+        {
+          'translation_en.status': 'DRAFT',
+          'translation_en.reviewedBy': 'DEMO-UNREVIEWED',
+        },
+      ]);
+      expect(andParts[1].$or).toEqual([
+        { 'translation_en.name': { $regex: 'Film.*Coated', $options: 'i' } },
+        { 'translation_en.active_ingredient': { $regex: 'Film.*Coated', $options: 'i' } },
+      ]);
+    });
+
+    it('[Boundary Values] trả mảng rỗng khi từ khóa rỗng hoặc chỉ sai kiểu', () => {
+      expect(MedicineMapper.buildDisplayableTranslationSearchClauses('')).toEqual([]);
+      expect(MedicineMapper.buildDisplayableTranslationSearchClauses(null as any)).toEqual([]);
+    });
+
+    it('[Abnormal Values] không mở cổng cho DRAFT thường hay REJECTED và listMedicines gắn đúng bộ lọc EN', async () => {
+      const clauses = MedicineMapper.buildDisplayableTranslationSearchClauses('dermatitis');
+      const gateJson = JSON.stringify(clauses[0].$and[0]);
+      // Đảm bảo nhánh DRAFT luôn đi kèm reviewedBy = DEMO-UNREVIEWED, tuyệt đối không chứa REJECTED
+      expect(gateJson).not.toContain('REJECTED');
+      expect(gateJson).toContain('"translation_en.reviewedBy":"DEMO-UNREVIEWED"');
+
+      let capturedFilter: any = null;
+      const svc = Object.create(MedicineService.prototype);
+      svc.medicineModel = {
+        find: jest.fn().mockImplementation((q: any) => {
+          capturedFilter = q;
+          return {
+            select: jest.fn().mockReturnValue({
+              skip: jest.fn().mockReturnValue({
+                limit: jest.fn().mockReturnValue({
+                  lean: jest.fn().mockReturnValue({
+                    exec: jest.fn().mockResolvedValue([]),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }),
+        countDocuments: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(0),
+        }),
+      };
+      svc.batchModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            lean: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        }),
+      };
+      svc.balanceModel = { find: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) }) }) };
+      svc.branchInvModel = { find: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) }) }) };
+      svc.logger = { debug: jest.fn(), warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+
+      await svc.listMedicines({ search: 'Film-Coated', page: 1, limit: 12 });
+      const filterStr = JSON.stringify(capturedFilter);
+      expect(filterStr).toContain('translation_en.name');
+      expect(filterStr).toContain('translation_en.active_ingredient');
+      expect(filterStr).toContain('DEMO-UNREVIEWED');
+    });
+  });
 });
