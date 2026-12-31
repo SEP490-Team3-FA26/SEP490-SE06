@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDate as formatIntlDate, formatVND } from '../../i18n/format';
+import { translateCategory, translateUnit } from '../../i18n/medicineLocalization';
 import { getLocalizedErrorMessage } from '../../i18n/errorMessage';
 import {
   Star,
@@ -137,7 +138,9 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
     (Array.isArray(medicine?.images) && medicine?.images[0]) ||
     'https://images.unsplash.com/photo-1584017911766-d451b3d0e843?w=500&auto=format&fit=crop&q=60';
   const displayPrice = medicineDetail?.price || medicine?.price;
-  const displayUnit = medicineDetail?.unit || medicine?.unit || t('reviewModal.defaultUnit');
+  const displayUnit = (medicineDetail?.unit || medicine?.unit)
+    ? translateUnit(medicineDetail?.unit || medicine?.unit, currentLng)
+    : t('reviewModal.defaultUnit');
   const displayCategory = medicineDetail?.category || medicine?.category;
 
   // Điền trước thông tin người dùng từ localStorage hoặc đơn hàng
@@ -428,7 +431,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                 <div className="flex-1 min-w-0">
                   {displayCategory && (
                     <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 tracking-wider">
-                      {displayCategory}
+                      {translateCategory(displayCategory, currentLng)}
                     </span>
                   )}
                   <h4 className="text-sm sm:text-base font-extrabold text-slate-800 line-clamp-2 mt-1">
@@ -671,7 +674,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                 <div className="flex-1 min-w-0">
                   {displayCategory && (
                     <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 tracking-wider">
-                      {displayCategory}
+                      {translateCategory(displayCategory, currentLng)}
                     </span>
                   )}
                   <h4 className="text-sm sm:text-base font-extrabold text-slate-800 line-clamp-2 mt-1">

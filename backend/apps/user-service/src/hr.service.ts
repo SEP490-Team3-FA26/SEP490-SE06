@@ -253,10 +253,34 @@ export class HrService {
     return request.toObject ? request.toObject() : request;
   }
 
-  async managerRespond(swapId: string, managerId: string, response: 'approved' | 'rejected', rejectReason?: string) {
+  async managerRespond(
+    swapId: string,
+    managerId: string,
+    response: 'approved' | 'rejected',
+    rejectReason?: string,
+    managerBranchId?: string,
+    managerRole?: string,
+  ) {
     const request = await this.shiftSwapRequestModel.findById(swapId).exec();
-    if (!request) throw new RpcException('Swap request not found');
-    if (request.status !== 'pending_manager') throw new RpcException('Invalid status');
+    if (!request) throw new RpcException({ statusCode: 404, message: 'Swap request not found' });
+
+    // Khóa phạm vi chi nhánh đối với quản lý không phải vai trò toàn chuỗi
+    const isGlobalRole = ['admin', 'director', 'head_branch'].includes(
+      String(managerRole || '').toLowerCase(),
+    );
+    if (
+      !isGlobalRole &&
+      (!managerBranchId || String(request.branchId) !== String(managerBranchId))
+    ) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Bạn không có quyền duyệt yêu cầu đổi ca của chi nhánh khác.',
+      });
+    }
+
+    if (request.status !== 'pending_manager') {
+      throw new RpcException({ statusCode: 400, message: 'Invalid status' });
+    }
 
     request.managerResponse = response;
     request.managerId = managerId;

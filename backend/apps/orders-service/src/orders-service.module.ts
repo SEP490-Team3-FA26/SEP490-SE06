@@ -4,13 +4,13 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { OrdersServiceController } from './orders-service.controller';
 import { OrdersServiceService } from './orders-service.service';
-import { Order, OrderSchema } from './schemas/order.schema';
-import { Voucher, VoucherSchema } from './schemas/voucher.schema';
-import { Expense, ExpenseSchema } from './schemas/expense.schema';
-import { PaymentWebhookLog, PaymentWebhookLogSchema } from './schemas/payment-webhook-log.schema';
-import { PaymentReconciliation, PaymentReconciliationSchema } from './schemas/payment-reconciliation.schema';
-import { PaymentVoucher, PaymentVoucherSchema } from './schemas/payment-voucher.schema';
-import { MarketingCampaign, MarketingCampaignSchema } from './schemas/marketing-campaign.schema';
+import { Order, OrderSchema } from './orders/order.schema';
+import { Voucher, VoucherSchema } from './vouchers/schemas/voucher.schema';
+import { Expense, ExpenseSchema } from './finance/schemas/expense.schema';
+import { PaymentWebhookLog, PaymentWebhookLogSchema } from './payments/schemas/payment-webhook-log.schema';
+import { PaymentReconciliation, PaymentReconciliationSchema } from './payments/schemas/payment-reconciliation.schema';
+import { PaymentVoucher, PaymentVoucherSchema } from './finance/schemas/payment-voucher.schema';
+import { MarketingCampaign, MarketingCampaignSchema } from './vouchers/schemas/marketing-campaign.schema';
 
 @Module({
   imports: [

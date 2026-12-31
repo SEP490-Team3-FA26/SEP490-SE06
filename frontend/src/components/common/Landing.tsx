@@ -3,6 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
+import {
+  getEnglishSubtitle,
+  getLocalizedMedicineField,
+  translateCategory,
+  translateUnit,
+} from "../../i18n/medicineLocalization";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
@@ -1162,21 +1168,27 @@ export function Landing() {
                     <div className="p-4 flex-1 flex flex-col justify-between">
                       <div>
                         <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                          {med.category || t("landing:catalog.defaultCategory")}
+                          {med.category ? translateCategory(med.category, currentLng) : t("landing:catalog.defaultCategory")}
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-sm group-hover:text-[#0057cd] transition-colors leading-snug mb-1.5 line-clamp-2">
                           {med.name}
                         </h4>
+                        {getEnglishSubtitle(med, currentLng) && (
+                          <p className="text-[11px] text-slate-500 italic line-clamp-1 -mt-1 mb-1.5">
+                            {getEnglishSubtitle(med, currentLng)}
+                          </p>
+                        )}
+                        {/* Cảnh báo rõ ràng nếu thẻ thuốc trên trang chủ hiển thị bản dịch demo chưa duyệt */}
                         <div className="text-[11px] text-slate-500 font-medium mb-2">
-                          {t("landing:catalog.activeIngredient")} <span className="font-bold text-slate-700">{med.active_ingredient || t("landing:catalog.updating")}</span>
+                          {t("landing:catalog.activeIngredient")} <span className="font-bold text-slate-700">{getLocalizedMedicineField(med, "active_ingredient", currentLng).text || t("landing:catalog.updating")}</span>
                         </div>
                       </div>
 
                       <div className="mt-3 pt-3 border-t border-slate-100">
                         <div className="flex items-baseline justify-between mb-3">
-                          <span className="text-[11px] text-slate-400 font-medium">{t("landing:catalog.stock", { count: med.stock, unit: med.unit || t("landing:catalog.defaultUnit") })}</span>
+                          <span className="text-[11px] text-slate-400 font-medium">{t("landing:catalog.stock", { count: med.stock, unit: med.unit ? translateUnit(med.unit, currentLng) : t("landing:catalog.defaultUnit") })}</span>
                           <span className="text-base font-black text-[#0057cd]">
-                            {med.price ? formatVND(med.price, currentLng) : t("landing:catalog.contactPrice")} <span className="text-[10px] font-normal text-slate-400">/ {med.unit || t("landing:catalog.defaultUnit")}</span>
+                            {med.price ? formatVND(med.price, currentLng) : t("landing:catalog.contactPrice")} <span className="text-[10px] font-normal text-slate-400">/ {med.unit ? translateUnit(med.unit, currentLng) : t("landing:catalog.defaultUnit")}</span>
                           </span>
                         </div>
 

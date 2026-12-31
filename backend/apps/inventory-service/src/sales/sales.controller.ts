@@ -47,9 +47,16 @@ export class SalesController {
   }
 
   @MessagePattern('inventory.sale.list')
-  async listSalesOrders(@Payload() data: { search?: string; type?: string }) {
+  async listSalesOrders(
+    @Payload() data: { search?: string; type?: string; branchId?: string; role?: string },
+  ) {
     try {
-      return await this.salesService.listSalesOrders(data?.search, data?.type);
+      return await this.salesService.listSalesOrders(
+        data?.search,
+        data?.type,
+        data?.branchId,
+        data?.role,
+      );
     } catch (error) {
       throw new RpcException(error.message || 'Lỗi hệ thống khi lấy danh sách đơn bán hàng');
     }

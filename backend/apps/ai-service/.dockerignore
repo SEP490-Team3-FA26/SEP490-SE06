@@ -10,6 +10,7 @@ __pycache__
 .env
 .env.*
 !**/.env.example
-dataset/dataSetVoice-To-Test/
+resources/dataset/dataSetVoice-To-Test/
+resources/static/uploads/
 tests/
 *.md

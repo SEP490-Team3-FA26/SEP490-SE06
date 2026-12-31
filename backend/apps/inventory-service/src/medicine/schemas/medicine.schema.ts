@@ -26,6 +26,50 @@ export class MedicinePackagingUnit {
 }
 export const MedicinePackagingUnitSchema = SchemaFactory.createForClass(MedicinePackagingUnit);
 
+/**
+ * Bản dịch tiếng Anh tùy chọn cho trang khách hàng.
+ * Chỉ hiển thị trên giao diện EN khi status === 'APPROVED'.
+ * Không ghi đè hay xóa các trường gốc tiếng Việt.
+ */
+@Schema({ _id: false })
+export class MedicineEnglishTranslation {
+  @Prop()
+  name?: string; // Tên phụ tiếng Anh (không thay thế tên gốc sản phẩm)
+
+  @Prop()
+  active_ingredient?: string; // Thành phần / hoạt chất tiếng Anh
+
+  @Prop()
+  cong_dung?: string; // Công dụng / chỉ định tiếng Anh
+
+  @Prop()
+  cach_dung?: string; // Cách dùng / liều dùng tiếng Anh
+
+  @Prop()
+  chong_chi_dinh?: string; // Chống chỉ định tiếng Anh
+
+  @Prop()
+  tac_dung_phu?: string; // Tác dụng phụ tiếng Anh
+
+  @Prop()
+  canh_bao?: string; // Cảnh báo an toàn tiếng Anh
+
+  @Prop({
+    type: String,
+    enum: ['DRAFT', 'APPROVED', 'REJECTED'],
+    default: 'DRAFT',
+    index: true,
+  })
+  status?: 'DRAFT' | 'APPROVED' | 'REJECTED'; // Trạng thái phê duyệt bản dịch
+
+  @Prop()
+  reviewedBy?: string; // Định danh dược sĩ / quản trị viên duyệt
+
+  @Prop({ type: Date })
+  reviewedAt?: Date; // Thời điểm phê duyệt
+}
+export const MedicineEnglishTranslationSchema = SchemaFactory.createForClass(MedicineEnglishTranslation);
+
 @Schema({ collection: 'medicines', timestamps: true })
 export class Medicine extends Document {
   @Prop({ required: true, index: true })
@@ -158,6 +202,10 @@ export class Medicine extends Document {
 
   @Prop({ default: 0, min: 0 })
   reviewCount?: number;
+
+  // Bản dịch tiếng Anh tùy chọn có trạng thái duyệt (additive, không sửa dữ liệu cũ)
+  @Prop({ type: MedicineEnglishTranslationSchema, required: false })
+  translation_en?: MedicineEnglishTranslation;
 }
 
 export const MedicineSchema = SchemaFactory.createForClass(Medicine);
@@ -170,3 +218,7 @@ MedicineSchema.index({ category: 1, _id: 1 });
 MedicineSchema.index({ drug_classification: 1, status: 1, price: 1 });
 MedicineSchema.index({ status: 1, createdAt: -1 });
 MedicineSchema.index({ stock: 1, safetyStock: 1 });
+// Index phục vụ tìm kiếm tiếng Anh có kiểm soát duyệt (APPROVED / DEMO-UNREVIEWED)
+MedicineSchema.index({ 'translation_en.status': 1, 'translation_en.reviewedBy': 1 });
+MedicineSchema.index({ 'translation_en.name': 1 });
+MedicineSchema.index({ 'translation_en.active_ingredient': 1 });

@@ -369,13 +369,17 @@ export class MedicineService implements OnModuleInit {
       const earliestExpiryStr = MedicineMapper.calculateEarliestExpiry(batches);
 
       const medObj = medicine.toObject();
+      // Chỉ trả về translation_en đã APPROVED hoặc bản demo gắn nhãn DEMO-UNREVIEWED (chặn DRAFT thường/REJECTED)
+      const approvedTranslationEn = MedicineMapper.pickDisplayableTranslationEn(medObj.translation_en);
+      delete medObj.translation_en;
       const result = {
         ...medObj,
         id: medObj._id.toString(),
         stock: totalStock,
         expiry: earliestExpiryStr,
         status: totalStock > 0 ? 'In Stock' : 'Out of Stock',
-        minStock: medicine.safetyStock ?? medicine.reorderPoint ?? 0
+        minStock: medicine.safetyStock ?? medicine.reorderPoint ?? 0,
+        ...(approvedTranslationEn ? { translation_en: approvedTranslationEn } : {}),
       };
       this.logger.debug(`[getMedicineById] Returning medicine: "${result.name}" (ID: ${result.id}, Stock: ${result.stock}, Status: ${result.status})`);
       return result;
@@ -616,6 +620,8 @@ export class MedicineService implements OnModuleInit {
           { active_ingredient: { $regex: safePattern, $options: 'i' } },
           { sku: { $regex: safePattern, $options: 'i' } },
           { barcode: { $regex: safePattern, $options: 'i' } },
+          // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+          ...MedicineMapper.buildDisplayableTranslationSearchClauses(safePattern),
         ],
       };
 
@@ -637,7 +643,7 @@ export class MedicineService implements OnModuleInit {
       }
 
       const [dbList, count] = await Promise.all([
-        this.medicineModel.find(filterQuery).skip(skip).limit(limit).lean().exec(),
+        this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(limit).lean().exec(),
         this.medicineModel.countDocuments(filterQuery).exec(),
       ]);
       candidateMeds = dbList;
@@ -983,13 +989,15 @@ export class MedicineService implements OnModuleInit {
               { name: { $regex: safeSearchPattern, $options: 'i' } },
               { active_ingredient: { $regex: safeSearchPattern, $options: 'i' } },
               { sku: { $regex: safeSearchPattern, $options: 'i' } },
-              { barcode: { $regex: safeSearchPattern, $options: 'i' } }
+              { barcode: { $regex: safeSearchPattern, $options: 'i' } },
+              // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+              ...MedicineMapper.buildDisplayableTranslationSearchClauses(safeSearchPattern),
             ]
           });
           filterQuery.$and = conditionsCopy;
 
           const [data, total] = await Promise.all([
-            this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description').skip(skip).limit(Number(limit)).lean().exec(),
+            this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(Number(limit)).lean().exec(),
             this.medicineModel.countDocuments(filterQuery).exec(),
           ]);
 
@@ -1093,7 +1101,9 @@ export class MedicineService implements OnModuleInit {
               { name: { $regex: safeSearchPattern, $options: 'i' } },
               { active_ingredient: { $regex: safeSearchPattern, $options: 'i' } },
               { sku: { $regex: safeSearchPattern, $options: 'i' } },
-              { barcode: { $regex: safeSearchPattern, $options: 'i' } }
+              { barcode: { $regex: safeSearchPattern, $options: 'i' } },
+              // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+              ...MedicineMapper.buildDisplayableTranslationSearchClauses(safeSearchPattern),
             ]
           });
         }
@@ -1102,7 +1112,7 @@ export class MedicineService implements OnModuleInit {
         }
 
         const [data, total] = await Promise.all([
-          this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description').skip(skip).limit(Number(limit)).lean().exec(),
+          this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(Number(limit)).lean().exec(),
           this.medicineModel.countDocuments(filterQuery).exec(),
         ]);
 

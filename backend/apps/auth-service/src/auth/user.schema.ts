@@ -85,6 +85,10 @@ export class User extends Document {
   @Prop({ default: true })
   isActive: boolean;
 
+  /** Phiên bản token JWT hiện tại; tăng lên để thu hồi toàn bộ phiên cũ khi khóa/đổi mật khẩu/đổi quyền */
+  @Prop({ default: 0 })
+  tokenVersion?: number;
+
   /** Số lần đăng nhập sai mật khẩu liên tiếp hiện tại */
   @Prop({ default: 0 })
   failedLoginAttempts?: number;
@@ -186,6 +190,14 @@ export class User extends Document {
   /** Cờ đánh dấu người dùng đã hoàn thành khai báo hồ sơ y tế ban đầu hay chưa */
   @Prop({ default: false })
   hasCompletedHealthOnboarding?: boolean;
+
+  /** Mã băm toàn vẹn HMAC-SHA256 (có gắn userId) cho hồ sơ y khoa */
+  @Prop({ default: null })
+  clinicalProfileIntegrityHash?: string;
+
+  /** Phiên bản thuật toán mã hóa hồ sơ y khoa (vd: 'aes-256-gcm:v1') */
+  @Prop({ default: null })
+  clinicalProfileEncryptionVersion?: string;
 
   /** Lịch sử chỉnh sửa hồ sơ y khoa (lưu vết before/after để không mất dấu vết dị ứng cũ) */
   @Prop({ type: [Object], default: [] })

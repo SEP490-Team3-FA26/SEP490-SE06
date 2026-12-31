@@ -1,6 +1,9 @@
-"""Package chứa các hằng số và tiện ích kiểm soát an toàn cho AI Service."""
+"""Lớp tương thích ngược cho đường dẫn cũ `services.contanst`.
 
-from .prompt_injection import (
+Vui lòng chuyển sang import trực tiếp từ `services.constants`.
+"""
+
+from services.constants import (
     OUT_OF_SCOPE_OR_INJECTION_KEYWORDS,
     PROMPT_INJECTION_BLOCK_MESSAGE,
     is_prompt_injection_or_out_of_scope,

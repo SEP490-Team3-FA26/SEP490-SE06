@@ -3,6 +3,7 @@ import { Document } from 'mongoose';
 
 @Schema({ timestamps: true, collection: 'translation_sessions' })
 export class TranslationSession extends Document {
+  // unique: true đã tự tạo unique index nên không cần khai báo index: true trùng lặp
   @Prop({ required: true, unique: true })
   sessionId: string;
 
