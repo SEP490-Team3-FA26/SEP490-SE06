@@ -258,7 +258,7 @@ export function Sales() {
         {activeTab === "ocr-history" && <OcrHistoryView showToast={showToast} />}
         {activeTab === "ai-consult-history" && <VoiceConsultationHistoryView showToast={showToast} />}
         {activeTab === "gpp-sync" && <GPPView showToast={showToast} />}
-        {activeTab === "wholesale" && <WholesaleView />}
+        {activeTab === "wholesale" && <WholesaleView showToast={showToast} isShiftActive={shiftCheckedIn} />}
         {activeTab === "returns" && <ReturnsView showToast={showToast} />}
       </div>
 

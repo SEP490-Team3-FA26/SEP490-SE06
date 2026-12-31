@@ -6,6 +6,13 @@ import { medicineService } from "../../../services/inventory/medicine.service";
 import { orderService } from "../../../services/sales/order.service";
 import { VietQRCode } from "../../../components/common/VietQRCode";
 import { appToast } from "../../../utils/feedback";
+import {
+  buildUnitOptions,
+  getBaseUnitOption,
+  getLargestUnitOption,
+  getUnitFactor,
+  resolveBaseUnitLabel,
+} from "../../../utils/medicineUnits";
 
 // Helper to decode JWT token to extract branchId and user info
 function getBranchInfoFromToken() {
@@ -32,7 +39,23 @@ function getBranchInfoFromToken() {
   }
 }
 
-export default function WholesaleView() {
+interface WholesaleViewProps {
+  isShiftActive?: boolean;
+  showToast?: (message: string, type?: "error" | "warning" | "success" | "info") => void;
+}
+
+export default function WholesaleView({ isShiftActive = true, showToast }: WholesaleViewProps) {
+  // Dùng toast chống trùng của Sales.tsx nếu được truyền xuống, fallback về appToast
+  const notify = (message: string, type: "error" | "warning" | "success" | "info" = "info") => {
+    if (showToast) {
+      showToast(message, type);
+      return;
+    }
+    if (type === "error") appToast.error(message);
+    else if (type === "warning") appToast.warning(message);
+    else if (type === "success") appToast.success(message);
+    else appToast.info(message);
+  };
   const [cart, setCart] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -125,11 +148,14 @@ export default function WholesaleView() {
 
   const handleAddMedicine = (med: any) => {
     const medId = med.id || med._id;
+    const unitOptions = buildUnitOptions(med);
+    const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+    const packageUnitName = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
     const existing = cart.find(it => it.medicineId === medId);
     if (existing) {
       setCart(cart.map(it => it.medicineId === medId ? { ...it, quantity: it.quantity + 10 } : it));
       if (existing.quantity + 10 > (med.stock || 0)) {
-        appToast.warning(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho khả dụng (${med.stock || 0} ${med.unit || 'hộp'})!`);
+        notify(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho khả dụng (${med.stock || 0} ${baseUnitName})!`, "warning");
       }
     } else {
       setCart([...cart, {
@@ -139,13 +165,15 @@ export default function WholesaleView() {
         price: med.price ?? 0,
         priceTiers: med.priceTiers || [],
         quantity: 10, // Si toi thieu 10 don vi
-        unit: med.unit || 'Hộp',
+        unit: packageUnitName,
+        packageUnit: packageUnitName,
+        baseUnit: baseUnitName,
         stock: med.stock,
         expiry: med.expiry
       }]);
 
       if ((med.stock || 0) <= 0) {
-        appToast.warning(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0).`);
+        notify(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0 ${baseUnitName}).`, "warning");
       }
     }
     setSearchQuery("");
@@ -157,7 +185,7 @@ export default function WholesaleView() {
     if (!item) return;
 
     if (qty > item.stock) {
-      appToast.warning(`Chỉ còn ${item.stock} sản phẩm khả dụng trong kho.`);
+      notify(`Chỉ còn ${item.stock} ${item.baseUnit || item.unit} khả dụng trong kho.`, "warning");
       qty = item.stock;
     }
     if (qty < 1) qty = 1;
@@ -254,6 +282,10 @@ export default function WholesaleView() {
   };
 
   const finalizeSale = async (payload: any) => {
+    if (!isShiftActive) {
+      notify("Bạn chưa đến ca làm việc hoặc chưa điểm danh ca trực hôm nay qua ứng dụng di động!", "warning");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -273,6 +305,10 @@ export default function WholesaleView() {
   };
 
   const handleCheckout = async () => {
+    if (!isShiftActive) {
+      notify("Bạn chưa đến ca làm việc hoặc chưa điểm danh ca trực hôm nay qua ứng dụng di động!", "warning");
+      return;
+    }
     if (cart.length === 0) {
       setError("Vui lòng thêm sản phẩm vào giỏ hàng sỉ.");
       return;
@@ -371,22 +407,42 @@ export default function WholesaleView() {
                   <span>Tìm thấy {searchResults.length} kết quả</span>
                   <span className="text-[10px] text-slate-400">Nhấn Esc để đóng</span>
                 </div>
-                {searchResults.map((med) => (
-                  <button
-                    key={med.id || med._id}
-                    onClick={() => { handleAddMedicine(med); setIsDropdownOpen(false); }}
-                    className="w-full p-3.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between group"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900 text-sm group-hover:text-[#0057cd] transition-colors">{med.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">{med.category} | Hoạt chất: {med.active_ingredient || "N/A"}</div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-bold text-[#0057cd] text-sm">{med.price?.toLocaleString()}₫ <span className="text-[10px] text-slate-400">lẻ</span></div>
-                      <div className="text-xs text-slate-500 mt-0.5 font-semibold">Tồn kho: {med.stock} {med.unit}</div>
-                    </div>
-                  </button>
-                ))}
+                {searchResults.map((med) => {
+                  const totalStock = med.stock || 0;
+                  const unitOptions = buildUnitOptions(med);
+                  const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
+                  const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
+                  const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
+                  const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+                  const packageUnitName = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
+
+                  return (
+                    <button
+                      key={med.id || med._id}
+                      onClick={() => { handleAddMedicine(med); setIsDropdownOpen(false); }}
+                      className="w-full p-3.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between group"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900 text-sm group-hover:text-[#0057cd] transition-colors">{med.name}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">{med.category} | Hoạt chất: {med.active_ingredient || "N/A"}</div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            📦 {unopenedBoxes} {packageUnitName} nguyên
+                          </span>
+                          {boxCap > 1 && (
+                            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                              💊 Hộp lẻ: {openedUnits} {baseUnitName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-[#0057cd] text-sm">{med.price?.toLocaleString()}₫ <span className="text-[10px] text-slate-400">lẻ</span></div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-semibold">Tổng tồn: {totalStock} {baseUnitName}</div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -496,7 +552,7 @@ export default function WholesaleView() {
                     <tr key={item.medicineId} className="hover:bg-slate-50/50 transition-colors">
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-900 text-[13px]">{item.name}</div>
-                        <div className="text-[10px] text-slate-500 mt-1 font-semibold">ĐVT: {item.unit} | Tồn: {item.stock}</div>
+                        <div className="text-[10px] text-slate-500 mt-1 font-semibold">ĐVT: {item.packageUnit || item.unit} | Tồn: {item.stock} {item.baseUnit || item.unit}</div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-center gap-2">
@@ -672,10 +728,11 @@ export default function WholesaleView() {
 
           <button
             onClick={handleCheckout}
-            disabled={loading}
-            className="w-full py-4.5 bg-[#0057cd] hover:bg-[#00419e] text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            disabled={!isShiftActive || cart.length === 0 || loading}
+            title={!isShiftActive ? "Vui lòng check-in ca làm việc trước khi thanh toán" : undefined}
+            className="w-full py-4.5 bg-[#0057cd] hover:bg-[#00419e] disabled:bg-slate-300 disabled:text-slate-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
           >
-            {loading ? "ĐANG XỬ LÝ..." : "XUẤT HÓA ĐƠN SỈ"}
+            {!isShiftActive ? "CHƯA CHECK-IN CA LÀM VIỆC" : loading ? "ĐANG XỬ LÝ..." : "XUẤT HÓA ĐƠN SỈ"}
           </button>
         </div>
       </div>
