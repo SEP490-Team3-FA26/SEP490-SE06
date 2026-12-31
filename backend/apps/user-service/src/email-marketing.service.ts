@@ -23,9 +23,142 @@ import { CreateEmailCampaignDto } from './dto/email-campaign.dto';
 // ===================================================================
 // Hằng số cấu hình gửi Batch Email & Lọc email không hợp lệ
 // ===================================================================
-const BATCH_SIZE = 100;        // Giới hạn tối đa Resend Batch API: 100 mail/request
-const BATCH_DELAY_MS = 1000;   // Nghỉ 1 giây giữa các lô để tránh Rate Limit 429
-const MAX_RETRY_ATTEMPTS = 3;  // Số lần thử lại tối đa cho mỗi email lỗi
+const BATCH_SIZE = 100;                // Giới hạn tối đa Resend Batch API: 100 mail/request
+const BATCH_DELAY_MS = 1000;           // Nghỉ 1 giây giữa các lô để tránh Rate Limit 429
+const SINGLE_SEND_DELAY_MS = 600;      // Giãn tốc độ gửi lẻ (< 2 req/s theo giới hạn mặc định Resend)
+const RATE_LIMIT_RETRY_DELAY_MS = 2000; // Thời gian chờ cơ sở khi gặp 429 (nhân backoff tuyến tính)
+const RATE_LIMIT_MAX_RETRIES = 2;      // Số lần thử lại tối đa tại chỗ cho lỗi 429
+const MAX_RETRY_ATTEMPTS = 3;          // Số lần thử lại tối đa cho mỗi email lỗi
+
+// Các mã lỗi xác nhận Resend từ chối dữ liệu (lô chắc chắn CHƯA được nhận)
+const VALIDATION_ERROR_NAMES = new Set([
+  'validation_error',
+  'invalid_parameter',
+  'invalid_from_address',
+  'missing_required_field',
+  'invalid_attachment',
+]);
+
+// Các mã lỗi xác thực hoặc hết hạn mức (không gửi lẻ, không retry dồn)
+const AUTH_OR_QUOTA_ERROR_NAMES = new Set([
+  'invalid_api_key',
+  'missing_api_key',
+  'restricted_api_key',
+  'invalid_access',
+  'daily_quota_exceeded',
+  'monthly_quota_exceeded',
+]);
+
+export type ResendErrorCategory =
+  | 'validation'
+  | 'rate_limit'
+  | 'auth_or_quota'
+  | 'transient';
+
+/**
+ * Phân loại lỗi từ Resend SDK v6 hoặc lỗi mạng/timeout để quyết định hành động an toàn.
+ * Nguyên tắc fail-safe: chỉ trả 'validation' khi CHẮC CHẮN lô chưa được Resend tiếp nhận.
+ */
+export function classifyResendError(err: any): {
+  category: ResendErrorCategory;
+  message: string;
+} {
+  const name = String(err?.name || '').toLowerCase();
+  const statusCode =
+    typeof err?.statusCode === 'number'
+      ? err.statusCode
+      : typeof err?.status === 'number'
+      ? err.status
+      : null;
+  const message = String(err?.message || 'Lỗi gửi email không xác định');
+  const lowerMsg = message.toLowerCase();
+
+  // 1. Lỗi xác thực / hết hạn mức ngày hoặc tháng (ưu tiên kiểm tra trước 429 vì Resend cũng trả 429 cho quota)
+  if (
+    AUTH_OR_QUOTA_ERROR_NAMES.has(name) ||
+    statusCode === 401 ||
+    statusCode === 403 ||
+    lowerMsg.includes('api key is invalid') ||
+    lowerMsg.includes('missing api key') ||
+    lowerMsg.includes('daily quota') ||
+    lowerMsg.includes('monthly quota')
+  ) {
+    return { category: 'auth_or_quota', message };
+  }
+
+  // 2. Lỗi giới hạn tốc độ tạm thời (HTTP 429) — chờ rồi thử lại
+  if (
+    name === 'rate_limit_exceeded' ||
+    statusCode === 429 ||
+    lowerMsg.includes('rate limit') ||
+    lowerMsg.includes('too many requests')
+  ) {
+    return { category: 'rate_limit', message };
+  }
+
+  // 3. Lỗi tạm thời / mạng / timeout / 5xx — tuyệt đối KHÔNG fallback gửi lẻ để chống gửi trùng
+  const isNetworkOrTimeout =
+    name === 'aborterror' ||
+    name === 'timeouterror' ||
+    name === 'application_error' ||
+    name === 'internal_server_error' ||
+    name === 'concurrent_idempotent_requests' ||
+    (statusCode !== null && statusCode >= 500) ||
+    lowerMsg.includes('timeout') ||
+    lowerMsg.includes('timed out') ||
+    lowerMsg.includes('econnreset') ||
+    lowerMsg.includes('etimedout') ||
+    lowerMsg.includes('enotfound') ||
+    lowerMsg.includes('econnrefused') ||
+    lowerMsg.includes('socket hang up') ||
+    lowerMsg.includes('fetch failed') ||
+    lowerMsg.includes('network');
+
+  if (isNetworkOrTimeout) {
+    return { category: 'transient', message };
+  }
+
+  // 4. Lỗi validation rõ ràng (chắc chắn Resend từ chối trước khi xử lý gửi)
+  // Loại trừ các lỗi idempotency để không vô tình phá khóa chống trùng
+  if (name === 'invalid_idempotency_key' || name === 'invalid_idempotent_request') {
+    return { category: 'transient', message };
+  }
+
+  if (
+    VALIDATION_ERROR_NAMES.has(name) ||
+    statusCode === 422 ||
+    (statusCode === 400 && !lowerMsg.includes('idempoten')) ||
+    isPermanentRecipientError(message)
+  ) {
+    return { category: 'validation', message };
+  }
+
+  // Mặc định fail-safe: lỗi không rõ nguồn gốc coi như transient (không gửi lẻ ngay)
+  return { category: 'transient', message };
+}
+
+/**
+ * Sinh Idempotency-Key ổn định (< 256 ký tự) cho 1 lô email.
+ * Cùng chiến dịch + cùng tập log ID luôn tạo cùng 1 key để Resend chống gửi trùng khi retry.
+ */
+export function buildBatchIdempotencyKey(
+  campaignOid: Types.ObjectId | string,
+  batch: Array<{ _id: any }>,
+): string {
+  const sortedIds = batch.map((item) => String(item._id)).sort().join(',');
+  const digest = crypto.createHash('sha256').update(sortedIds).digest('hex').slice(0, 32);
+  return `email-campaign/${String(campaignOid)}/batch-${digest}`;
+}
+
+/**
+ * Sinh Idempotency-Key ổn định cho từng email lẻ khi fallback.
+ */
+export function buildSingleEmailIdempotencyKey(
+  campaignOid: Types.ObjectId | string,
+  logId: any,
+): string {
+  return `email-campaign/${String(campaignOid)}/log-${String(logId)}`;
+}
 
 // Biểu thức kiểm tra cú pháp email cơ bản (không có khoảng trắng, có TLD >= 2 ký tự)
 const EMAIL_SYNTAX_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -105,19 +238,6 @@ function isPermanentRecipientError(message: string): boolean {
 }
 
 /**
- * Nhận diện lỗi xác thực cấu hình toàn cục (không nên fallback gửi lẻ từng email).
- */
-function isGlobalAuthError(message: string): boolean {
-  const lower = (message || '').toLowerCase();
-  return (
-    lower.includes('api key is invalid') ||
-    lower.includes('missing api key') ||
-    lower.includes('unauthorized') ||
-    lower.includes('forbidden')
-  );
-}
-
-/**
  * Ép chuỗi campaignId thành MongoDB ObjectId hợp lệ, ném RpcException 400 nếu sai định dạng.
  */
 function toValidObjectId(id: string, label = 'ID chiến dịch email'): Types.ObjectId {
@@ -146,6 +266,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export class EmailMarketingService {
   private readonly logger = new Logger(EmailMarketingService.name);
   private readonly resend: Resend | null = null;
+
+  /** Hàm chờ nội bộ (tách method để unit test có thể spy/mock mà không đợi thật) */
+  protected async delay(ms: number): Promise<void> {
+    await sleep(ms);
+  }
 
   constructor(
     @InjectModel(EmailCampaign.name)
@@ -511,49 +636,80 @@ export class EmailMarketingService {
   }
 
   /**
-   * Fallback gửi lẻ từng email trong lô khi Resend Batch API lỗi (cô lập lỗi từng người nhận).
-   * Một email hỏng sẽ không làm thất bại các email hợp lệ khác trong cùng lô.
+   * Fallback gửi lẻ từng email trong lô khi Resend Batch API trả lỗi VALIDATION
+   * (chắc chắn lô chưa được nhận). Giãn tốc độ theo SINGLE_SEND_DELAY_MS (< 2 req/s),
+   * gắn idempotencyKey từng email và chờ/thử lại khi dính 429.
    */
   private async sendBatchIndividually(
+    campaignOid: Types.ObjectId,
     batch: any[],
     emailPayloads: any[],
   ): Promise<void> {
     for (let j = 0; j < batch.length; j++) {
+      // Giãn tốc độ giữa các lần gửi lẻ để tuân thủ giới hạn tốc độ mặc định của Resend
+      if (j > 0) {
+        await this.delay(SINGLE_SEND_DELAY_MS);
+      }
+
       const log = batch[j];
       const payload = emailPayloads[j];
-      try {
-        const { data, error } = await this.resend.emails.send(payload as any);
-        if (error) {
-          throw new Error(error.message);
+      const idempotencyKey = buildSingleEmailIdempotencyKey(campaignOid, log._id);
+
+      let settled = false;
+      let rateLimitRetries = 0;
+
+      while (!settled) {
+        try {
+          const { data, error } = await this.resend.emails.send(payload as any, {
+            idempotencyKey,
+          });
+          if (error) {
+            throw error;
+          }
+
+          await this.deliveryLogModel.updateOne(
+            { _id: log._id },
+            {
+              $set: {
+                status: DeliveryStatus.SENT,
+                resendMessageId: (data as any)?.id || null,
+                sentAt: new Date(),
+                lastError: null,
+              },
+              $inc: { attempts: 1 },
+            },
+          );
+          settled = true;
+        } catch (singleErr: any) {
+          const classified = classifyResendError(singleErr);
+
+          // Nếu dính 429 và còn lượt thử lại -> chờ rồi retry đúng email này với cùng idempotencyKey
+          if (classified.category === 'rate_limit' && rateLimitRetries < RATE_LIMIT_MAX_RETRIES) {
+            rateLimitRetries++;
+            const waitMs = RATE_LIMIT_RETRY_DELAY_MS * rateLimitRetries;
+            this.logger.warn(
+              `⏳ [Email Fallback] Gặp 429 cho ${log.email}, chờ ${waitMs}ms rồi thử lại (${rateLimitRetries}/${RATE_LIMIT_MAX_RETRIES})`,
+            );
+            await this.delay(waitMs);
+            continue;
+          }
+
+          const isPermanent = classified.category === 'validation';
+          this.logger.warn(
+            `⚠️ [Email Fallback] ${isPermanent ? 'SKIPPED' : 'FAILED'} ${log.email}: ${classified.message}`,
+          );
+          await this.deliveryLogModel.updateOne(
+            { _id: log._id },
+            {
+              $set: {
+                status: isPermanent ? DeliveryStatus.SKIPPED : DeliveryStatus.FAILED,
+                lastError: isPermanent ? `Bỏ qua: ${classified.message}` : classified.message,
+              },
+              $inc: { attempts: 1 },
+            },
+          );
+          settled = true;
         }
-        await this.deliveryLogModel.updateOne(
-          { _id: log._id },
-          {
-            $set: {
-              status: DeliveryStatus.SENT,
-              resendMessageId: (data as any)?.id || null,
-              sentAt: new Date(),
-              lastError: null,
-            },
-            $inc: { attempts: 1 },
-          },
-        );
-      } catch (singleErr: any) {
-        const errMsg = singleErr?.message || 'Lỗi gửi email không xác định';
-        const isPermanent = isPermanentRecipientError(errMsg);
-        this.logger.warn(
-          `⚠️ [Email Fallback] ${isPermanent ? 'SKIPPED' : 'FAILED'} ${log.email}: ${errMsg}`,
-        );
-        await this.deliveryLogModel.updateOne(
-          { _id: log._id },
-          {
-            $set: {
-              status: isPermanent ? DeliveryStatus.SKIPPED : DeliveryStatus.FAILED,
-              lastError: isPermanent ? `Bỏ qua: ${errMsg}` : errMsg,
-            },
-            $inc: { attempts: 1 },
-          },
-        );
       }
     }
   }
@@ -704,89 +860,117 @@ export class EmailMarketingService {
         };
       });
 
-      try {
-        // Chỉ kích hoạt chế độ Sandbox khi được cấu hình tường minh bằng biến môi trường trong test/demo
-        const isSandbox = isExplicitSandbox;
+      const batchIdempotencyKey = buildBatchIdempotencyKey(campaignOid, batch);
+      let batchDone = false;
+      let batchRateLimitRetries = 0;
 
-        if (isSandbox) {
-          // Chế độ Sandbox: Mô phỏng gửi email trong môi trường test được cấu hình rõ ràng
-          this.logger.debug(`[Sandbox] Mô phỏng gửi ${batch.length} email trong môi trường test`);
-          const mockOps = batch.map((log) => ({
-            updateOne: {
-              filter: { _id: log._id },
-              update: {
-                $set: {
-                  status: DeliveryStatus.SENT,
-                  resendMessageId: `sandbox-${Date.now()}-${log._id}`,
-                  sentAt: new Date(),
-                  lastError: null,
+      while (!batchDone) {
+        try {
+          // Chỉ kích hoạt chế độ Sandbox khi được cấu hình tường minh bằng biến môi trường trong test/demo
+          const isSandbox = isExplicitSandbox;
+
+          if (isSandbox) {
+            // Chế độ Sandbox: Mô phỏng gửi email trong môi trường test được cấu hình rõ ràng
+            this.logger.debug(`[Sandbox] Mô phỏng gửi ${batch.length} email trong môi trường test`);
+            const mockOps = batch.map((log) => ({
+              updateOne: {
+                filter: { _id: log._id },
+                update: {
+                  $set: {
+                    status: DeliveryStatus.SENT,
+                    resendMessageId: `sandbox-${Date.now()}-${log._id}`,
+                    sentAt: new Date(),
+                    lastError: null,
+                  },
+                  $inc: { attempts: 1 },
                 },
+              },
+            }));
+            await this.deliveryLogModel.bulkWrite(mockOps);
+          } else {
+            if (!this.resend) {
+              throw new Error('Chưa cấu hình RESEND_API_KEY. Không thể gửi email.');
+            }
+            // Production: Gọi Resend Batch API kèm Idempotency-Key ổn định theo lô
+            const { data, error } = await this.resend.batch.send(emailPayloads as any, {
+              idempotencyKey: batchIdempotencyKey,
+            });
+
+            if (error) {
+              // Giữ nguyên object lỗi (name, statusCode, message) để phân loại chính xác
+              throw error;
+            }
+
+            // Cập nhật trạng thái SENT + resendMessageId cho từng email trong lô
+            const responseItems = (data as any)?.data || [];
+            const successOps = batch.map((log, idx) => ({
+              updateOne: {
+                filter: { _id: log._id },
+                update: {
+                  $set: {
+                    status: DeliveryStatus.SENT,
+                    resendMessageId: responseItems[idx]?.id || null,
+                    sentAt: new Date(),
+                    lastError: null,
+                  },
+                  $inc: { attempts: 1 },
+                },
+              },
+            }));
+            await this.deliveryLogModel.bulkWrite(successOps);
+          }
+
+          this.logger.log(`✅ Lô ${i + 1}: Gửi thành công ${batch.length} email`);
+          batchDone = true;
+        } catch (err: any) {
+          const classified = classifyResendError(err);
+
+          // 1. Lỗi 429 (Rate Limit): chờ rồi thử lại đúng lô đó với CÙNG idempotencyKey
+          if (
+            !isExplicitSandbox &&
+            classified.category === 'rate_limit' &&
+            batchRateLimitRetries < RATE_LIMIT_MAX_RETRIES
+          ) {
+            batchRateLimitRetries++;
+            const waitMs = RATE_LIMIT_RETRY_DELAY_MS * batchRateLimitRetries;
+            this.logger.warn(
+              `⏳ Lô ${i + 1}: Resend trả 429 (${classified.message}) — chờ ${waitMs}ms rồi thử lại (${batchRateLimitRetries}/${RATE_LIMIT_MAX_RETRIES})`,
+            );
+            await this.delay(waitMs);
+            continue;
+          }
+
+          this.logger.error(`❌ Lô ${i + 1}: Lỗi gửi (${classified.category}) — ${classified.message}`);
+
+          // 2. CHỈ fallback gửi lẻ khi Resend trả lỗi validation (chắc chắn lô CHƯA được nhận)
+          const canFallbackPerEmail =
+            !isExplicitSandbox &&
+            this.resend &&
+            typeof this.resend.emails?.send === 'function' &&
+            classified.category === 'validation';
+
+          if (canFallbackPerEmail) {
+            this.logger.warn(
+              `🔁 Lô ${i + 1}: Lỗi validation — chuyển sang gửi lẻ giãn tốc độ (${SINGLE_SEND_DELAY_MS}ms/email) để cô lập email lỗi`,
+            );
+            await this.sendBatchIndividually(campaignOid, batch, emailPayloads);
+          } else {
+            // Timeout / mất mạng / 5xx / 429 hết lượt / auth-quota: KHÔNG gửi lẻ ngay để chống gửi trùng
+            await this.deliveryLogModel.updateMany(
+              { _id: { $in: batch.map((item) => item._id) } },
+              {
+                $set: { status: DeliveryStatus.FAILED, lastError: classified.message },
                 $inc: { attempts: 1 },
               },
-            },
-          }));
-          await this.deliveryLogModel.bulkWrite(mockOps);
-        } else {
-          if (!this.resend) {
-            throw new Error('Chưa cấu hình RESEND_API_KEY. Không thể gửi email.');
+            );
           }
-          // Production: Gọi Resend Batch API thực sự
-          const { data, error } = await this.resend.batch.send(emailPayloads as any);
-
-          if (error) {
-            throw new Error(`Resend API Error: ${error.message}`);
-          }
-
-          // Cập nhật trạng thái SENT + resendMessageId cho từng email trong lô
-          const responseItems = (data as any)?.data || [];
-          const successOps = batch.map((log, idx) => ({
-            updateOne: {
-              filter: { _id: log._id },
-              update: {
-                $set: {
-                  status: DeliveryStatus.SENT,
-                  resendMessageId: responseItems[idx]?.id || null,
-                  sentAt: new Date(),
-                  lastError: null,
-                },
-                $inc: { attempts: 1 },
-              },
-            },
-          }));
-          await this.deliveryLogModel.bulkWrite(successOps);
-        }
-
-        this.logger.log(`✅ Lô ${i + 1}: Gửi thành công ${batch.length} email`);
-      } catch (err: any) {
-        const batchErrMsg = err?.message || 'Lỗi gửi lô email';
-        this.logger.error(`❌ Lô ${i + 1}: Lỗi gửi — ${batchErrMsg}`);
-
-        // Nếu không phải lỗi xác thực API key toàn cục, fallback gửi lẻ từng email để cô lập lỗi
-        const canFallbackPerEmail =
-          !isExplicitSandbox &&
-          this.resend &&
-          typeof this.resend.emails?.send === 'function' &&
-          !isGlobalAuthError(batchErrMsg);
-
-        if (canFallbackPerEmail) {
-          this.logger.warn(
-            `🔁 Lô ${i + 1}: Chuyển sang gửi lẻ từng email (${batch.length} người) để cô lập email lỗi`,
-          );
-          await this.sendBatchIndividually(batch, emailPayloads);
-        } else {
-          await this.deliveryLogModel.updateMany(
-            { _id: { $in: batch.map((item) => item._id) } },
-            {
-              $set: { status: DeliveryStatus.FAILED, lastError: batchErrMsg },
-              $inc: { attempts: 1 },
-            },
-          );
+          batchDone = true;
         }
       }
 
       // Nghỉ 1 giây trước lô tiếp theo để tránh Rate Limit Resend
       if (i < batches.length - 1) {
-        await sleep(BATCH_DELAY_MS);
+        await this.delay(BATCH_DELAY_MS);
       }
     }
 
