@@ -117,9 +117,9 @@ export function Sales() {
     { id: string; message: string; type: "success" | "error" | "warning" | "info" }[]
   >([]);
 
-  // State kiểm tra ca trực & điểm danh GPS theo chuẩn GPP
+  // State kiểm tra ca trực & điểm danh GPS theo chuẩn GPP (fail-closed khi đang tải)
   const [shiftCheckLoading, setShiftCheckLoading] = useState<boolean>(true);
-  const [shiftCheckedIn, setShiftCheckedIn] = useState<boolean>(true);
+  const [shiftCheckedIn, setShiftCheckedIn] = useState<boolean>(false);
   const [shiftInfo, setShiftInfo] = useState<any>(null);
   const [isHandoverOpen, setIsHandoverOpen] = useState<boolean>(false);
 
@@ -150,7 +150,13 @@ export function Sales() {
     type: "success" | "error" | "warning" | "info" = "success"
   ) => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
+    // Chống chồng nhiều toast trùng nội dung khi bấm + liên tục vượt tồn kho (giữ tối đa 3 toast)
+    setToasts((prev) => {
+      if (prev.some((t) => t.message === message && t.type === type)) {
+        return prev;
+      }
+      return [...prev.slice(-2), { id, message, type }];
+    });
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);

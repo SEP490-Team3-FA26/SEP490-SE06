@@ -11,9 +11,9 @@ test.describe('HR Module E2E Workflow', () => {
   // test.use({ launchOptions: { slowMo: 50 } });
 
   test('Kich ban 1 & 2: Branch Manager thao tac', async ({ page }) => {
-    // 1. Branch Manager login
+    // 1. Branch Manager login (Login.tsx dùng input[type="text"] cho email hoặc SĐT)
     await page.goto('/auth/login');
-    await page.fill('input[type="email"]', 'manager@vinapharmacy.com');
+    await page.fill('input[type="text"]', 'manager@vinapharmacy.com');
     await page.fill('input[type="password"]', '123456');
     await page.click('button[type="submit"]');
     await expect(page).toHaveURL(/\/branch/);
@@ -48,7 +48,7 @@ test.describe('HR Module E2E Workflow', () => {
 
   test('Kich ban 3: Pharmacist gui yeu cau doi ca', async ({ page }) => {
     await page.goto('/auth/login');
-    await page.fill('input[type="email"]', 'pharmacist@vinapharmacy.com');
+    await page.fill('input[type="text"]', 'pharmacist@vinapharmacy.com');
     await page.fill('input[type="password"]', '123456');
     await page.click('button[type="submit"]');
     await expect(page).toHaveURL(/\/pharmacist/);

@@ -70,6 +70,62 @@ export const getBaseUnitOption = (medicineOrUnits: any): MedicineUnitOption => {
   };
 };
 
+/** Lấy đơn vị đóng gói lớn nhất (VD: Hộp) để hiển thị số hộp nguyên tách biệt khỏi đơn vị bán đang chọn. */
+export const getLargestUnitOption = (medicineOrUnits: any): MedicineUnitOption => {
+  const units = Array.isArray(medicineOrUnits)
+    ? medicineOrUnits
+    : buildUnitOptions(medicineOrUnits);
+  return [...units].sort((a, b) => getUnitFactor(b) - getUnitFactor(a))[0] || {
+    unitName: 'Hộp',
+    exchangeValue: 1,
+  };
+};
+
+/**
+ * Đổi đơn vị bán trong giỏ hàng:
+ * - Giữ nguyên số lượng đang chọn (KHÔNG tự nhảy lại theo liều mặc định 2 viên/ngày x 7 ngày).
+ * - Giữ nguyên packageUnit / unit gốc của thuốc để nhãn tồn kho không bị đổi chữ sai lệch.
+ */
+export const applyUnitChangeToCartItem = (item: any, unitName: string) => {
+  const unitOptions =
+    Array.isArray(item?.unitOptions) && item.unitOptions.length > 0
+      ? item.unitOptions
+      : buildUnitOptions(item);
+  const opt =
+    unitOptions.find((u: any) => u.unitName === unitName) || {
+      unitName,
+      exchangeValue: 1,
+      price: item?.price,
+    };
+  const baseUnitOpt = getBaseUnitOption(unitOptions);
+  const largestUnitOpt = getLargestUnitOption(unitOptions);
+  const resolvedBaseUnit = item?.baseUnit || resolveBaseUnitLabel(item, baseUnitOpt);
+  const preservedPackageUnit =
+    item?.packageUnit || largestUnitOpt.unitName || item?.unit || 'Hộp';
+  const preservedQty = Math.max(1, Number(item?.quantity) || 1);
+
+  return {
+    ...item,
+    selectedUnit: opt.unitName,
+    packageUnit: preservedPackageUnit,
+    // Giữ nguyên unit gốc (đơn vị đóng gói lớn nhất) để badge tồn kho không trộn với selectedUnit
+    unit: preservedPackageUnit,
+    exchangeValue: getUnitFactor(opt),
+    price: getUnitPrice(item, opt),
+    baseUnit: resolvedBaseUnit,
+    quantity: preservedQty,
+    dosageInstructions: buildRetailDosageInstruction({
+      unitName: opt.unitName,
+      dosageForm: item?.dosage_form,
+      medicineName: item?.name,
+      dosePerTime: item?.dosePerTime || 1,
+      timesPerDay: item?.timesPerDay || 2,
+      durationDays: item?.durationDays || 7,
+      baseUnitName: resolvedBaseUnit,
+    }),
+  };
+};
+
 export const getDefaultUnitOption = (medicine: any): MedicineUnitOption => {
   const units = buildUnitOptions(medicine);
   const preferred = normalize(medicine?.unit);
