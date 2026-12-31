@@ -363,15 +363,59 @@ export class EmailMarketingService {
   }
 
   // ===================================================================
-  // Lấy danh sách chiến dịch email
+  // Lấy danh sách chiến dịch email (bắt buộc phân trang: mặc định 20, tối đa 100)
   // ===================================================================
-  async getAllCampaigns(status?: string): Promise<EmailCampaign[]> {
-    const filter = status ? { status } : {};
-    return this.campaignModel
-      .find(filter)
-      .sort({ createdAt: -1 })
-      .select('-mainContentHtml') // Bỏ HTML nặng ra khỏi list view
-      .lean();
+  async getAllCampaigns(params?: {
+    status?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    data: EmailCampaign[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }> {
+    const rawStatus = params?.status?.trim();
+    const filter: Record<string, any> = {};
+
+    if (rawStatus && rawStatus !== 'ALL') {
+      const validStatuses = Object.values(EmailCampaignStatus) as string[];
+      if (!validStatuses.includes(rawStatus)) {
+        throw new RpcException({
+          statusCode: 400,
+          message: `Trạng thái chiến dịch email "${rawStatus}" không hợp lệ`,
+        });
+      }
+      filter.status = rawStatus;
+    }
+
+    const parsedPage = Number(params?.page);
+    const parsedLimit = Number(params?.limit);
+    const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? Math.floor(parsedPage) : 1;
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit >= 1
+        ? Math.min(Math.floor(parsedLimit), 100)
+        : 20;
+    const skip = (page - 1) * limit;
+
+    const [data, total] = await Promise.all([
+      this.campaignModel
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .select('-mainContentHtml') // Bỏ HTML nặng ra khỏi list view
+        .lean(),
+      this.campaignModel.countDocuments(filter),
+    ]);
+
+    return {
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: total > 0 ? Math.ceil(total / limit) : 0,
+      },
+    };
   }
 
   // ===================================================================

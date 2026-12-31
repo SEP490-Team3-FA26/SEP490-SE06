@@ -57,6 +57,8 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
       findByIdAndUpdate: jest.fn().mockResolvedValue({}),
       findByIdAndDelete: jest.fn().mockResolvedValue({}),
       findOneAndUpdate: jest.fn(),
+      find: jest.fn(),
+      countDocuments: jest.fn().mockResolvedValue(0),
       save: jest.fn(),
     };
 
@@ -253,6 +255,28 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
       const result = await service.sendTestEmail(VALID_CAMP_ID, 'admin@vinapharmacy.com');
       expect(result.success).toBe(true);
       expect(result.messageId).toContain('sandbox-test-');
+    });
+
+    it('getAllCampaigns nên phân trang mặc định (page=1, limit=20) và trả đúng metadata pagination', async () => {
+      const mockItems = [{ _id: new Types.ObjectId(VALID_CAMP_ID), title: 'Camp 1' }];
+      const chain = {
+        sort: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue(mockItems),
+      };
+      mockCampaignModel.find.mockReturnValue(chain);
+      mockCampaignModel.countDocuments.mockResolvedValue(25);
+
+      const res = await service.getAllCampaigns();
+
+      expect(chain.skip).toHaveBeenCalledWith(0);
+      expect(chain.limit).toHaveBeenCalledWith(20);
+      expect(res).toEqual({
+        data: mockItems,
+        pagination: { page: 1, limit: 20, total: 25, totalPages: 2 },
+      });
     });
 
     it('executeCampaignSend (mock Resend) nên gửi thành công các email hợp lệ và đặt COMPLETED khi không còn FAILED', async () => {
@@ -575,6 +599,24 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
       );
     });
 
+    it('getAllCampaigns nên chặn trần limit tối đa 100 và chuẩn hóa page/limit âm về giá trị mặc định an toàn', async () => {
+      const chain = {
+        sort: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue([]),
+      };
+      mockCampaignModel.find.mockReturnValue(chain);
+      mockCampaignModel.countDocuments.mockResolvedValue(0);
+
+      const res = await service.getAllCampaigns({ page: -3, limit: 999 });
+
+      expect(chain.skip).toHaveBeenCalledWith(0);
+      expect(chain.limit).toHaveBeenCalledWith(100);
+      expect(res.pagination).toEqual({ page: 1, limit: 100, total: 0, totalPages: 0 });
+    });
+
     it('prepareCampaignRecipients với danh sách user rỗng nên trả về 0 và không gọi bulkWrite', async () => {
       mockUserModel.find.mockReturnValue({
         select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
@@ -651,6 +693,10 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
         expect(res.valid).toBe(false);
         expect(res.reason).toBeTruthy();
       }
+    });
+
+    it('getAllCampaigns nên ném RpcException statusCode 400 khi status không thuộc enum hợp lệ', async () => {
+      await expectRpcStatus(service.getAllCampaigns({ status: 'INVALID_STATUS' }), 400);
     });
 
     it('Nên ném lỗi cấu hình khi phát tán chiến dịch mà thiếu RESEND_API_KEY và không bật Sandbox', async () => {

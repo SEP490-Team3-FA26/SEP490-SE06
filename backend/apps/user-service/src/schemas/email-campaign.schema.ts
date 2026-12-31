@@ -184,3 +184,6 @@ export class EmailCampaign {
 }
 
 export const EmailCampaignSchema = SchemaFactory.createForClass(EmailCampaign);
+
+// Khai báo index phục vụ sắp xếp danh sách chiến dịch mới nhất trước
+EmailCampaignSchema.index({ createdAt: -1 });
