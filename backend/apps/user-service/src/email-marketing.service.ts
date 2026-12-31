@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { RpcException } from '@nestjs/microservices';
 import { Model, Types } from 'mongoose';
 import * as crypto from 'crypto';
 import { Resend } from 'resend';
@@ -20,11 +21,114 @@ import { buildPromotionEmailHtml } from './utils/email-template.builder';
 import { CreateEmailCampaignDto } from './dto/email-campaign.dto';
 
 // ===================================================================
-// Hằng số cấu hình gửi Batch Email
+// Hằng số cấu hình gửi Batch Email & Lọc email không hợp lệ
 // ===================================================================
 const BATCH_SIZE = 100;        // Giới hạn tối đa Resend Batch API: 100 mail/request
 const BATCH_DELAY_MS = 1000;   // Nghỉ 1 giây giữa các lô để tránh Rate Limit 429
 const MAX_RETRY_ATTEMPTS = 3;  // Số lần thử lại tối đa cho mỗi email lỗi
+
+// Biểu thức kiểm tra cú pháp email cơ bản (không có khoảng trắng, có TLD >= 2 ký tự)
+const EMAIL_SYNTAX_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Danh sách domain thử nghiệm / dành riêng theo RFC 2606 & mạng nội bộ
+const BLOCKED_EXACT_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'localhost',
+]);
+
+const BLOCKED_DOMAIN_SUFFIXES = [
+  '.example.com',
+  '.example.org',
+  '.example.net',
+  '.example',
+  '.test',
+  '.local',
+  '.invalid',
+  '.localhost',
+];
+
+/**
+ * Kiểm tra và chuẩn hóa địa chỉ email người nhận trước khi đưa vào lô gửi.
+ * Trả về lý do cụ thể để ghi vào EmailDeliveryLog.lastError khi bỏ qua (SKIPPED).
+ */
+export function validateRecipientEmail(email?: string): {
+  valid: boolean;
+  normalized: string;
+  reason?: string;
+} {
+  const raw = typeof email === 'string' ? email.trim() : '';
+  const normalized = raw.toLowerCase();
+
+  if (!normalized) {
+    return { valid: false, normalized: '', reason: 'Bỏ qua: địa chỉ email rỗng' };
+  }
+
+  if (!EMAIL_SYNTAX_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      reason: `Bỏ qua: email sai định dạng cú pháp (${raw})`,
+    };
+  }
+
+  const domain = normalized.split('@')[1] || '';
+  const isBlockedDomain =
+    BLOCKED_EXACT_DOMAINS.has(domain) ||
+    BLOCKED_DOMAIN_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+
+  if (isBlockedDomain) {
+    return {
+      valid: false,
+      normalized,
+      reason: `Bỏ qua: domain thử nghiệm hoặc không hợp lệ (${domain})`,
+    };
+  }
+
+  return { valid: true, normalized };
+}
+
+/**
+ * Nhận diện lỗi địa chỉ người nhận vĩnh viễn từ Resend (tránh retry vô ích).
+ */
+function isPermanentRecipientError(message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    lower.includes('invalid `to` field') ||
+    lower.includes("invalid 'to' field") ||
+    lower.includes('testing email address') ||
+    lower.includes('invalid email') ||
+    lower.includes('suppressed')
+  );
+}
+
+/**
+ * Nhận diện lỗi xác thực cấu hình toàn cục (không nên fallback gửi lẻ từng email).
+ */
+function isGlobalAuthError(message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    lower.includes('api key is invalid') ||
+    lower.includes('missing api key') ||
+    lower.includes('unauthorized') ||
+    lower.includes('forbidden')
+  );
+}
+
+/**
+ * Ép chuỗi campaignId thành MongoDB ObjectId hợp lệ, ném RpcException 400 nếu sai định dạng.
+ */
+function toValidObjectId(id: string, label = 'ID chiến dịch email'): Types.ObjectId {
+  if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
+    throw new RpcException({
+      statusCode: 400,
+      message: `${label} "${id}" không hợp lệ (phải là MongoDB ObjectId 24 ký tự hex)`,
+    });
+  }
+  return new Types.ObjectId(id);
+}
 
 // ===================================================================
 // Tiện ích chia mảng thành các lô nhỏ
@@ -93,13 +197,20 @@ export class EmailMarketingService {
   // Cập nhật thông tin chiến dịch email
   // ===================================================================
   async updateCampaign(campaignId: string, dto: Partial<CreateEmailCampaignDto>): Promise<any> {
-    const campaign = await this.campaignModel.findById(campaignId);
+    const campaignOid = toValidObjectId(campaignId);
+    const campaign = await this.campaignModel.findById(campaignOid);
     if (!campaign) {
-      throw new Error(`Không tìm thấy chiến dịch email với ID: ${campaignId}`);
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${campaignId}`,
+      });
     }
 
     if (campaign.status === EmailCampaignStatus.PROCESSING) {
-      throw new Error('Không thể chỉnh sửa chiến dịch đang trong tiến trình phát tán email!');
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Không thể chỉnh sửa chiến dịch đang trong tiến trình phát tán email!',
+      });
     }
 
     const updateData: any = { ...dto };
@@ -117,7 +228,7 @@ export class EmailMarketingService {
     }
 
     const updated = await this.campaignModel.findByIdAndUpdate(
-      campaignId,
+      campaignOid,
       { $set: updateData },
       { new: true },
     ).lean();
@@ -142,23 +253,41 @@ export class EmailMarketingService {
   // Lấy chi tiết 1 chiến dịch theo ID
   // ===================================================================
   async getCampaignById(id: string): Promise<EmailCampaign> {
-    return this.campaignModel.findById(id).lean();
+    const campaignOid = toValidObjectId(id);
+    const campaign = await this.campaignModel.findById(campaignOid).lean();
+    if (!campaign) {
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${id}`,
+      });
+    }
+    return campaign;
   }
 
   // ===================================================================
   // Lấy thống kê tiến độ gửi của 1 chiến dịch (Real-time)
+  // Dùng ObjectId chuẩn để khớp chính xác với dữ liệu trong emaildeliverylogs
   // ===================================================================
   async getCampaignStats(campaignId: string): Promise<any> {
-    const [campaign, sentCount, failedCount, pendingCount] = await Promise.all([
-      this.campaignModel.findById(campaignId).select('title status stats scheduledAt').lean(),
-      this.deliveryLogModel.countDocuments({ campaignId, status: DeliveryStatus.SENT }),
-      this.deliveryLogModel.countDocuments({ campaignId, status: DeliveryStatus.FAILED }),
-      this.deliveryLogModel.countDocuments({ campaignId, status: DeliveryStatus.PENDING }),
+    const campaignOid = toValidObjectId(campaignId);
+    const [campaign, sentCount, failedCount, pendingCount, skippedCount] = await Promise.all([
+      this.campaignModel.findById(campaignOid).select('title status stats scheduledAt').lean(),
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid, status: DeliveryStatus.SENT }),
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid, status: DeliveryStatus.FAILED }),
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid, status: DeliveryStatus.PENDING }),
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid, status: DeliveryStatus.SKIPPED }),
     ]);
+
+    if (!campaign) {
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${campaignId}`,
+      });
+    }
 
     return {
       ...campaign,
-      realtimeStats: { sentCount, failedCount, pendingCount },
+      realtimeStats: { sentCount, failedCount, pendingCount, skippedCount },
     };
   }
 
@@ -166,21 +295,28 @@ export class EmailMarketingService {
   // HỦY LỊCH GỬI CHIẾN DỊCH (Chuyển sang CANCELLED)
   // ===================================================================
   async cancelCampaign(campaignId: string): Promise<any> {
-    const campaign = await this.campaignModel.findById(campaignId);
+    const campaignOid = toValidObjectId(campaignId);
+    const campaign = await this.campaignModel.findById(campaignOid);
     if (!campaign) {
-      throw new Error(`Không tìm thấy chiến dịch email với ID: ${campaignId}`);
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${campaignId}`,
+      });
     }
 
     if (campaign.status === EmailCampaignStatus.PROCESSING) {
-      throw new Error('Không thể hủy chiến dịch đang trong tiến trình gửi email!');
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Không thể hủy chiến dịch đang trong tiến trình gửi email!',
+      });
     }
 
     campaign.status = EmailCampaignStatus.CANCELLED;
     const saved = await campaign.save();
 
-    // Cập nhật các log email chưa gửi (PENDING) để không gửi nhầm
+    // Cập nhật các log email chưa gửi (PENDING) theo ObjectId chuẩn để không gửi nhầm
     await this.deliveryLogModel.updateMany(
-      { campaignId, status: DeliveryStatus.PENDING },
+      { campaignId: campaignOid, status: DeliveryStatus.PENDING },
       { $set: { status: DeliveryStatus.FAILED, lastError: 'Chiến dịch đã bị hủy bởi Quản trị viên' } },
     );
 
@@ -192,19 +328,26 @@ export class EmailMarketingService {
   // XÓA VĨNH VIỄN CHIẾN DỊCH & LOG PHÁT TÁN LIÊN QUAN
   // ===================================================================
   async deleteCampaign(campaignId: string): Promise<{ success: boolean; message: string }> {
-    const campaign = await this.campaignModel.findById(campaignId);
+    const campaignOid = toValidObjectId(campaignId);
+    const campaign = await this.campaignModel.findById(campaignOid);
     if (!campaign) {
-      throw new Error(`Không tìm thấy chiến dịch email với ID: ${campaignId}`);
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${campaignId}`,
+      });
     }
 
     if (campaign.status === EmailCampaignStatus.PROCESSING) {
-      throw new Error('Không thể xóa chiến dịch đang trong tiến trình phát tán email!');
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Không thể xóa chiến dịch đang trong tiến trình phát tán email!',
+      });
     }
 
-    // Xóa chiến dịch và toàn bộ nhật ký phát tán liên quan
+    // Xóa chiến dịch và toàn bộ nhật ký phát tán liên quan (dùng ObjectId chuẩn)
     await Promise.all([
-      this.campaignModel.findByIdAndDelete(campaignId),
-      this.deliveryLogModel.deleteMany({ campaignId }),
+      this.campaignModel.findByIdAndDelete(campaignOid),
+      this.deliveryLogModel.deleteMany({ campaignId: campaignOid }),
     ]);
 
     this.logger.log(`🗑️ Đã xóa hoàn toàn chiến dịch email "${campaign.title}" (ID: ${campaignId})`);
@@ -214,22 +357,26 @@ export class EmailMarketingService {
   // ===================================================================
   // BƯỚC 1: Chuẩn bị danh sách người nhận — tạo EmailDeliveryLog
   //
-  // — Chỉ lọc User có email hợp lệ, đồng ý nhận tin, chưa bị hard bounce
+  // — Lọc email hợp lệ và ghi nhận SKIPPED kèm lý do cho email sai cú pháp / domain thử
   // — Phân khúc: ALL (Tất cả khách hàng) hoặc VIP (Hội viên Vàng, Bạch Kim, điểm cao)
   // — Dùng upsert $setOnInsert để chống tạo log trùng khi Retry
   // ===================================================================
   async prepareCampaignRecipients(campaign: EmailCampaignDocument): Promise<number> {
-    // Xây dựng query lọc người nhận hợp lệ
+    const campaignOid =
+      campaign._id instanceof Types.ObjectId
+        ? campaign._id
+        : new Types.ObjectId(String(campaign._id));
+
+    // Xây dựng query lọc người nhận (giữ cả email sai cú pháp/domain thử để ghi nhận lý do SKIPPED)
     const query: Record<string, any> = {
       // Khách hàng đồng ý nhận tin (mặc định chấp nhận nếu chưa có field để tương thích tài khoản cũ)
       'newsletter.isSubscribed': { $ne: false },
       // Email chưa từng bị Hard Bounce (chưa bị Resend báo hỏng)
       'newsletter.isEmailValid': { $ne: false },
-      // Email có định dạng chuẩn RFC, không rỗng
+      // Có trường email tồn tại và khác rỗng
       email: {
         $exists: true,
         $ne: '',
-        $regex: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
       },
       role: 'user', // Chỉ gửi cho khách hàng mua sắm, không gửi cho nhân viên/admin
     };
@@ -255,61 +402,177 @@ export class EmailMarketingService {
       return 0;
     }
 
-    // Tạo batch upsert để chống trùng lặp khi Retry
-    const bulkOps = users.map((user) => {
-      const token =
-        (user as any).newsletter?.unsubscribeToken ||
-        crypto.randomBytes(16).toString('hex');
-      return {
-        updateOne: {
-          filter: {
-            campaignId: campaign._id,
-            email: (user.email as string).toLowerCase(),
-          },
-          update: {
-            $setOnInsert: {
-              campaignId: campaign._id,
-              userId: user._id,
-              email: (user.email as string).toLowerCase(),
-              customerName: user.fullName || 'Quý khách',
-              unsubscribeToken: token,
-              status: DeliveryStatus.PENDING,
-              attempts: 0,
+    // Tạo batch upsert để chống trùng lặp khi Retry; email sai cú pháp/domain thử được lưu SKIPPED kèm lý do
+    const bulkOps = users
+      .map((user) => {
+        const validation = validateRecipientEmail(user.email as string);
+        if (!validation.normalized) {
+          return null;
+        }
+        const token =
+          (user as any).newsletter?.unsubscribeToken ||
+          crypto.randomBytes(16).toString('hex');
+        const userOid =
+          user._id instanceof Types.ObjectId
+            ? user._id
+            : new Types.ObjectId(String(user._id));
+
+        return {
+          updateOne: {
+            filter: {
+              campaignId: campaignOid,
+              email: validation.normalized,
             },
+            update: {
+              $setOnInsert: {
+                campaignId: campaignOid,
+                userId: userOid,
+                email: validation.normalized,
+                customerName: user.fullName || 'Quý khách',
+                unsubscribeToken: token,
+                status: validation.valid ? DeliveryStatus.PENDING : DeliveryStatus.SKIPPED,
+                attempts: 0,
+                ...(validation.valid ? {} : { lastError: validation.reason }),
+              },
+            },
+            upsert: true,
           },
-          upsert: true,
-        },
-      };
-    });
+        };
+      })
+      .filter(Boolean);
 
-    await this.deliveryLogModel.bulkWrite(bulkOps, { ordered: false });
+    if (bulkOps.length > 0) {
+      await this.deliveryLogModel.bulkWrite(bulkOps, { ordered: false });
+    }
 
-    // Đếm tổng số thực tế sau upsert (có thể cao hơn số user hiện tại nếu đã có log cũ)
-    const totalCount = await this.deliveryLogModel.countDocuments({
-      campaignId: campaign._id,
-    });
+    // Đếm tổng số thực tế sau upsert theo ObjectId chuẩn
+    const [totalCount, skippedCount] = await Promise.all([
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid }),
+      this.deliveryLogModel.countDocuments({ campaignId: campaignOid, status: DeliveryStatus.SKIPPED }),
+    ]);
 
-    // Cập nhật tổng số người nhận vào campaign
-    await this.campaignModel.findByIdAndUpdate(campaign._id, {
+    // Cập nhật tổng số người nhận & số lượng bị bỏ qua vào campaign
+    await this.campaignModel.findByIdAndUpdate(campaignOid, {
       'stats.totalRecipients': totalCount,
+      'stats.skippedCount': skippedCount,
     });
 
-    this.logger.log(`📋 Chiến dịch "${campaign.title}": Đã chuẩn bị ${totalCount} người nhận`);
+    this.logger.log(
+      `📋 Chiến dịch "${campaign.title}": Đã chuẩn bị ${totalCount} người nhận (${skippedCount} bị bỏ qua do email sai/domain thử)`,
+    );
     return totalCount;
+  }
+
+  /**
+   * Tổng kết trạng thái cuối cùng của chiến dịch từ log thực tế trong DB.
+   * Quy tắc bất biến: còn bất kỳ email FAILED/PENDING nào thì KHÔNG được đặt COMPLETED.
+   */
+  private async finalizeCampaignStatus(
+    campaign: EmailCampaignDocument,
+    campaignOid: Types.ObjectId,
+  ): Promise<void> {
+    const [sentCount, failedCount, skippedCount] = await Promise.all([
+      this.deliveryLogModel.countDocuments({
+        campaignId: campaignOid,
+        status: DeliveryStatus.SENT,
+      }),
+      this.deliveryLogModel.countDocuments({
+        campaignId: campaignOid,
+        status: { $in: [DeliveryStatus.FAILED, DeliveryStatus.PENDING] },
+      }),
+      this.deliveryLogModel.countDocuments({
+        campaignId: campaignOid,
+        status: DeliveryStatus.SKIPPED,
+      }),
+    ]);
+
+    if (!campaign.stats) {
+      (campaign as any).stats = { totalRecipients: 0, sentCount: 0, failedCount: 0, skippedCount: 0 };
+    }
+    campaign.stats.sentCount = sentCount;
+    campaign.stats.failedCount = failedCount;
+    campaign.stats.skippedCount = skippedCount;
+    campaign.stats.totalRecipients = Math.max(
+      campaign.stats.totalRecipients || 0,
+      sentCount + failedCount + skippedCount,
+    );
+    campaign.completedAt = new Date();
+    // Tuyệt đối không đặt COMPLETED nếu còn bất kỳ email FAILED/PENDING nào
+    campaign.status =
+      failedCount === 0
+        ? EmailCampaignStatus.COMPLETED
+        : EmailCampaignStatus.PARTIAL_FAILED;
+
+    await campaign.save();
+
+    this.logger.log(
+      `🏁 Chiến dịch "${campaign.title}" hoàn tất: ${sentCount} SENT / ${failedCount} FAILED / ${skippedCount} SKIPPED — Status: ${campaign.status}`,
+    );
+  }
+
+  /**
+   * Fallback gửi lẻ từng email trong lô khi Resend Batch API lỗi (cô lập lỗi từng người nhận).
+   * Một email hỏng sẽ không làm thất bại các email hợp lệ khác trong cùng lô.
+   */
+  private async sendBatchIndividually(
+    batch: any[],
+    emailPayloads: any[],
+  ): Promise<void> {
+    for (let j = 0; j < batch.length; j++) {
+      const log = batch[j];
+      const payload = emailPayloads[j];
+      try {
+        const { data, error } = await this.resend.emails.send(payload as any);
+        if (error) {
+          throw new Error(error.message);
+        }
+        await this.deliveryLogModel.updateOne(
+          { _id: log._id },
+          {
+            $set: {
+              status: DeliveryStatus.SENT,
+              resendMessageId: (data as any)?.id || null,
+              sentAt: new Date(),
+              lastError: null,
+            },
+            $inc: { attempts: 1 },
+          },
+        );
+      } catch (singleErr: any) {
+        const errMsg = singleErr?.message || 'Lỗi gửi email không xác định';
+        const isPermanent = isPermanentRecipientError(errMsg);
+        this.logger.warn(
+          `⚠️ [Email Fallback] ${isPermanent ? 'SKIPPED' : 'FAILED'} ${log.email}: ${errMsg}`,
+        );
+        await this.deliveryLogModel.updateOne(
+          { _id: log._id },
+          {
+            $set: {
+              status: isPermanent ? DeliveryStatus.SKIPPED : DeliveryStatus.FAILED,
+              lastError: isPermanent ? `Bỏ qua: ${errMsg}` : errMsg,
+            },
+            $inc: { attempts: 1 },
+          },
+        );
+      }
+    }
   }
 
   // ===================================================================
   // BƯỚC 2: Thực thi gửi email theo lô (Batch Execution)
   //
   // — Khóa chiến dịch bằng Atomic Update để chống Race Condition
-  // — Chỉ gửi các email PENDING hoặc FAILED < 3 lần (cho phép Retry)
-  // — Chia thành lô 100 người, nghỉ 1 giây giữa các lô
+  // — Lọc bỏ email sai cú pháp & domain thử trước khi chia lô (đánh SKIPPED kèm lý do)
+  // — Chỉ gửi các email hợp lệ PENDING hoặc FAILED < 3 lần (cho phép Retry)
+  // — Cô lập lỗi từng email khi lô lỗi để không làm hỏng cả lô
   // ===================================================================
   async executeCampaignSend(campaignId: string): Promise<void> {
+    const campaignOid = toValidObjectId(campaignId);
+
     // Khóa chiến dịch bằng Atomic findOneAndUpdate — chống 2 worker chạy trùng
     const campaign = await this.campaignModel.findOneAndUpdate(
       {
-        _id: new Types.ObjectId(campaignId),
+        _id: campaignOid,
         status: { $in: [EmailCampaignStatus.SCHEDULED, EmailCampaignStatus.PARTIAL_FAILED] },
       },
       { $set: { status: EmailCampaignStatus.PROCESSING, startedAt: new Date() } },
@@ -336,7 +599,7 @@ export class EmailMarketingService {
 
       // Đánh dấu các log chưa gửi thành FAILED kèm thông báo lỗi cấu hình để người vận hành kiểm tra và cho phép gửi lại (Retry)
       await this.deliveryLogModel.updateMany(
-        { campaignId: campaign._id, status: { $in: [DeliveryStatus.PENDING, DeliveryStatus.FAILED] } },
+        { campaignId: campaignOid, status: { $in: [DeliveryStatus.PENDING, DeliveryStatus.FAILED] } },
         { $set: { status: DeliveryStatus.FAILED, lastError: configErrMsg } },
       );
 
@@ -349,23 +612,52 @@ export class EmailMarketingService {
     // Chỉ lấy email chưa gửi (PENDING) hoặc lỗi chưa quá số lần thử (FAILED < 3)
     const pendingLogs = await this.deliveryLogModel
       .find({
-        campaignId: campaign._id,
+        campaignId: campaignOid,
         status: { $in: [DeliveryStatus.PENDING, DeliveryStatus.FAILED] },
         attempts: { $lt: MAX_RETRY_ATTEMPTS },
       })
       .lean();
 
-    if (!pendingLogs.length) {
-      this.logger.log(`✅ Chiến dịch "${campaign.title}": Tất cả email đã được gửi trước đó`);
-      campaign.status = EmailCampaignStatus.COMPLETED;
-      campaign.completedAt = new Date();
-      await campaign.save();
+    // Lọc email sai cú pháp & domain thử (xử lý cả log cũ từng lọt vào DB) trước khi chia lô
+    const validLogs: any[] = [];
+    const invalidLogOps: any[] = [];
+
+    for (const log of pendingLogs) {
+      const validation = validateRecipientEmail(log.email);
+      if (!validation.valid) {
+        invalidLogOps.push({
+          updateOne: {
+            filter: { _id: log._id },
+            update: {
+              $set: {
+                status: DeliveryStatus.SKIPPED,
+                lastError: validation.reason,
+              },
+            },
+          },
+        });
+      } else {
+        validLogs.push(log);
+      }
+    }
+
+    if (invalidLogOps.length > 0) {
+      await this.deliveryLogModel.bulkWrite(invalidLogOps, { ordered: false });
+      this.logger.warn(
+        `⚠️ Chiến dịch "${campaign.title}": Đã bỏ qua ${invalidLogOps.length} email sai cú pháp / domain thử trước khi chia lô`,
+      );
+    }
+
+    if (!validLogs.length) {
+      // Không còn email hợp lệ nào để gửi: BẮT BUỘC đếm lại FAILED thật trong DB trước khi đặt trạng thái
+      this.logger.log(`ℹ️ Chiến dịch "${campaign.title}": Không còn email hợp lệ cần gửi, đang tổng kết trạng thái từ DB`);
+      await this.finalizeCampaignStatus(campaign, campaignOid);
       return;
     }
 
-    const batches = chunkArray(pendingLogs, BATCH_SIZE);
+    const batches = chunkArray(validLogs, BATCH_SIZE);
     this.logger.log(
-      `📦 Chia thành ${batches.length} lô (${BATCH_SIZE} email/lô) — Tổng: ${pendingLogs.length} email`,
+      `📦 Chia thành ${batches.length} lô (${BATCH_SIZE} email/lô) — Tổng hợp lệ: ${validLogs.length} email`,
     );
 
     // ---------------------------------------------------------------
@@ -465,16 +757,31 @@ export class EmailMarketingService {
         }
 
         this.logger.log(`✅ Lô ${i + 1}: Gửi thành công ${batch.length} email`);
-      } catch (err) {
-        // Nếu lỗi cả lô (rớt mạng, Rate Limit...) — ghi nhận để Retry sau
-        this.logger.error(`❌ Lô ${i + 1}: Lỗi gửi — ${err.message}`);
-        await this.deliveryLogModel.updateMany(
-          { _id: { $in: batch.map((item) => item._id) } },
-          {
-            $set: { status: DeliveryStatus.FAILED, lastError: err.message },
-            $inc: { attempts: 1 },
-          },
-        );
+      } catch (err: any) {
+        const batchErrMsg = err?.message || 'Lỗi gửi lô email';
+        this.logger.error(`❌ Lô ${i + 1}: Lỗi gửi — ${batchErrMsg}`);
+
+        // Nếu không phải lỗi xác thực API key toàn cục, fallback gửi lẻ từng email để cô lập lỗi
+        const canFallbackPerEmail =
+          !isExplicitSandbox &&
+          this.resend &&
+          typeof this.resend.emails?.send === 'function' &&
+          !isGlobalAuthError(batchErrMsg);
+
+        if (canFallbackPerEmail) {
+          this.logger.warn(
+            `🔁 Lô ${i + 1}: Chuyển sang gửi lẻ từng email (${batch.length} người) để cô lập email lỗi`,
+          );
+          await this.sendBatchIndividually(batch, emailPayloads);
+        } else {
+          await this.deliveryLogModel.updateMany(
+            { _id: { $in: batch.map((item) => item._id) } },
+            {
+              $set: { status: DeliveryStatus.FAILED, lastError: batchErrMsg },
+              $inc: { attempts: 1 },
+            },
+          );
+        }
       }
 
       // Nghỉ 1 giây trước lô tiếp theo để tránh Rate Limit Resend
@@ -483,33 +790,8 @@ export class EmailMarketingService {
       }
     }
 
-    // ---------------------------------------------------------------
-    // Tổng kết — Cập nhật trạng thái cuối cùng của chiến dịch
-    // ---------------------------------------------------------------
-    const [sentCount, failedCount] = await Promise.all([
-      this.deliveryLogModel.countDocuments({
-        campaignId: campaign._id,
-        status: DeliveryStatus.SENT,
-      }),
-      this.deliveryLogModel.countDocuments({
-        campaignId: campaign._id,
-        status: { $in: [DeliveryStatus.FAILED, DeliveryStatus.PENDING] },
-      }),
-    ]);
-
-    campaign.stats.sentCount = sentCount;
-    campaign.stats.failedCount = failedCount;
-    campaign.completedAt = new Date();
-    campaign.status =
-      failedCount === 0
-        ? EmailCampaignStatus.COMPLETED
-        : EmailCampaignStatus.PARTIAL_FAILED;
-
-    await campaign.save();
-
-    this.logger.log(
-      `🏁 Chiến dịch "${campaign.title}" hoàn tất: ${sentCount} SENT / ${failedCount} FAILED — Status: ${campaign.status}`,
-    );
+    // Tổng kết — Cập nhật trạng thái cuối cùng từ dữ liệu log thực tế
+    await this.finalizeCampaignStatus(campaign, campaignOid);
   }
 
   // ===================================================================
@@ -517,10 +799,14 @@ export class EmailMarketingService {
   // Luôn gửi thực sự (không bị ảnh hưởng bởi SANDBOX_MODE)
   // ===================================================================
   async sendTestEmail(campaignId: string, testEmail: string): Promise<{ success: boolean; messageId?: string }> {
-    const campaign = await this.campaignModel.findById(campaignId).lean();
+    const campaignOid = toValidObjectId(campaignId);
+    const campaign = await this.campaignModel.findById(campaignOid).lean();
 
     if (!campaign) {
-      throw new Error(`Không tìm thấy chiến dịch với ID: ${campaignId}`);
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy chiến dịch email với ID: ${campaignId}`,
+      });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
@@ -550,7 +836,10 @@ export class EmailMarketingService {
     }
 
     if (!this.resend) {
-      throw new Error('Chưa cấu hình RESEND_API_KEY trên máy chủ. Vui lòng cấu hình khóa API trong biến môi trường để gửi test email.');
+      throw new RpcException({
+        statusCode: 503,
+        message: 'Chưa cấu hình RESEND_API_KEY trên máy chủ. Vui lòng cấu hình khóa API trong biến môi trường để gửi test email.',
+      });
     }
 
     try {
@@ -564,14 +853,21 @@ export class EmailMarketingService {
 
       if (error) {
         this.logger.error(`❌ Gửi test email thất bại: ${error.message}`);
-        throw new Error(error.message);
+        throw new RpcException({
+          statusCode: isPermanentRecipientError(error.message) ? 400 : 502,
+          message: `Lỗi Resend Email: ${error.message}`,
+        });
       }
 
       this.logger.log(`📧 Test email gửi thành công tới ${testEmail} — ID: ${(data as any)?.id}`);
       return { success: true, messageId: (data as any)?.id };
     } catch (err: any) {
+      if (err instanceof RpcException) throw err;
       this.logger.error(`❌ Lỗi gửi test email: ${err.message}`);
-      throw new Error(`Lỗi Resend Email: ${err.message}`);
+      throw new RpcException({
+        statusCode: 502,
+        message: `Lỗi Resend Email: ${err.message}`,
+      });
     }
   }
 

@@ -1,28 +1,47 @@
 /// <reference types="jest" />
 import { Test, TestingModule } from '@nestjs/testing';
-import { getModelToken } from '@nestjs/mongoose';
-import { EmailMarketingService } from '../../apps/user-service/src/email-marketing.service';
-import { EmailCampaign, EmailCampaignStatus } from '../../apps/user-service/src/schemas/email-campaign.schema';
-import { EmailDeliveryLog, DeliveryStatus } from '../../apps/user-service/src/schemas/email-delivery-log.schema';
+import { getModelToken, SchemaFactory } from '@nestjs/mongoose';
+import { RpcException } from '@nestjs/microservices';
+import { Types } from 'mongoose';
+import {
+  EmailMarketingService,
+  validateRecipientEmail,
+} from '../../apps/user-service/src/email-marketing.service';
+import {
+  EmailCampaign,
+  EmailCampaignStatus,
+  TargetAudience,
+} from '../../apps/user-service/src/schemas/email-campaign.schema';
+import {
+  EmailDeliveryLog,
+  EmailDeliveryLogSchema,
+  DeliveryStatus,
+} from '../../apps/user-service/src/schemas/email-delivery-log.schema';
 import { User } from '../../apps/auth-service/src/auth/user.schema';
 
 /**
  * =========================================================================
- * BÀI KIỂM THỬ: EMAIL MARKETING & BẢO VỆ CHẾ ĐỘ SANDBOX RESEND (AUDIT P1)
- * Tuân thủ quy chuẩn Test-Coupled Mandate (Playbook v2.0 & sep.md)
- * Phân chia đầy đủ 3 nhóm giá trị chuẩn:
- * 1. [Normal Values] Luồng nghiệp vụ chuẩn: gửi khi bật RESEND_SANDBOX_MODE='true' tường minh.
- * 2. [Boundary Values] Giá trị biên: Giữ trạng thái PARTIAL_FAILED để cho phép Admin cấu hình lại và Retry.
- * 3. [Abnormal Values] Dữ liệu dị thường: Chặn đứng việc tự ý gán SENT giả khi thiếu RESEND_API_KEY.
- * Chú thích mã nguồn: Tiếng Việt 100%
+ * BÀI KIỂM THỬ TOÀN DIỆN: EMAIL MARKETING (ĐỢT 1)
+ * - Schema ObjectId chuẩn (không bị biên dịch thành Mixed)
+ * - Lọc email sai cú pháp & domain thử nghiệm (example.com, .test, .local)
+ * - Cô lập lỗi từng email khi Resend Batch API lỗi (không làm hỏng cả lô)
+ * - Logic Retry: còn FAILED thì tuyệt đối không đặt COMPLETED
+ * - Chuẩn hóa RpcException kèm statusCode (400 / 404 / 409 / 502 / 503)
+ * Toàn bộ lời gọi Resend đều được mock 100% — KHÔNG gửi email thật.
  * =========================================================================
  */
-describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite', () => {
+describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
   let service: EmailMarketingService;
   let mockCampaignModel: any;
   let mockDeliveryLogModel: any;
   let mockUserModel: any;
+  let mockResend: {
+    batch: { send: jest.Mock };
+    emails: { send: jest.Mock };
+  };
 
+  const VALID_CAMP_ID = '6b0ee7bd576605ddf44c11fe';
+  const MISSING_CAMP_ID = '699999999999999999999999';
   const originalEnv = process.env;
 
   beforeEach(async () => {
@@ -32,19 +51,28 @@ describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite',
 
     mockCampaignModel = {
       findById: jest.fn(),
+      findByIdAndUpdate: jest.fn().mockResolvedValue({}),
+      findByIdAndDelete: jest.fn().mockResolvedValue({}),
       findOneAndUpdate: jest.fn(),
       save: jest.fn(),
     };
 
     mockDeliveryLogModel = {
       find: jest.fn(),
-      countDocuments: jest.fn(),
+      countDocuments: jest.fn().mockResolvedValue(0),
+      updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       updateMany: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ deletedCount: 1 }),
       bulkWrite: jest.fn().mockResolvedValue({ ok: 1 }),
     };
 
     mockUserModel = {
       find: jest.fn(),
+    };
+
+    mockResend = {
+      batch: { send: jest.fn() },
+      emails: { send: jest.fn() },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -72,34 +100,324 @@ describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite',
     process.env = originalEnv;
   });
 
+  /** Helper gắn mock Resend client trực tiếp vào service để không gửi email thật */
+  const attachMockResend = () => {
+    (service as any).resend = mockResend;
+  };
+
+  /** Helper kiểm tra RpcException đúng statusCode kỳ vọng */
+  const expectRpcStatus = async (promise: Promise<any>, expectedStatus: number) => {
+    try {
+      await promise;
+      throw new Error(`Expected RpcException(${expectedStatus}) but resolved`);
+    } catch (err: any) {
+      expect(err).toBeInstanceOf(RpcException);
+      const payload = err.getError();
+      expect(payload.statusCode).toBe(expectedStatus);
+    }
+  };
+
   // =========================================================================
-  // 1. [Normal Values] Luồng chuẩn khi được cấu hình Sandbox tường minh
+  // 1. [Normal Values] Luồng nghiệp vụ chuẩn & Schema ObjectId
   // =========================================================================
   describe('[Normal Values] Luồng nghiệp vụ chuẩn', () => {
+    it('Schema EmailDeliveryLog phải biên dịch campaignId và userId thành kiểu ObjectId (không phải Mixed)', () => {
+      const compiledSchema = EmailDeliveryLogSchema || SchemaFactory.createForClass(EmailDeliveryLog);
+      expect(compiledSchema.path('campaignId').instance).toBe('ObjectId');
+      expect(compiledSchema.path('userId').instance).toBe('ObjectId');
+    });
+
+    it('validateRecipientEmail nên chấp nhận email hợp lệ và chuẩn hóa lowercase + trim', () => {
+      const res = validateRecipientEmail('  Customer@Gmail.COM  ');
+      expect(res).toEqual({ valid: true, normalized: 'customer@gmail.com' });
+      expect(validateRecipientEmail('sv@fpt.edu.vn').valid).toBe(true);
+      expect(validateRecipientEmail('khach@abcpharmacy.vn').valid).toBe(true);
+    });
+
+    it('getCampaignStats nên truy vấn bằng Types.ObjectId chuẩn và trả đủ realtimeStats kèm skippedCount', async () => {
+      mockCampaignModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: new Types.ObjectId(VALID_CAMP_ID),
+            title: 'Tri ân Hội viên',
+            status: EmailCampaignStatus.PARTIAL_FAILED,
+            stats: { totalRecipients: 128, sentCount: 100, failedCount: 18, skippedCount: 10 },
+          }),
+        }),
+      });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(100) // SENT
+        .mockResolvedValueOnce(18)  // FAILED
+        .mockResolvedValueOnce(0)   // PENDING
+        .mockResolvedValueOnce(10); // SKIPPED
+
+      const stats = await service.getCampaignStats(VALID_CAMP_ID);
+
+      expect(stats.realtimeStats).toEqual({
+        sentCount: 100,
+        failedCount: 18,
+        pendingCount: 0,
+        skippedCount: 10,
+      });
+
+      // Xác nhận 100% các câu countDocuments đều dùng Types.ObjectId thật (không phải string)
+      for (const call of mockDeliveryLogModel.countDocuments.mock.calls) {
+        expect(call[0].campaignId).toBeInstanceOf(Types.ObjectId);
+        expect(call[0].campaignId.toHexString()).toBe(VALID_CAMP_ID);
+      }
+    });
+
+    it('cancelCampaign và deleteCampaign nên truyền Types.ObjectId khi cập nhật/xóa log liên quan', async () => {
+      const mockCamp = {
+        _id: new Types.ObjectId(VALID_CAMP_ID),
+        title: 'Chiến dịch hủy',
+        status: EmailCampaignStatus.SCHEDULED,
+        save: jest.fn().mockResolvedValue({
+          _id: new Types.ObjectId(VALID_CAMP_ID),
+          title: 'Chiến dịch hủy',
+          status: EmailCampaignStatus.CANCELLED,
+          toObject: () => ({ status: EmailCampaignStatus.CANCELLED }),
+        }),
+      };
+      mockCampaignModel.findById.mockResolvedValue(mockCamp);
+
+      await service.cancelCampaign(VALID_CAMP_ID);
+      const cancelFilter = mockDeliveryLogModel.updateMany.mock.calls[0][0];
+      expect(cancelFilter.campaignId).toBeInstanceOf(Types.ObjectId);
+
+      mockCampaignModel.findById.mockResolvedValue({
+        _id: new Types.ObjectId(VALID_CAMP_ID),
+        title: 'Chiến dịch xóa',
+        status: EmailCampaignStatus.DRAFT,
+      });
+      await service.deleteCampaign(VALID_CAMP_ID);
+      const deleteFilter = mockDeliveryLogModel.deleteMany.mock.calls[0][0];
+      expect(deleteFilter.campaignId).toBeInstanceOf(Types.ObjectId);
+    });
+
+    it('prepareCampaignRecipients nên ghi PENDING cho email thật và SKIPPED kèm lý do cho email sai/domain thử', async () => {
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue([
+            { _id: new Types.ObjectId(), fullName: 'Khách Thật', email: 'real@gmail.com' },
+            { _id: new Types.ObjectId(), fullName: 'Mẫu Example', email: 'seed@example.com' },
+            { _id: new Types.ObjectId(), fullName: 'Mẫu Test', email: 'bot@wdp301.test' },
+            { _id: new Types.ObjectId(), fullName: 'Mẫu Local', email: 'bot@abc.local' },
+            { _id: new Types.ObjectId(), fullName: 'Sai Cú Pháp', email: 'user@ABC pharmacy.com' },
+          ]),
+        }),
+      });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(5) // totalCount
+        .mockResolvedValueOnce(4); // skippedCount
+
+      await service.prepareCampaignRecipients({
+        _id: campOid,
+        title: 'Test lọc người nhận',
+        targetAudience: TargetAudience.ALL,
+      } as any);
+
+      const bulkOps = mockDeliveryLogModel.bulkWrite.mock.calls[0][0];
+      expect(bulkOps).toHaveLength(5);
+
+      const byEmail = Object.fromEntries(
+        bulkOps.map((op: any) => [op.updateOne.filter.email, op.updateOne.update.$setOnInsert]),
+      );
+
+      expect(byEmail['real@gmail.com'].status).toBe(DeliveryStatus.PENDING);
+      expect(byEmail['real@gmail.com'].campaignId).toBeInstanceOf(Types.ObjectId);
+
+      for (const bad of ['seed@example.com', 'bot@wdp301.test', 'bot@abc.local', 'user@abc pharmacy.com']) {
+        expect(byEmail[bad].status).toBe(DeliveryStatus.SKIPPED);
+        expect(byEmail[bad].lastError).toMatch(/Bỏ qua:/);
+      }
+    });
+
     it('Nên cho phép mô phỏng gửi test email khi được cấu hình tường minh RESEND_SANDBOX_MODE=true', async () => {
       process.env.RESEND_SANDBOX_MODE = 'true';
 
       mockCampaignModel.findById.mockReturnValue({
         lean: jest.fn().mockResolvedValue({
-          _id: 'camp-123',
+          _id: new Types.ObjectId(VALID_CAMP_ID),
           title: 'Ưu đãi tháng 11',
           subject: 'Giảm giá 20%',
         }),
       });
 
-      const result = await service.sendTestEmail('camp-123', 'admin@vinapharmacy.com');
+      const result = await service.sendTestEmail(VALID_CAMP_ID, 'admin@vinapharmacy.com');
       expect(result.success).toBe(true);
       expect(result.messageId).toContain('sandbox-test-');
+    });
+
+    it('executeCampaignSend (mock Resend) nên gửi thành công các email hợp lệ và đặt COMPLETED khi không còn FAILED', async () => {
+      attachMockResend();
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      const mockCampaign = {
+        _id: campOid,
+        title: 'Chiến dịch thành công',
+        subject: 'Giảm 20%',
+        status: EmailCampaignStatus.PROCESSING,
+        targetAudience: TargetAudience.ALL,
+        stats: { totalRecipients: 2, sentCount: 0, failedCount: 0, skippedCount: 0 },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+      mockDeliveryLogModel.find.mockReturnValue({
+        lean: jest.fn().mockResolvedValue([
+          { _id: new Types.ObjectId(), email: 'a@gmail.com', customerName: 'A', unsubscribeToken: 't1' },
+          { _id: new Types.ObjectId(), email: 'b@fpt.edu.vn', customerName: 'B', unsubscribeToken: 't2' },
+        ]),
+      });
+      mockResend.batch.send.mockResolvedValue({
+        data: { data: [{ id: 'msg-1' }, { id: 'msg-2' }] },
+        error: null,
+      });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(2) // sentCount
+        .mockResolvedValueOnce(0) // failedCount
+        .mockResolvedValueOnce(0); // skippedCount
+
+      await service.executeCampaignSend(VALID_CAMP_ID);
+
+      expect(mockResend.batch.send).toHaveBeenCalledTimes(1);
+      expect(mockCampaign.status).toBe(EmailCampaignStatus.COMPLETED);
+      expect(mockCampaign.stats.sentCount).toBe(2);
+      expect(mockCampaign.stats.failedCount).toBe(0);
     });
   });
 
   // =========================================================================
-  // 2. [Boundary Values] Giá trị biên: Giữ trạng thái cho phép gửi lại (Retry)
+  // 2. [Boundary Values] Giá trị biên, cô lập lỗi trong lô & Retry
   // =========================================================================
-  describe('[Boundary Values] Ranh giới & Cho phép Retry', () => {
+  describe('[Boundary Values] Cô lập lỗi batch & Bảo vệ logic Retry', () => {
+    it('Nên lọc email domain thử (log cũ) thành SKIPPED trước khi gửi và fallback gửi lẻ khi batch lỗi để không làm hỏng cả lô', async () => {
+      attachMockResend();
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      const mockCampaign = {
+        _id: campOid,
+        title: 'Chiến dịch cô lập lỗi',
+        subject: 'Giảm 20%',
+        status: EmailCampaignStatus.PROCESSING,
+        targetAudience: TargetAudience.ALL,
+        stats: { totalRecipients: 4, sentCount: 0, failedCount: 0, skippedCount: 0 },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      const logReal1 = { _id: new Types.ObjectId(), email: 'real1@gmail.com', customerName: 'Real 1', unsubscribeToken: 't1' };
+      const logBadFromResend = { _id: new Types.ObjectId(), email: 'blocked@bad-domain.biz', customerName: 'Bad', unsubscribeToken: 't2' };
+      const logReal2 = { _id: new Types.ObjectId(), email: 'real2@fpt.edu.vn', customerName: 'Real 2', unsubscribeToken: 't3' };
+      const logOldExample = { _id: new Types.ObjectId(), email: 'old@example.com', customerName: 'Old Seed', unsubscribeToken: 't4' };
+
+      mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+      mockDeliveryLogModel.find.mockReturnValue({
+        lean: jest.fn().mockResolvedValue([logReal1, logBadFromResend, logReal2, logOldExample]),
+      });
+
+      // Resend Batch trả lỗi vì 1 email xấu trong lô
+      mockResend.batch.send.mockResolvedValue({
+        data: null,
+        error: { message: 'Invalid `to` field. Please use our testing email address instead of domains like `example.com`.' },
+      });
+
+      // Fallback gửi lẻ: 2 email thật đi qua, chỉ 1 email xấu bị chặn
+      mockResend.emails.send
+        .mockResolvedValueOnce({ data: { id: 'single-1' }, error: null })
+        .mockResolvedValueOnce({
+          data: null,
+          error: { message: 'Invalid `to` field. Please use our testing email address instead of domains like `example.com`.' },
+        })
+        .mockResolvedValueOnce({ data: { id: 'single-2' }, error: null });
+
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(2) // sentCount
+        .mockResolvedValueOnce(0) // failedCount
+        .mockResolvedValueOnce(2); // skippedCount (old@example.com + blocked@bad-domain.biz)
+
+      await service.executeCampaignSend(VALID_CAMP_ID);
+
+      // old@example.com phải bị lọc TRƯỚC khi gửi batch (không nằm trong payload batch)
+      const batchPayload = mockResend.batch.send.mock.calls[0][0];
+      expect(batchPayload).toHaveLength(3);
+      expect(batchPayload.map((p: any) => p.to[0])).not.toContain('old@example.com');
+
+      // Kiểm tra ghi SKIPPED kèm lý do cho old@example.com trước khi chia lô
+      const preSkipOps = mockDeliveryLogModel.bulkWrite.mock.calls[0][0];
+      expect(preSkipOps[0].updateOne.update.$set.status).toBe(DeliveryStatus.SKIPPED);
+      expect(preSkipOps[0].updateOne.update.$set.lastError).toContain('example.com');
+
+      // Fallback gửi lẻ đủ 3 email hợp lệ còn lại
+      expect(mockResend.emails.send).toHaveBeenCalledTimes(3);
+      expect(mockDeliveryLogModel.updateOne).toHaveBeenNthCalledWith(
+        1,
+        { _id: logReal1._id },
+        expect.objectContaining({ $set: expect.objectContaining({ status: DeliveryStatus.SENT }) }),
+      );
+      expect(mockDeliveryLogModel.updateOne).toHaveBeenNthCalledWith(
+        2,
+        { _id: logBadFromResend._id },
+        expect.objectContaining({
+          $set: expect.objectContaining({
+            status: DeliveryStatus.SKIPPED,
+            lastError: expect.stringContaining('Bỏ qua:'),
+          }),
+        }),
+      );
+      expect(mockDeliveryLogModel.updateOne).toHaveBeenNthCalledWith(
+        3,
+        { _id: logReal2._id },
+        expect.objectContaining({ $set: expect.objectContaining({ status: DeliveryStatus.SENT }) }),
+      );
+
+      // Không còn FAILED nào nên mới COMPLETED và lưu đủ skippedCount
+      expect(mockCampaign.status).toBe(EmailCampaignStatus.COMPLETED);
+      expect(mockCampaign.stats.skippedCount).toBe(2);
+    });
+
+    it('Retry khi không còn pendingLogs (attempts >= 3) NHƯNG DB vẫn còn thư FAILED -> BẮT BUỘC giữ PARTIAL_FAILED (cấm đặt COMPLETED giả)', async () => {
+      attachMockResend();
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      const mockCampaign = {
+        _id: campOid,
+        title: 'Chiến dịch retry hết lượt',
+        subject: 'Giảm 20%',
+        status: EmailCampaignStatus.PROCESSING,
+        targetAudience: TargetAudience.ALL,
+        stats: { totalRecipients: 128, sentCount: 100, failedCount: 28, skippedCount: 0 },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+      // Toàn bộ 28 email FAILED đều đã chạm attempts >= 3
+      mockDeliveryLogModel.find.mockReturnValue({
+        lean: jest.fn().mockResolvedValue([]),
+      });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(100) // SENT
+        .mockResolvedValueOnce(28)  // FAILED (vẫn còn 28 thư lỗi!)
+        .mockResolvedValueOnce(0);  // SKIPPED
+
+      await service.executeCampaignSend(VALID_CAMP_ID);
+
+      expect(mockCampaign.status).toBe(EmailCampaignStatus.PARTIAL_FAILED);
+      expect(mockCampaign.stats.sentCount).toBe(100);
+      expect(mockCampaign.stats.failedCount).toBe(28);
+      expect(mockCampaign.save).toHaveBeenCalled();
+    });
+
     it('Nên đánh dấu chiến dịch PARTIAL_FAILED và ghi nhận lastError để Admin có thể cấu hình lại rồi Retry', async () => {
       const mockCampaign = {
-        _id: '507f1f77bcf86cd799439011',
+        _id: new Types.ObjectId(VALID_CAMP_ID),
         title: 'Chiến dịch thử nghiệm',
         status: EmailCampaignStatus.PROCESSING,
         save: jest.fn().mockResolvedValue(true),
@@ -107,17 +425,14 @@ describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite',
 
       mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
 
-      await expect(service.executeCampaignSend('507f1f77bcf86cd799439011')).rejects.toThrow(
+      await expect(service.executeCampaignSend(VALID_CAMP_ID)).rejects.toThrow(
         'Chưa cấu hình RESEND_API_KEY trên máy chủ',
       );
 
-      // Trạng thái chiến dịch phải là PARTIAL_FAILED (không được là COMPLETED giả)
       expect(mockCampaign.status).toBe(EmailCampaignStatus.PARTIAL_FAILED);
       expect(mockCampaign.save).toHaveBeenCalled();
-
-      // Delivery logs phải được cập nhật lỗi cấu hình
       expect(mockDeliveryLogModel.updateMany).toHaveBeenCalledWith(
-        expect.any(Object),
+        expect.objectContaining({ campaignId: expect.any(Types.ObjectId) }),
         expect.objectContaining({
           $set: expect.objectContaining({
             status: DeliveryStatus.FAILED,
@@ -126,15 +441,88 @@ describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite',
         }),
       );
     });
+
+    it('prepareCampaignRecipients với danh sách user rỗng nên trả về 0 và không gọi bulkWrite', async () => {
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+
+      const count = await service.prepareCampaignRecipients({
+        _id: new Types.ObjectId(VALID_CAMP_ID),
+        title: 'Rỗng',
+        targetAudience: TargetAudience.ALL,
+      } as any);
+
+      expect(count).toBe(0);
+      expect(mockDeliveryLogModel.bulkWrite).not.toHaveBeenCalled();
+    });
   });
 
   // =========================================================================
-  // 3. [Abnormal Values] Chặn giả lập ngầm khi thiếu RESEND_API_KEY
+  // 3. [Abnormal Values] RpcException 400/404/409/503, email lỗi & bảo mật
   // =========================================================================
-  describe('[Abnormal Values] Chặn đứng giả mạo trạng thái SENT khi thiếu API Key', () => {
+  describe('[Abnormal Values] Xử lý lỗi chuẩn RpcException & Chặn giả mạo', () => {
+    it('Nên trả RpcException statusCode 404 khi không tìm thấy chiến dịch trên toàn bộ endpoint CRUD/Stats/SendTest', async () => {
+      mockCampaignModel.findById
+        .mockReturnValueOnce({ lean: jest.fn().mockResolvedValue(null) }) // getCampaignById
+        .mockReturnValueOnce({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }) }) // getCampaignStats
+        .mockResolvedValueOnce(null) // updateCampaign
+        .mockResolvedValueOnce(null) // cancelCampaign
+        .mockResolvedValueOnce(null) // deleteCampaign
+        .mockReturnValueOnce({ lean: jest.fn().mockResolvedValue(null) }); // sendTestEmail
+
+      await expectRpcStatus(service.getCampaignById(MISSING_CAMP_ID), 404);
+      await expectRpcStatus(service.getCampaignStats(MISSING_CAMP_ID), 404);
+      await expectRpcStatus(service.updateCampaign(MISSING_CAMP_ID, { title: 'x' }), 404);
+      await expectRpcStatus(service.cancelCampaign(MISSING_CAMP_ID), 404);
+      await expectRpcStatus(service.deleteCampaign(MISSING_CAMP_ID), 404);
+      await expectRpcStatus(service.sendTestEmail(MISSING_CAMP_ID, 'a@gmail.com'), 404);
+    });
+
+    it('Nên trả RpcException statusCode 400 khi campaignId sai định dạng ObjectId', async () => {
+      await expectRpcStatus(service.getCampaignById('bad-id'), 400);
+      await expectRpcStatus(service.getCampaignStats('bad-id'), 400);
+      await expectRpcStatus(service.updateCampaign('bad-id', {}), 400);
+      await expectRpcStatus(service.cancelCampaign('bad-id'), 400);
+      await expectRpcStatus(service.deleteCampaign('bad-id'), 400);
+      await expectRpcStatus(service.sendTestEmail('bad-id', 'a@gmail.com'), 400);
+      await expectRpcStatus(service.executeCampaignSend('bad-id'), 400);
+    });
+
+    it('Nên trả RpcException statusCode 409 khi cố sửa, hủy hoặc xóa chiến dịch đang PROCESSING', async () => {
+      const processingCamp = { _id: new Types.ObjectId(VALID_CAMP_ID), status: EmailCampaignStatus.PROCESSING };
+      mockCampaignModel.findById.mockResolvedValue(processingCamp);
+
+      await expectRpcStatus(service.updateCampaign(VALID_CAMP_ID, { title: 'x' }), 409);
+      await expectRpcStatus(service.cancelCampaign(VALID_CAMP_ID), 409);
+      await expectRpcStatus(service.deleteCampaign(VALID_CAMP_ID), 409);
+    });
+
+    it('validateRecipientEmail phải chặn email rỗng, sai cú pháp và các domain thử nghiệm', () => {
+      const invalidCases = [
+        '',
+        '   ',
+        'user@ABC pharmacy.com',
+        'missing-at.com',
+        'a@example.com',
+        'a@sub.example.com',
+        'a@example.org',
+        'a@example.net',
+        'a@wdp301.test',
+        'a@bot.abcpharmacy.local',
+        'a@nope.invalid',
+        'admin@localhost',
+      ];
+      for (const email of invalidCases) {
+        const res = validateRecipientEmail(email);
+        expect(res.valid).toBe(false);
+        expect(res.reason).toBeTruthy();
+      }
+    });
+
     it('Nên ném lỗi cấu hình khi phát tán chiến dịch mà thiếu RESEND_API_KEY và không bật Sandbox', async () => {
       const mockCampaign = {
-        _id: '507f1f77bcf86cd799439012',
+        _id: new Types.ObjectId('507f1f77bcf86cd799439012'),
         title: 'Khuyến mãi khủng',
         status: EmailCampaignStatus.PROCESSING,
         save: jest.fn().mockResolvedValue(true),
@@ -142,32 +530,61 @@ describe('EmailMarketingService - Audit P1 Configuration & Sandbox Guard Suite',
 
       mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
 
-      // Bắt buộc phải throw lỗi thay vì tự ý gán SENT và hoàn tất chiến dịch ảo
       await expect(service.executeCampaignSend('507f1f77bcf86cd799439012')).rejects.toThrow(
         /Chưa cấu hình RESEND_API_KEY/,
       );
-
-      // Đảm bảo không gọi bulkWrite đánh dấu SENT ảo
       expect(mockDeliveryLogModel.bulkWrite).not.toHaveBeenCalled();
     });
 
-    it('Nên ném lỗi cấu hình khi gửi test email mà thiếu RESEND_API_KEY và không bật Sandbox', async () => {
+    it('Nên ném RpcException 503 khi gửi test email mà thiếu RESEND_API_KEY và không bật Sandbox', async () => {
       mockCampaignModel.findById.mockReturnValue({
         lean: jest.fn().mockResolvedValue({
-          _id: 'camp-test-err',
+          _id: new Types.ObjectId(VALID_CAMP_ID),
           title: 'Chiến dịch Test',
           subject: 'Tiêu đề Test',
         }),
       });
 
-      await expect(service.sendTestEmail('camp-test-err', 'test@example.com')).rejects.toThrow(
-        'Chưa cấu hình RESEND_API_KEY trên máy chủ',
-      );
+      await expectRpcStatus(service.sendTestEmail(VALID_CAMP_ID, 'real@gmail.com'), 503);
     });
-  });
 
-  afterAll(() => {
-    // Khôi phục biến môi trường ban đầu
-    process.env = originalEnv;
+    it('Khi batch.send lỗi xác thực toàn cục (API key invalid) thì KHÔNG fallback gửi lẻ từng email', async () => {
+      attachMockResend();
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      const mockCampaign = {
+        _id: campOid,
+        title: 'Lỗi API key',
+        subject: 'Test',
+        status: EmailCampaignStatus.PROCESSING,
+        targetAudience: TargetAudience.ALL,
+        stats: { totalRecipients: 2, sentCount: 0, failedCount: 0, skippedCount: 0 },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+      mockDeliveryLogModel.find.mockReturnValue({
+        lean: jest.fn().mockResolvedValue([
+          { _id: new Types.ObjectId(), email: 'u1@gmail.com', customerName: 'U1', unsubscribeToken: 't1' },
+          { _id: new Types.ObjectId(), email: 'u2@gmail.com', customerName: 'U2', unsubscribeToken: 't2' },
+        ]),
+      });
+      mockResend.batch.send.mockResolvedValue({
+        data: null,
+        error: { message: 'API key is invalid' },
+      });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(0) // sentCount
+        .mockResolvedValueOnce(2) // failedCount
+        .mockResolvedValueOnce(0); // skippedCount
+
+      await service.executeCampaignSend(VALID_CAMP_ID);
+
+      expect(mockResend.emails.send).not.toHaveBeenCalled();
+      expect(mockDeliveryLogModel.updateMany).toHaveBeenCalled();
+      expect(mockCampaign.status).toBe(EmailCampaignStatus.PARTIAL_FAILED);
+    });
   });
 });
