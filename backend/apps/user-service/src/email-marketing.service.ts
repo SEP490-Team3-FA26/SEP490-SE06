@@ -23,12 +23,25 @@ import { CreateEmailCampaignDto } from './dto/email-campaign.dto';
 // ===================================================================
 // Hằng số cấu hình gửi Batch Email & Lọc email không hợp lệ
 // ===================================================================
-const BATCH_SIZE = 100;                // Giới hạn tối đa Resend Batch API: 100 mail/request
+const DEFAULT_BATCH_SIZE = 100;        // Mặc định tối đa theo giới hạn Resend Batch API: 100 mail/request
+const MAX_BATCH_SIZE = 100;            // Trần cứng của Resend Batch API
 const BATCH_DELAY_MS = 1000;           // Nghỉ 1 giây giữa các lô để tránh Rate Limit 429
 const SINGLE_SEND_DELAY_MS = 600;      // Giãn tốc độ gửi lẻ (< 2 req/s theo giới hạn mặc định Resend)
 const RATE_LIMIT_RETRY_DELAY_MS = 2000; // Thời gian chờ cơ sở khi gặp 429 (nhân backoff tuyến tính)
 const RATE_LIMIT_MAX_RETRIES = 2;      // Số lần thử lại tối đa tại chỗ cho lỗi 429
 const MAX_RETRY_ATTEMPTS = 3;          // Số lần thử lại tối đa cho mỗi email lỗi
+
+/**
+ * Đọc cỡ lô gửi email từ biến môi trường EMAIL_BATCH_SIZE.
+ * Mặc định 100, giá trị hợp lệ trong đoạn [1, 100]; giá trị sai/rỗng/<=0 fallback về 100.
+ */
+export function resolveEmailBatchSize(rawValue: string | number | undefined = process.env.EMAIL_BATCH_SIZE): number {
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return DEFAULT_BATCH_SIZE;
+  }
+  return Math.min(Math.floor(parsed), MAX_BATCH_SIZE);
+}
 
 // Các mã lỗi xác nhận Resend từ chối dữ liệu (lô chắc chắn CHƯA được nhận)
 const VALIDATION_ERROR_NAMES = new Set([
@@ -855,9 +868,10 @@ export class EmailMarketingService {
       return;
     }
 
-    const batches = chunkArray(validLogs, BATCH_SIZE);
+    const batchSize = resolveEmailBatchSize();
+    const batches = chunkArray(validLogs, batchSize);
     this.logger.log(
-      `📦 Chia thành ${batches.length} lô (${BATCH_SIZE} email/lô) — Tổng hợp lệ: ${validLogs.length} email`,
+      `📦 Chia thành ${batches.length} lô (${batchSize} email/lô) — Tổng hợp lệ: ${validLogs.length} email`,
     );
 
     // ---------------------------------------------------------------

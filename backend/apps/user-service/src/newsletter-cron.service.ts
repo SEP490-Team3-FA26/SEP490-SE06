@@ -30,8 +30,12 @@ export class NewsletterCronService implements OnModuleInit {
     private readonly emailMarketingService: EmailMarketingService,
   ) {}
 
-  // Khởi động Cron Job khi module được load
+  // Khởi động Cron Job khi module được load (cho phép tắt bằng EMAIL_CRON_ENABLED=false khi test)
   onModuleInit() {
+    if (process.env.EMAIL_CRON_ENABLED === 'false') {
+      this.logger.warn('⏸️ [Newsletter Cron] Đã tạm tắt Scheduler theo cấu hình EMAIL_CRON_ENABLED=false');
+      return;
+    }
     this.startNewsletterScheduler();
   }
 

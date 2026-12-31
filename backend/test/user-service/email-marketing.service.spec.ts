@@ -9,6 +9,7 @@ import {
   classifyResendError,
   buildBatchIdempotencyKey,
   buildSingleEmailIdempotencyKey,
+  resolveEmailBatchSize,
 } from '../../apps/user-service/src/email-marketing.service';
 import {
   EmailCampaign,
@@ -277,6 +278,51 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
         data: mockItems,
         pagination: { page: 1, limit: 20, total: 25, totalPages: 2 },
       });
+    });
+
+    it('executeCampaignSend (mock Resend) chia lô đúng theo biến môi trường EMAIL_BATCH_SIZE', async () => {
+      process.env.EMAIL_BATCH_SIZE = '2';
+      attachMockResend();
+      const campOid = new Types.ObjectId(VALID_CAMP_ID);
+      const mockCampaign = {
+        _id: campOid,
+        title: 'Chiến dịch chia lô theo env',
+        subject: 'Giảm 20%',
+        status: EmailCampaignStatus.PROCESSING,
+        targetAudience: TargetAudience.ALL,
+        stats: { totalRecipients: 5, sentCount: 0, failedCount: 0, skippedCount: 0 },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      const logs = Array.from({ length: 5 }, (_, idx) => ({
+        _id: new Types.ObjectId(),
+        email: `u${idx + 1}@gmail.com`,
+        customerName: `User ${idx + 1}`,
+        unsubscribeToken: `t${idx + 1}`,
+      }));
+
+      mockCampaignModel.findOneAndUpdate.mockResolvedValue(mockCampaign);
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+      });
+      mockDeliveryLogModel.find.mockReturnValue({
+        lean: jest.fn().mockResolvedValue(logs),
+      });
+      mockResend.batch.send
+        .mockResolvedValueOnce({ data: { data: [{ id: 'm1' }, { id: 'm2' }] }, error: null })
+        .mockResolvedValueOnce({ data: { data: [{ id: 'm3' }, { id: 'm4' }] }, error: null })
+        .mockResolvedValueOnce({ data: { data: [{ id: 'm5' }] }, error: null });
+      mockDeliveryLogModel.countDocuments
+        .mockResolvedValueOnce(5)
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0);
+
+      await service.executeCampaignSend(VALID_CAMP_ID);
+
+      // 5 email với EMAIL_BATCH_SIZE=2 => đúng 3 lô (2, 2, 1)
+      expect(mockResend.batch.send).toHaveBeenCalledTimes(3);
+      expect(mockResend.batch.send.mock.calls.map((c) => c[0].length)).toEqual([2, 2, 1]);
+      expect(mockCampaign.status).toBe(EmailCampaignStatus.COMPLETED);
     });
 
     it('executeCampaignSend (mock Resend) nên gửi thành công các email hợp lệ và đặt COMPLETED khi không còn FAILED', async () => {
@@ -615,6 +661,19 @@ describe('EmailMarketingService - Wave 1 Comprehensive Test Suite', () => {
       expect(chain.skip).toHaveBeenCalledWith(0);
       expect(chain.limit).toHaveBeenCalledWith(100);
       expect(res.pagination).toEqual({ page: 1, limit: 100, total: 0, totalPages: 0 });
+    });
+
+    it('resolveEmailBatchSize mặc định 100, nhận giá trị hợp lệ [1..100], kẹp trần 100 và fallback an toàn khi sai', () => {
+      expect(resolveEmailBatchSize(undefined)).toBe(100);
+      expect(resolveEmailBatchSize('')).toBe(100);
+      expect(resolveEmailBatchSize('5')).toBe(5);
+      expect(resolveEmailBatchSize('1')).toBe(1);
+      expect(resolveEmailBatchSize('100')).toBe(100);
+      expect(resolveEmailBatchSize('150')).toBe(100);
+      expect(resolveEmailBatchSize('0')).toBe(100);
+      expect(resolveEmailBatchSize('-10')).toBe(100);
+      expect(resolveEmailBatchSize('abc')).toBe(100);
+      expect(resolveEmailBatchSize('7.9')).toBe(7);
     });
 
     it('prepareCampaignRecipients với danh sách user rỗng nên trả về 0 và không gọi bulkWrite', async () => {
