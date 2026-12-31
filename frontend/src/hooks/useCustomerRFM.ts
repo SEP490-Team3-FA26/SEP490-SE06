@@ -1,7 +1,11 @@
 import { useState, useCallback, useEffect } from 'react';
 import { rfmService, CustomerRFMSegment, RFMOverview } from '../services/sales/rfm.service';
 
-export function useCustomerRFM(activeBranchId?: string) {
+export function useCustomerRFM(
+  activeBranchId?: string,
+  options?: { autoLoadOverview?: boolean },
+) {
+  const autoLoadOverview = options?.autoLoadOverview !== false;
   const [overview, setOverview] = useState<RFMOverview | null>(null);
   const [atRiskList, setAtRiskList] = useState<CustomerRFMSegment[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -31,8 +35,10 @@ export function useCustomerRFM(activeBranchId?: string) {
   }, [activeBranchId]);
 
   useEffect(() => {
+    // Chỉ tải tổng quan RFM trên màn hình có quyền (Admin/Director/Branch), tránh lỗi 403 tại quầy POS Dược sĩ
+    if (!autoLoadOverview) return;
     loadOverviewData();
-  }, [loadOverviewData]);
+  }, [autoLoadOverview, loadOverviewData]);
 
   // Tra cứu phân khúc của 1 khách hàng cụ thể theo SĐT (dùng cho POS)
   const lookupCustomerSegment = async (phone: string): Promise<CustomerRFMSegment | null> => {
