@@ -12,6 +12,8 @@ const path = require('path');
 
 const medicineUnitsPath = path.resolve(__dirname, '../../src/utils/medicineUnits.ts');
 const retailViewPath = path.resolve(__dirname, '../../src/pages/pharmacist/components/RetailView.tsx');
+const prescriptionViewPath = path.resolve(__dirname, '../../src/pages/pharmacist/components/PrescriptionView.tsx');
+const wholesaleViewPath = path.resolve(__dirname, '../../src/pages/pharmacist/components/WholesaleView.tsx');
 const salesPath = path.resolve(__dirname, '../../src/pages/pharmacist/Sales.tsx');
 const useRfmPath = path.resolve(__dirname, '../../src/hooks/useCustomerRFM.ts');
 const hrSpecPath = path.resolve(__dirname, '../e2e/hr-module.spec.ts');
@@ -127,18 +129,38 @@ runTest('TC-UNIT-ABN-01: quantity = 0 / âm / NaN được chuẩn hóa về 1; 
   assert.strictEqual(updated.packageUnit, 'Hộp');
 });
 
-runTest('TC-UNIT-ABN-02: Xác minh RetailView, Sales, useCustomerRFM & hr-module.spec.ts đã fix đầy đủ', () => {
+runTest('TC-UNIT-ABN-02: Xác minh RetailView, PrescriptionView, WholesaleView, Sales, useCustomerRFM & hr-module.spec.ts đã đồng bộ', () => {
   const rv = fs.readFileSync(retailViewPath, 'utf8');
+  const pv = fs.readFileSync(prescriptionViewPath, 'utf8');
+  const wv = fs.readFileSync(wholesaleViewPath, 'utf8');
   const sales = fs.readFileSync(salesPath, 'utf8');
   const rfm = fs.readFileSync(useRfmPath, 'utf8');
   const hr = fs.readFileSync(hrSpecPath, 'utf8');
 
-  assert.ok(rv.includes('Tổng tồn: {totalStock} {baseUnitName}'), 'Search card phải hiển thị Tổng tồn theo baseUnitName');
-  assert.ok(rv.includes('unopenedBoxes} {packageUnitName} nguyên'), 'Badge kho phải dùng packageUnitName');
+  // RetailView: thanh tìm kiếm full-width + hàng nút wrap không bị cắt
+  assert.ok(rv.includes('className="relative w-full"'), 'RetailView phải đặt ô tìm kiếm trên hàng full-width riêng');
+  assert.ok(rv.includes('className="flex flex-wrap items-center gap-2.5"'), 'RetailView phải cho 4 nút thao tác xuống dòng khi hẹp');
+  assert.ok(rv.includes('Tổng tồn: {totalStock} {baseUnitName}'), 'Search card RetailView phải hiển thị Tổng tồn theo baseUnitName');
+  assert.ok(rv.includes('unopenedBoxes} {packageUnitName} nguyên'), 'Badge kho RetailView phải dùng packageUnitName');
   assert.ok(rv.includes('applyUnitChangeToCartItem(it, unitName)'), 'handleUnitChange phải gọi applyUnitChangeToCartItem');
   assert.ok(rv.includes('autoLoadOverview: false'), 'RetailView phải tắt autoLoadOverview để tránh 403 RFM');
-  assert.ok(rv.includes('!isShiftActive || cart.length === 0'), 'Nút thanh toán phải khóa khi chưa check-in ca');
-  assert.ok(rv.includes('if (!isShiftActive)'), 'handleCheckout phải chặn khi chưa check-in ca');
+  assert.ok(rv.includes('!isShiftActive || cart.length === 0'), 'Nút thanh toán RetailView phải khóa khi chưa check-in ca');
+  assert.ok(rv.includes('if (!isShiftActive)'), 'handleCheckout RetailView phải chặn khi chưa check-in ca');
+
+  // PrescriptionView: đồng bộ đơn vị tồn kho & khóa ca trực ở cả handleCheckout và nút bấm
+  assert.ok(pv.includes('Tổng tồn: {totalStock} {baseUnitName}'), 'PrescriptionView phải hiển thị Tổng tồn theo baseUnitName');
+  assert.ok(pv.includes('unopenedBoxes} {packageUnitName} nguyên'), 'PrescriptionView phải dùng packageUnitName');
+  assert.ok(pv.includes('Tồn kho: {it.stock || 0} {it.baseUnit || it.unit}'), 'Thẻ giỏ PrescriptionView phải dùng baseUnit cho tồn kho');
+  assert.ok(pv.includes('!isShiftActive || prescriptionItems.length === 0'), 'Nút thanh toán PrescriptionView phải khóa khi chưa check-in ca');
+
+  // WholesaleView & Sales: truyền isShiftActive, khóa nút & đồng bộ đơn vị tồn kho
+  assert.ok(sales.includes('<WholesaleView showToast={showToast} isShiftActive={shiftCheckedIn} />'), 'Sales.tsx phải truyền isShiftActive và showToast cho WholesaleView');
+  assert.ok(wv.includes('Tổng tồn: {totalStock} {baseUnitName}'), 'WholesaleView phải hiển thị Tổng tồn theo baseUnitName');
+  assert.ok(wv.includes('unopenedBoxes} {packageUnitName} nguyên'), 'WholesaleView phải dùng packageUnitName');
+  assert.ok(wv.includes('!isShiftActive || cart.length === 0 || loading'), 'Nút XUẤT HÓA ĐƠN SỈ phải khóa khi chưa check-in ca');
+  assert.ok(wv.includes('Tồn: {item.stock} {item.baseUnit || item.unit}'), 'Bảng giỏ WholesaleView phải dùng baseUnit cho tồn kho');
+
+  // Sales, RFM & HR selector
   assert.ok(sales.includes('useState<boolean>(false)'), 'Sales.tsx phải khởi tạo shiftCheckedIn = false');
   assert.ok(sales.includes('prev.some((t) => t.message === message && t.type === type)'), 'Sales.tsx phải chống chồng toast trùng');
   assert.ok(rfm.includes('if (!autoLoadOverview) return;'), 'useCustomerRFM phải tôn trọng cờ autoLoadOverview');
