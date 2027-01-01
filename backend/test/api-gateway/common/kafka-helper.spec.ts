@@ -1,4 +1,9 @@
-import { ensureKafkaTopicsExist, ensuredTopicsCache } from '../../../apps/api-gateway/src/utils/kafka/kafka.helper';
+import {
+  connectKafkaClient,
+  ensureKafkaTopicsExist,
+  ensuredTopicsCache,
+  subscribeToKafkaTopics,
+} from '../../../apps/api-gateway/src/utils/kafka/kafka.helper';
 import { Kafka } from 'kafkajs';
 
 jest.mock('kafkajs');
@@ -98,14 +103,117 @@ describe('KafkaHelper - ensureKafkaTopicsExist [Test-Coupled Mandate]', () => {
       consoleSpy.mockRestore();
     });
 
-    it('phải xử lý an toàn khi admin.createTopics gặp lỗi từ broker', async () => {
+    it('phải xử lý an toàn khi admin.createTopics gặp lỗi từ broker, đóng kết nối admin và cho phép retry', async () => {
       const consoleSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
       mockAdmin.createTopics.mockRejectedValueOnce(new Error('Topic exists or Broker failure'));
 
       await expect(ensureKafkaTopicsExist(['failure.topic'])).resolves.not.toThrow();
 
-      expect(mockAdmin.disconnect).not.toHaveBeenCalled();
+      expect(mockAdmin.disconnect).toHaveBeenCalledTimes(1);
+      expect(ensuredTopicsCache.has('failure.topic')).toBe(false);
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe('subscribeToKafkaTopics & connectKafkaClient [Anti-Race & Anti-Silent-504]', () => {
+    it('phải đăng ký subscribeToResponseOf đồng bộ trước khi gọi Kafka Admin khi client chưa connect', async () => {
+      const order: string[] = [];
+      const mockClient: any = {
+        client: null,
+        responsePatterns: [],
+        subscribeToResponseOf: jest.fn((t: string) => {
+          order.push(`sub:${t}`);
+          mockClient.responsePatterns.push(`${t}.reply`);
+        }),
+      };
+      mockAdmin.createTopics.mockImplementation(async () => {
+        order.push('admin:createTopics');
+        return true;
+      });
+
+      await subscribeToKafkaTopics(mockClient, ['inventory.sensor.get_latest']);
+
+      expect(mockClient.subscribeToResponseOf).toHaveBeenCalledWith('inventory.sensor.get_latest');
+      expect(order).toEqual(['sub:inventory.sensor.get_latest', 'admin:createTopics']);
+    });
+
+    it('KHÔNG được giả lập responsePatterns khi client đã kết nối trước — phải báo lỗi rõ ràng cho topic bị thiếu', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const mockClient: any = {
+        client: { connected: true },
+        responsePatterns: ['inventory.medicine.list.reply'],
+        consumerAssignments: {},
+        subscribeToResponseOf: jest.fn(),
+      };
+
+      await subscribeToKafkaTopics(mockClient, [
+        'inventory.medicine.list',
+        'inventory.reports.forecast_dataset',
+      ]);
+
+      expect(mockClient.subscribeToResponseOf).not.toHaveBeenCalled();
+      expect(mockClient.responsePatterns).toEqual(['inventory.medicine.list.reply']);
+      expect(mockClient.consumerAssignments['inventory.reports.forecast_dataset.reply']).toBeUndefined();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('inventory.reports.forecast_dataset'),
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('không báo lỗi nếu topic đã nằm sẵn trong responsePatterns khi client đã connect', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const mockClient: any = {
+        client: { connected: true },
+        responsePatterns: ['inventory.sensor.get_latest.reply'],
+        subscribeToResponseOf: jest.fn(),
+      };
+
+      await subscribeToKafkaTopics(mockClient, ['inventory.sensor.get_latest']);
+
+      expect(errorSpy).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('connectKafkaClient phải gộp các lời gọi connect() song song và chờ hoàn tất ngay cả khi ClientKafka gán this.client đồng bộ', async () => {
+      let resolveConnect!: () => void;
+      let p2Resolved = false;
+      const mockConsumer = {
+        events: { CRASH: 'consumer.crash' },
+        on: jest.fn(),
+      };
+      const mockClient: any = {
+        client: null,
+        clientId: 'test-gw-client',
+        consumer: mockConsumer,
+        connect: jest.fn(() => {
+          // Mô phỏng đúng hành vi thật của NestJS ClientKafka.connect(): gán this.client đồng bộ trước khi await
+          mockClient.client = { connected: false };
+          return new Promise<void>((resolve) => {
+            resolveConnect = () => {
+              mockClient.client.connected = true;
+              resolve();
+            };
+          });
+        }),
+        close: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const p1 = connectKafkaClient(mockClient, 3, 10);
+      const p2 = connectKafkaClient(mockClient, 3, 10).then(() => {
+        p2Resolved = true;
+      });
+
+      // p2 KHÔNG được resolve sớm trước khi p1 hoàn tất bắt tay Kafka
+      await Promise.resolve();
+      expect(p2Resolved).toBe(false);
+
+      resolveConnect();
+      await Promise.all([p1, p2]);
+
+      expect(p2Resolved).toBe(true);
+      expect(mockClient.connect).toHaveBeenCalledTimes(1);
+      expect(mockConsumer.on).toHaveBeenCalledTimes(1);
+      expect(mockConsumer.on).toHaveBeenCalledWith('consumer.crash', expect.any(Function));
     });
   });
 });

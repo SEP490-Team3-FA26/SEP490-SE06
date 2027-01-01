@@ -1,11 +1,11 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import * as fs from 'fs';
 import * as path from 'path';
 import { RedisService } from '../../modules/redis/redis.service';
 
 @Injectable()
-export class AuditFallbackProcessor implements OnModuleInit, OnModuleDestroy {
+export class AuditFallbackProcessor implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(AuditFallbackProcessor.name);
   private retryInterval: NodeJS.Timeout;
   private isProcessing = false;
@@ -17,8 +17,8 @@ export class AuditFallbackProcessor implements OnModuleInit, OnModuleDestroy {
     this.kafkaClient = client;
   }
 
-  onModuleInit() {
-    // Check and process fallback queue every 10 seconds
+  onApplicationBootstrap() {
+    // Chỉ chạy vòng lặp xả audit_fallback_queue SAU KHI AppGatewayModule.onModuleInit() đã subscribe & connect Kafka xong
     this.retryInterval = setInterval(() => {
       this.processFallbackQueue().catch((err) => {
         this.logger.error('Error in processFallbackQueue loop', err);

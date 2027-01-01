@@ -6,11 +6,34 @@ import { TelemetryConsumerModule } from './telemetry/telemetry-consumer.module';
 
 import { CompressionTypes } from 'kafkajs';
 
-process.on('unhandledRejection', (reason) => {
+const FATAL_KAFKA_ERRORS = new Set([
+  'KafkaJSNumberOfRetriesExceeded',
+  'KafkaJSNonRetriableError',
+]);
+
+function attachKafkaCrashGuard(app: any, label: string) {
+  const consumer = app?.server?.consumer;
+  if (!consumer || typeof consumer.on !== 'function' || !consumer.events?.CRASH) return;
+  consumer.on(consumer.events.CRASH, (event: any) => {
+    const willRestart = Boolean(event?.payload?.restart);
+    console.error(`❌ [${label}] Kafka consumer CRASH (restart=${willRestart}):`, event?.payload?.error?.message || event?.payload?.error);
+    if (!willRestart) {
+      process.exit(1);
+    }
+  });
+}
+
+process.on('unhandledRejection', (reason: any) => {
+  if (FATAL_KAFKA_ERRORS.has(reason?.name)) {
+    console.error('❌ [Inventory MS] Fatal KafkaJS rejection — thoát process để khởi động lại:', reason);
+    process.exit(1);
+  }
   console.warn('⚠️ [Inventory MS] Unhandled Rejection:', reason);
 });
 process.on('uncaughtException', (err) => {
-  console.error('⚠️ [Inventory MS] Uncaught Exception:', err);
+  // Thoát process để Docker (restart: unless-stopped) khởi động lại sạch sẽ thay vì sống zombie báo healthy
+  console.error('❌ [Inventory MS] Uncaught Exception — thoát process để khởi động lại:', err);
+  process.exit(1);
 });
 
 async function bootstrap() {
@@ -20,11 +43,13 @@ async function bootstrap() {
 
   let retries = 20;
   while (retries > 0) {
+    let app: any = null;
+    let telemetryApp: any = null;
     try {
       console.log('🔄 Đang kết nối tới Kafka (Inventory MS)...');
 
       // 1. Khởi động Microservice chính cho nghiệp vụ CRUD / User RPC (Consumer Group: ...-inventory)
-      const app = await NestFactory.createMicroservice<MicroserviceOptions>(
+      app = await NestFactory.createMicroservice<MicroserviceOptions>(
         InventoryServiceModule,
         {
           transport: Transport.KAFKA,
@@ -33,7 +58,7 @@ async function bootstrap() {
               clientId: 'inventory-crud-service',
               brokers: kafkaBrokers,
               connectionTimeout: 10000,
-              retry: { initialRetryTime: 1000, retries: 10 },
+              retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
               logLevel: 0,
             },
             consumer: {
@@ -59,12 +84,13 @@ async function bootstrap() {
         },
       );
       await app.listen();
+      attachKafkaCrashGuard(app, 'Inventory CRUD MS');
       console.log(`🚀 Inventory CRUD Microservice khởi động thành công (Group: ${kafkaBaseGroup}-inventory)!`);
 
       // 2. Khởi động Microservice riêng biệt cho IoT Telemetry Ingestion (Consumer Group: ...-telemetry)
       // Áp dụng Consumer Group Isolation: Tách riêng luồng dữ liệu stream lưu lượng cao
       // để không gây Head-of-Line Blocking cho các request CRUD của người dùng.
-      const telemetryApp = await NestFactory.createMicroservice<MicroserviceOptions>(
+      telemetryApp = await NestFactory.createMicroservice<MicroserviceOptions>(
         TelemetryConsumerModule,
         {
           transport: Transport.KAFKA,
@@ -73,7 +99,7 @@ async function bootstrap() {
               clientId: 'inventory-telemetry-service',
               brokers: kafkaBrokers,
               connectionTimeout: 10000,
-              retry: { initialRetryTime: 1000, retries: 10 },
+              retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
               logLevel: 0,
             },
             consumer: {
@@ -91,10 +117,18 @@ async function bootstrap() {
         },
       );
       await telemetryApp.listen();
+      attachKafkaCrashGuard(telemetryApp, 'Inventory Telemetry MS');
       console.log(`📡 Telemetry Ingestion Microservice khởi động thành công (Group: ${kafkaBaseGroup}-telemetry)!`);
 
       break;
     } catch (error) {
+      // Đóng sạch microservice đã mở một phần trước khi retry để tránh rò rỉ consumer/connection
+      if (telemetryApp) {
+        try { await telemetryApp.close(); } catch {}
+      }
+      if (app) {
+        try { await app.close(); } catch {}
+      }
       console.error('❌ Lỗi khởi động Inventory MS:', error);
       console.log('🔄 Kafka chưa sẵn sàng, đang thử lại sau 5s...');
       retries--;
