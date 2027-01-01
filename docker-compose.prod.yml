@@ -98,10 +98,13 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
       KAFKA_LOG4J_ROOT_LOGLEVEL: 'ERROR'
       # Tối ưu RAM và kích hoạt ZGC (Z Garbage Collector) dọn rác ngầm song song, độ trễ dừng < 1ms
-      KAFKA_HEAP_OPTS: '-Xmx512m -Xms512m'
+      KAFKA_HEAP_OPTS: '-Xmx512m -Xms256m'
       KAFKA_JVM_PERFORMANCE_OPTS: '-XX:+UnlockExperimentalVMOptions -XX:+UseZGC -XX:ConcGCThreads=1'
-      # Tối ưu dọn dẹp topic và log retention (giữ tối đa 24 giờ thay vì 7 ngày)
+      # Tối ưu dọn dẹp topic và log retention (cuộn segment mỗi 32MB hoặc 24h để retention 24h thật sự xóa được log cũ)
       KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_ROLL_HOURS: 24
+      KAFKA_LOG_SEGMENT_BYTES: 33554432
+      KAFKA_LOG_RETENTION_BYTES: 268435456
       KAFKA_LOG_CLEANUP_POLICY: 'delete'
       KAFKA_LOG_SEGMENT_DELETE_DELAY_MS: 60000
       # Đồng bộ trần gói tin Kafka Broker lên 10MB khớp với producer (chặn lỗi MESSAGE_TOO_LARGE)
@@ -109,8 +112,9 @@ services:
       KAFKA_REPLICA_FETCH_MAX_BYTES: 10485760
       KAFKA_MAX_REQUEST_SIZE: 10485760
     healthcheck:
-      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 1"]
-      interval: 10s
+      # Kiểm tra protocol Kafka bằng heap nhỏ + SerialGC (tránh kế thừa -Xmx512m ZGC gây OOM-kill và vẫn xác thực broker thật sự sẵn sàng)
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xmx64m -Xms32m' KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka-broker-api-versions --bootstrap-server 127.0.0.1:29092 > /dev/null 2>&1 || exit 1"]
+      interval: 30s
       timeout: 10s
       retries: 15
       start_period: 45s

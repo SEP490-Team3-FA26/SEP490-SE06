@@ -151,6 +151,11 @@ export function GspTelemetryDashboard() {
     selectedStationIdRef.current = selectedStationId || station?.deviceId || "";
   }, [selectedStationId, station?.deviceId]);
 
+  // Chống out-of-order response khi chuyển trạm/khoảng thời gian nhanh & chống DB snapshot ghi đè gói 1Hz realtime mới hơn
+  const fetchSeqRef = useRef<number>(0);
+  const loadedDeviceIdRef = useRef<string>("");
+  const latestTimestampRef = useRef<number>(0);
+
   const [latestData, setLatestData] = useState<TelemetryRecord | null>(null);
   const [historyRecords, setHistoryRecords] = useState<TelemetryRecord[]>([]);
 
@@ -163,6 +168,7 @@ export function GspTelemetryDashboard() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Quản lý Modal và trạng thái Test Cảnh Báo IoT
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -208,7 +214,11 @@ export function GspTelemetryDashboard() {
 
   const currentFacilityLabel =
     station?.facilityName ||
-    (station?.targetType === "BRANCH" ? `Chi nhánh ${station?.targetId}` : "Kho Tổng Trung Tâm");
+    (station?.targetType === "BRANCH"
+      ? `Chi nhánh ${station?.targetId}`
+      : station?.targetType === "WAREHOUSE"
+      ? "Kho Tổng Trung Tâm"
+      : "Cơ sở chưa gắn trạm");
 
   // Mở modal xác nhận test cảnh báo
   const handleOpenTestModal = (type: "GSP_WARNING" | "FIRE_EMERGENCY") => {
@@ -249,16 +259,78 @@ export function GspTelemetryDashboard() {
 
   // 1. Tải danh sách trạm và dữ liệu lịch sử
   const fetchAllData = async (isManual = false) => {
+    const reqSeq = ++fetchSeqRef.current;
+    let deferredToSelectionEffect = false;
     if (isManual) setRefreshing(true);
+    setFetchError(null);
+    const resetStationTelemetryState = () => {
+      latestTimestampRef.current = 0;
+      setLatestData(null);
+      setHistoryRecords([]);
+      setSparkSeries({
+        temperature: [],
+        humidity: [],
+        dewPoint: [],
+        vpd: [],
+        chipTemp: [],
+        cpuLoad: [],
+        freeHeap: [],
+        wifiRssi: [],
+      });
+      setHasReceivedAny(false);
+      setLastPacketTime(null);
+      setIsLiveConnected(false);
+      setOfflineElapsedSec(null);
+    };
+
     try {
-      // Tải danh sách trạm cảm biến
+      // Tải danh sách trạm cảm biến trực tiếp từ API Gateway (không qua Kafka)
       const stationsRes = await sensorTelemetryService.getStations();
-      if (stationsRes.success && Array.isArray(stationsRes.data) && stationsRes.data.length > 0) {
-        setStations(stationsRes.data);
+      if (reqSeq !== fetchSeqRef.current) return;
+
+      const availableStations =
+        stationsRes.success && Array.isArray(stationsRes.data) ? stationsRes.data : [];
+      setStations(availableStations);
+
+      // Gán ngay thông tin trạm & đồng bộ selectedStationId (kể cả khi trạm cũ vừa bị thu hồi/xóa)
+      // để không bị fallback sai "Kho Tổng" và vẫn nhận đủ luồng 1Hz Socket.IO khi /latest hoặc /history lỗi 504
+      const matchedStation =
+        availableStations.find((s) => s.deviceId === selectedStationId) ||
+        availableStations[0] ||
+        null;
+      const nextDevId = matchedStation?.deviceId || "";
+      setStation(matchedStation);
+
+      if (nextDevId !== selectedStationId) {
+        selectedStationIdRef.current = nextDevId;
+        if (nextDevId) {
+          // Chuyển sang trạm mới hợp lệ -> để useEffect([selectedStationId]) chạy duy nhất 1 lượt gọi /latest + /history (tránh double burst lúc mount)
+          if (loadedDeviceIdRef.current && loadedDeviceIdRef.current !== nextDevId) {
+            loadedDeviceIdRef.current = nextDevId;
+            resetStationTelemetryState();
+          }
+          deferredToSelectionEffect = true;
+          setSelectedStationId(nextDevId);
+          return;
+        }
+        // Không còn trạm nào hợp lệ (đã bị thu hồi/xóa) -> xóa sạch state cũ
+        loadedDeviceIdRef.current = "";
+        setSelectedStationId("");
+        resetStationTelemetryState();
+        return;
       }
 
-      // Xác định Device ID mục tiêu
-      const activeDevId = selectedStationId || stationsRes?.data?.[0]?.deviceId || undefined;
+      if (!nextDevId) {
+        loadedDeviceIdRef.current = "";
+        resetStationTelemetryState();
+        return;
+      }
+
+      // Khi chuyển sang trạm khác: xóa ngay dữ liệu trạm cũ TRƯỚC khi chờ /latest & /history để chống lộ chéo số liệu nếu gặp 504
+      if (loadedDeviceIdRef.current !== nextDevId) {
+        loadedDeviceIdRef.current = nextDevId;
+        resetStationTelemetryState();
+      }
 
       // Tính toán truy vấn lịch sử
       let historyPromise;
@@ -266,67 +338,112 @@ export function GspTelemetryDashboard() {
         // Khoảng thời gian nguyên ngày: 00:00:00 -> 23:59:59
         const startSec = Math.floor(new Date(`${selectedPastDate}T00:00:00`).getTime() / 1000);
         const endSec = Math.floor(new Date(`${selectedPastDate}T23:59:59`).getTime() / 1000);
-        historyPromise = sensorTelemetryService.getHistory(activeDevId, undefined, startSec, endSec);
+        historyPromise = sensorTelemetryService.getHistory(nextDevId, undefined, startSec, endSec);
       } else {
-        historyPromise = sensorTelemetryService.getHistory(activeDevId, range);
+        historyPromise = sensorTelemetryService.getHistory(nextDevId, range);
       }
 
-      const [latestRes, historyRes] = await Promise.all([
-        sensorTelemetryService.getLatest(activeDevId),
+      const [latestResult, historyResult] = await Promise.allSettled([
+        sensorTelemetryService.getLatest(nextDevId),
         historyPromise,
       ]);
 
-      if (latestRes.success) {
-        if (latestRes.station) {
-          setStation(latestRes.station);
-          if (!selectedStationId && latestRes.station.deviceId) {
-            setSelectedStationId(latestRes.station.deviceId);
+      if (reqSeq !== fetchSeqRef.current) return;
+
+      const errorParts: string[] = [];
+
+      if (latestResult.status === "fulfilled") {
+        const latestRes = latestResult.value;
+        if (latestRes.success) {
+          if (latestRes.station) {
+            setStation(latestRes.station);
           }
-        }
-        if (latestRes.data) {
-          setLatestData(latestRes.data);
-          setHasReceivedAny(true);
-          const t = new Date(latestRes.data.timestamp * 1000);
-          setLastPacketTime(t);
-          const elapsed = Math.round((Date.now() - t.getTime()) / 1000);
-          if (elapsed < 10) {
-            setIsLiveConnected(true);
-            setOfflineElapsedSec(null);
-          } else {
+          if (latestRes.data) {
+            // Chỉ cập nhật từ DB nếu dữ liệu DB mới hơn hoặc bằng gói 1Hz Socket.IO đang hiển thị (chống tụt ngược số liệu & nháy offline)
+            const dbTs = Number(latestRes.data.timestamp || 0);
+            if (dbTs >= latestTimestampRef.current) {
+              latestTimestampRef.current = dbTs;
+              setLatestData(latestRes.data);
+              setHasReceivedAny(true);
+              const t = new Date(dbTs * 1000);
+              setLastPacketTime(t);
+              const elapsed = Math.round((Date.now() - t.getTime()) / 1000);
+              if (elapsed < 10) {
+                setIsLiveConnected(true);
+                setOfflineElapsedSec(null);
+              } else {
+                setIsLiveConnected(false);
+                setOfflineElapsedSec(elapsed);
+              }
+            }
+          } else if (latestTimestampRef.current === 0) {
+            // Chỉ reset khi chưa có gói tin live nào cho trạm này
+            setLatestData(null);
+            setHasReceivedAny(false);
+            setLastPacketTime(null);
             setIsLiveConnected(false);
-            setOfflineElapsedSec(elapsed);
+            setOfflineElapsedSec(null);
           }
-        } else {
-          // Reset state cũ khi chuyển sang trạm mới chưa có dữ liệu telemetry (tránh lộ số liệu chéo giữa 2 trạm)
-          setLatestData(null);
-          setHasReceivedAny(false);
-          setLastPacketTime(null);
-          setIsLiveConnected(false);
-          setOfflineElapsedSec(null);
+        }
+      } else {
+        const status = latestResult.reason?.response?.status;
+        console.error("Lỗi khi tải chỉ số mới nhất (/api/sensor/latest):", latestResult.reason);
+        errorParts.push(
+          status === 504
+            ? "Dịch vụ lưu trữ quan trắc đang phản hồi chậm (504 Timeout)"
+            : "Không thể tải chỉ số quan trắc mới nhất từ máy chủ"
+        );
+      }
+
+      if (historyResult.status === "fulfilled") {
+        const historyRes = historyResult.value;
+        if (historyRes.success && Array.isArray(historyRes.records)) {
+          setHistoryRecords(historyRes.records);
+
+          // Nạp 30 điểm gần nhất cho 8 sparklines
+          const recent = historyRes.records.slice(-30);
+          setSparkSeries({
+            temperature: recent.map((r) => r.metrics?.temperature ?? NaN).filter((v) => !isNaN(v)),
+            humidity: recent.map((r) => r.metrics?.humidity ?? NaN).filter((v) => !isNaN(v)),
+            dewPoint: recent.map((r) => (r.metrics?.dewPoint ?? r.metrics?.dew_point ?? NaN)).filter((v) => !isNaN(v)),
+            vpd: recent.map((r) => r.metrics?.vpd ?? NaN).filter((v) => !isNaN(v)),
+            chipTemp: recent.map((r) => (r.diagnostics?.chipTemp ?? r.diagnostics?.chip_temp ?? NaN)).filter((v) => !isNaN(v)),
+            cpuLoad: recent.map((r) => (r.diagnostics?.cpuLoad ?? r.diagnostics?.cpu_load ?? NaN)).filter((v) => !isNaN(v)),
+            freeHeap: recent.map((r) => Math.round(((r.diagnostics?.freeHeap ?? r.diagnostics?.free_heap ?? NaN) / 1024))).filter((v) => !isNaN(v)),
+            wifiRssi: recent.map((r) => (r.diagnostics?.wifiRssi ?? r.diagnostics?.wifi_rssi ?? NaN)).filter((v) => !isNaN(v)),
+          });
+        }
+      } else {
+        const status = historyResult.reason?.response?.status;
+        console.error("Lỗi khi tải lịch sử quan trắc (/api/sensor/history):", historyResult.reason);
+        if (errorParts.length === 0) {
+          errorParts.push(
+            status === 504
+              ? "Không thể tải lịch sử biểu đồ do máy chủ quá thời gian chờ (504 Timeout)"
+              : "Không thể tải dữ liệu lịch sử quan trắc từ máy chủ"
+          );
         }
       }
 
-      if (historyRes.success && Array.isArray(historyRes.records)) {
-        setHistoryRecords(historyRes.records);
-
-        // Nạp 30 điểm gần nhất cho 8 sparklines
-        const recent = historyRes.records.slice(-30);
-        setSparkSeries({
-          temperature: recent.map((r) => r.metrics?.temperature ?? NaN).filter((v) => !isNaN(v)),
-          humidity: recent.map((r) => r.metrics?.humidity ?? NaN).filter((v) => !isNaN(v)),
-          dewPoint: recent.map((r) => (r.metrics?.dewPoint ?? r.metrics?.dew_point ?? NaN)).filter((v) => !isNaN(v)),
-          vpd: recent.map((r) => r.metrics?.vpd ?? NaN).filter((v) => !isNaN(v)),
-          chipTemp: recent.map((r) => (r.diagnostics?.chipTemp ?? r.diagnostics?.chip_temp ?? NaN)).filter((v) => !isNaN(v)),
-          cpuLoad: recent.map((r) => (r.diagnostics?.cpuLoad ?? r.diagnostics?.cpu_load ?? NaN)).filter((v) => !isNaN(v)),
-          freeHeap: recent.map((r) => Math.round(((r.diagnostics?.freeHeap ?? r.diagnostics?.free_heap ?? NaN) / 1024))).filter((v) => !isNaN(v)),
-          wifiRssi: recent.map((r) => (r.diagnostics?.wifiRssi ?? r.diagnostics?.wifi_rssi ?? NaN)).filter((v) => !isNaN(v)),
-        });
+      if (errorParts.length > 0) {
+        setFetchError(
+          `${errorParts[0]}. Dữ liệu trực tiếp 1Hz qua kết nối thời gian thực vẫn tiếp tục cập nhật khi trạm đang hoạt động.`
+        );
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (reqSeq !== fetchSeqRef.current) return;
       console.error("Lỗi khi nạp dữ liệu IoT telemetry:", err);
+      const status = err?.response?.status;
+      setFetchError(
+        status === 504
+          ? "Không thể kết nối máy chủ quan trắc (504 Timeout). Vui lòng thử tải lại sau ít giây."
+          : err?.response?.data?.message || "Không thể kết nối máy chủ để tải danh sách trạm cảm biến."
+      );
     } finally {
-      setLoading(false);
-      if (isManual) setRefreshing(false);
+      if (reqSeq === fetchSeqRef.current && !deferredToSelectionEffect) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
@@ -467,6 +584,9 @@ export function GspTelemetryDashboard() {
       };
 
       setLatestData(record);
+      if (record.timestamp > latestTimestampRef.current) {
+        latestTimestampRef.current = record.timestamp;
+      }
 
       // Cập nhật Sparklines mini trên 8 thẻ (tối đa 30 điểm gần nhất)
       setSparkSeries((prev) => {
@@ -627,6 +747,27 @@ export function GspTelemetryDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8 flex flex-col gap-6 text-slate-800 antialiased">
+      {/* ── BANNER CẢNH BÁO LỖI KẾT NỐI MÁY CHỦ (5xx / 504 TIMEOUT) ── */}
+      {fetchError && (
+        <div
+          role="alert"
+          className="bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-sm">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>{fetchError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchAllData(true)}
+            disabled={refreshing}
+            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 transition-colors"
+          >
+            {refreshing ? "Đang tải lại..." : "Thử tải lại"}
+          </button>
+        </div>
+      )}
+
       {/* ── TOP HEADER: THÔNG TIN TRẠM & TRẠNG THÁI KẾT NỐI REALTIME ── */}
       <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -636,11 +777,23 @@ export function GspTelemetryDashboard() {
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-                Giám Sát Môi Trường GSP — {station?.facilityName || (station?.targetType === "BRANCH" ? `Chi nhánh ${station?.targetId}` : "Kho Tổng")}
+                Giám Sát Môi Trường GSP —{" "}
+                {station
+                  ? station.facilityName ||
+                    (station.targetType === "BRANCH"
+                      ? `Chi nhánh ${station.targetId}`
+                      : "Kho Tổng")
+                  : loading
+                  ? "Đang tải trạm..."
+                  : fetchError
+                  ? "Mất kết nối máy chủ"
+                  : "Chưa gắn trạm cảm biến"}
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 border border-teal-200 text-teal-700">
-                {station?.targetId || "CENTRAL_WH"}
-              </span>
+              {station?.targetId && (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 border border-teal-200 text-teal-700">
+                  {station.targetId}
+                </span>
+              )}
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-700">
                 Báo cháy ≥ {station?.fireThreshold ?? 50}°C
               </span>

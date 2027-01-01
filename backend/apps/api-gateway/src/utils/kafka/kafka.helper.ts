@@ -21,9 +21,11 @@ export async function ensureKafkaTopicsExist(topics: string[]) {
   const pendingTopics = uniqueTopics.filter((t) => !ensuredTopicsCache.has(t));
   if (pendingTopics.length === 0) return;
 
-  // Lưu ngay vào cache để tránh các request/module khởi tạo song song bị trùng lặp
+  // Lưu tạm vào cache để tránh các request/module khởi tạo song song gọi trùng lặp; nếu lỗi sẽ xóa khỏi cache để lần sau retry
   pendingTopics.forEach((t) => ensuredTopicsCache.add(t));
 
+  let admin: ReturnType<Kafka['admin']> | null = null;
+  let adminConnected = false;
   try {
     const brokers = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
     const kafka = new Kafka({
@@ -32,8 +34,9 @@ export async function ensureKafkaTopicsExist(topics: string[]) {
       retry: { initialRetryTime: 500, retries: 5 },
       logLevel: 0,
     });
-    const admin = kafka.admin();
+    admin = kafka.admin();
     await admin.connect();
+    adminConnected = true;
 
     const topicsToCreate = [];
     for (const t of pendingTopics) {
@@ -44,14 +47,20 @@ export async function ensureKafkaTopicsExist(topics: string[]) {
       topics: topicsToCreate,
       waitForLeaders: false, // Tối ưu: Không block event loop chờ bầu leader, broker tự động xử lý ngầm
     });
-
-    await admin.disconnect();
   } catch (err: any) {
+    // Gỡ khỏi cache khi broker chưa sẵn sàng để lần gọi tiếp theo vẫn tạo lại được topic
+    pendingTopics.forEach((t) => ensuredTopicsCache.delete(t));
     console.warn(`[subscribeToKafkaTopics] Cảnh báo kiểm tra topic qua Kafka Admin: ${err.message}`);
+  } finally {
+    if (admin && adminConnected) {
+      try {
+        await admin.disconnect();
+      } catch {
+        // Bỏ qua lỗi khi đóng kết nối admin
+      }
+    }
   }
 }
-
-const subscribedReplyTopics = new Set<string>();
 
 function getReplyPattern(client: ClientKafka, topic: string): string {
   if (typeof (client as any).getResponsePatternName === 'function') {
@@ -60,67 +69,115 @@ function getReplyPattern(client: ClientKafka, topic: string): string {
   return `${topic}.reply`;
 }
 
+const pendingKafkaConnections = new WeakMap<ClientKafka, Promise<void>>();
+const crashGuardedConsumers = new WeakSet<object>();
+
+/**
+ * Gắn listener bắt sự kiện CRASH không thể tự hồi phục (restart === false) của KafkaJS consumer
+ * để thoát tiến trình cho Docker (restart: unless-stopped) khởi động lại sạch sẽ thay vì kẹt zombie 504.
+ */
+export function attachKafkaConsumerCrashGuard(consumer: any, label: string): void {
+  if (!consumer || typeof consumer !== 'object' || typeof consumer.on !== 'function') {
+    return;
+  }
+  if (crashGuardedConsumers.has(consumer)) {
+    return;
+  }
+  const crashEvent = consumer.events?.CRASH;
+  if (!crashEvent) {
+    return;
+  }
+  crashGuardedConsumers.add(consumer);
+  consumer.on(crashEvent, (event: any) => {
+    const willRestart = Boolean(event?.payload?.restart);
+    const errDetail = event?.payload?.error?.message || event?.payload?.error;
+    console.error(`❌ [${label}] KafkaJS consumer CRASH (restart=${willRestart}):`, errDetail);
+    if (!willRestart && process.env.NODE_ENV !== 'test') {
+      process.exit(1);
+    }
+  });
+}
+
 /**
  * Connects the ClientKafka instance with retry logic if not already connected.
+ * Deduplicates concurrent connect() calls on the same client instance (checked BEFORE rawClient.client
+ * because NestJS ClientKafka.connect() sets this.client synchronously before awaiting broker handshake).
  * Should be called once after all topics have been pre-subscribed via subscribeToKafkaTopics.
  */
 export async function connectKafkaClient(client: ClientKafka, retries = 20, delay = 3000) {
+  const existing = pendingKafkaConnections.get(client);
+  if (existing) {
+    return existing;
+  }
+
   const rawClient = client as any;
   if (rawClient.client) {
+    attachKafkaConsumerCrashGuard(rawClient.consumer, rawClient.clientId || 'api-gateway-client');
     return;
   }
 
-  for (let i = 0; i < retries; i++) {
-    try {
-      await client.connect();
-      return;
-    } catch (error: any) {
-      const isLastAttempt = i === retries - 1;
-      if (isLastAttempt) {
-        console.error(`❌ Kafka client failed to connect after ${retries} attempts.`, error);
-        throw error;
-      }
+  const connectPromise = (async () => {
+    for (let i = 0; i < retries; i++) {
       try {
-        await client.close();
-      } catch (e) {}
-      await new Promise(resolve => setTimeout(resolve, delay));
+        await client.connect();
+        attachKafkaConsumerCrashGuard(rawClient.consumer, rawClient.clientId || 'api-gateway-client');
+        return;
+      } catch (error: any) {
+        const isLastAttempt = i === retries - 1;
+        if (isLastAttempt) {
+          console.error(`❌ Kafka client failed to connect after ${retries} attempts.`, error);
+          throw error;
+        }
+        try {
+          await client.close();
+        } catch (e) {}
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
     }
-  }
+  })().finally(() => {
+    pendingKafkaConnections.delete(client);
+  });
+
+  pendingKafkaConnections.set(client, connectPromise);
+  return connectPromise;
 }
 
 /**
  * Subscribes to an array of topics for a Kafka client.
  * Registers topics into ClientKafka responsePatterns before connect() is called.
+ * Nếu client đã kết nối trước khi gọi hàm này, TUYỆT ĐỐI không giả lập responsePatterns
+ * mà ghi log lỗi rõ ràng cho các topic bị bỏ sót để phát hiện ngay race condition.
  * @param client The ClientKafka instance
  * @param topics Array of topic names
  */
-export async function subscribeToKafkaTopics(client: ClientKafka, topics: string[], retries = 20, delay = 3000) {
-  // Đảm bảo topic và reply topic đã tồn tại trên Kafka trước khi Client đăng ký
-  await ensureKafkaTopicsExist(topics);
+export async function subscribeToKafkaTopics(client: ClientKafka, topics: string[], _retries = 20, _delay = 3000) {
+  if (!topics || topics.length === 0) return;
 
   const rawClient = client as any;
+  const alreadyConnected = Boolean(rawClient?.client);
 
-  for (const topic of topics) {
-    const replyPattern = getReplyPattern(client, topic);
-    try {
-      if (!rawClient.client) {
-        client.subscribeToResponseOf(topic);
-      }
-      if (rawClient.responsePatterns && !rawClient.responsePatterns.includes(replyPattern)) {
-        rawClient.responsePatterns.push(replyPattern);
-      }
-      if (rawClient.consumerAssignments && rawClient.consumerAssignments[replyPattern] === undefined) {
-        rawClient.consumerAssignments[replyPattern] = 0;
-      }
-    } catch (e: any) {
-      if (rawClient.responsePatterns && !rawClient.responsePatterns.includes(replyPattern)) {
-        rawClient.responsePatterns.push(replyPattern);
-      }
-      if (rawClient.consumerAssignments && rawClient.consumerAssignments[replyPattern] === undefined) {
-        rawClient.consumerAssignments[replyPattern] = 0;
-      }
+  if (alreadyConnected) {
+    const missingTopics = topics.filter((topic) => {
+      if (!topic) return false;
+      const replyPattern = getReplyPattern(client, topic);
+      return !Array.isArray(rawClient.responsePatterns) || !rawClient.responsePatterns.includes(replyPattern);
+    });
+    if (missingTopics.length > 0) {
+      console.error(
+        `❌ [subscribeToKafkaTopics] Kafka client đã kết nối trước khi đăng ký ${missingTopics.length} reply topic (${missingTopics.join(', ')}). Cần khai báo trước connect() trong AppGatewayModule để tránh 504 Timeout!`,
+      );
     }
+    return;
   }
+
+  // Đăng ký đồng bộ vào responsePatterns TRƯỚC khi await Kafka Admin để chống race condition
+  for (const topic of topics) {
+    if (!topic) continue;
+    client.subscribeToResponseOf(topic);
+  }
+
+  // Đảm bảo topic và reply topic đã tồn tại trên Kafka trước khi Client kết nối
+  await ensureKafkaTopicsExist(topics);
 }
 
 /**
@@ -152,18 +209,15 @@ export async function sendKafkaMessage(
     const timeoutMs = options?.timeoutMs ?? 15000;
     const retries = options?.retries ?? 1;
 
-    // Đảm bảo reply pattern đã nằm trong danh sách theo dõi nội bộ của ClientKafka
-    if (rawClient && Array.isArray(rawClient.responsePatterns)) {
-      if (!rawClient.responsePatterns.includes(replyPattern)) {
-        rawClient.responsePatterns.push(replyPattern);
-      }
-    }
-
-    // Gán partition mặc định 0 nếu chưa có assignment để KafkaJS nhận diện được reply topic
-    if (rawClient && rawClient.consumerAssignments) {
-      if (rawClient.consumerAssignments[replyPattern] === undefined) {
-        rawClient.consumerAssignments[replyPattern] = 0;
-      }
+    // Cảnh báo rõ ràng nếu client đã kết nối nhưng chưa thực sự subscribe topic .reply tương ứng
+    if (
+      rawClient?.client &&
+      Array.isArray(rawClient.responsePatterns) &&
+      !rawClient.responsePatterns.includes(replyPattern)
+    ) {
+      console.error(
+        `❌ [API-Gateway][sendKafkaMessage] Reply topic "${replyPattern}" chưa được subscribe trước khi Kafka client kết nối — yêu cầu tới "${topic}" có nguy cơ 504 Timeout!`,
+      );
     }
 
     if (process.env.DEBUG_KAFKA === 'true') {

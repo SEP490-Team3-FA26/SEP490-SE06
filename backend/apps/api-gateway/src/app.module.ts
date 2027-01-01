@@ -36,7 +36,10 @@ import { EmailNewsletterController } from "./controllers/public/email-newsletter
 import { DispatchOrderController } from "./controllers/warehouse/fulfillment/dispatch-order.controller";
 import { ToteController } from "./controllers/warehouse/fulfillment/tote.controller";
 import { ImageProxyController } from "./controllers/public/image-proxy.controller";
-import { subscribeToKafkaTopics } from "./utils/kafka/kafka.helper";
+import {
+  connectKafkaClient,
+  ensureKafkaTopicsExist,
+} from "./utils/kafka/kafka.helper";
 
 import { FeedbackController } from "./controllers/customer/feedback.controller";
 import { ProductReviewController } from "./controllers/customer/product-review.controller";
@@ -57,9 +60,11 @@ import { IotMqttService } from "./modules/notification/iot-mqtt.service";
 import { RedisModule } from "./modules/redis/redis.module";
 import { MetricsModule } from "./modules/metrics/metrics.module";
 
-import { randomUUID } from "crypto";
-
-const gatewayInstanceId = randomUUID().substring(0, 8);
+// Định danh cố định theo instance (mặc định "primary") để tránh sinh hàng trăm consumer group UUID rác trên Kafka mỗi lần restart/deploy
+const rawGatewayInstanceId = (process.env.GATEWAY_INSTANCE_ID || "primary")
+  .trim()
+  .replace(/[^a-zA-Z0-9_-]/g, "");
+const gatewayInstanceId = rawGatewayInstanceId || "primary";
 
 /**
  * Root Module của API Gateway
@@ -117,7 +122,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
             clientId: "api-gw-supplier-client",
             brokers: (process.env.KAFKA_BROKERS || "localhost:9092").split(","),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: { groupId: `api-gw-supplier-group-${gatewayInstanceId}` },
@@ -132,7 +137,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
             clientId: "api-gw-inventory-client",
             brokers: (process.env.KAFKA_BROKERS || "localhost:9092").split(","),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: { groupId: `api-gw-inventory-group-${gatewayInstanceId}` },
@@ -147,7 +152,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
             clientId: "api-gateway-user-client",
             brokers: (process.env.KAFKA_BROKERS || "localhost:9092").split(","),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: {
@@ -164,7 +169,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
             clientId: "api-gateway",
             brokers: (process.env.KAFKA_BROKERS || "localhost:9092").split(","),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: {
@@ -181,7 +186,7 @@ const gatewayInstanceId = randomUUID().substring(0, 8);
             clientId: "api-gw-order-client",
             brokers: (process.env.KAFKA_BROKERS || "localhost:9092").split(","),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: { groupId: `api-gw-order-group-${gatewayInstanceId}` },
@@ -327,11 +332,11 @@ export class AppGatewayModule implements OnModuleInit {
       "inventory.prescription.get_by_code",
       "inventory.medicine.allergy_check",
       "inventory.prescription.list",
-      "inventory.sales.create",
-      "inventory.sales.list",
-      "inventory.sales.get_by_id",
-      "inventory.sales.return",
-      "inventory.sales.exchange",
+      "inventory.sale.create",
+      "inventory.sale.list",
+      "inventory.sale.get",
+      "inventory.sale.return",
+      "inventory.sale.exchange",
       "inventory.transfer.create",
       "inventory.transfer.create_direct",
       "inventory.transfer.recommend",
@@ -505,7 +510,15 @@ export class AppGatewayModule implements OnModuleInit {
       "auth.resend.verification",
     ];
 
-    const { ensureKafkaTopicsExist, connectKafkaClient } = require("./utils/kafka/kafka.helper");
+    // Đăng ký đồng bộ toàn bộ .reply topic TRƯỚC khi await bất kỳ tác vụ bất đồng bộ nào (chống race condition)
+    for (const t of inventoryTopics)
+      this.inventoryClient.subscribeToResponseOf(t);
+    for (const t of supplierTopics)
+      this.supplierClient.subscribeToResponseOf(t);
+    for (const t of userTopics) this.userClient.subscribeToResponseOf(t);
+    for (const t of orderTopics) this.orderClient.subscribeToResponseOf(t);
+    for (const t of kafkaTopics) this.kafkaClient.subscribeToResponseOf(t);
+
     const allTopics = [
       ...inventoryTopics,
       ...supplierTopics,
@@ -514,14 +527,6 @@ export class AppGatewayModule implements OnModuleInit {
       ...kafkaTopics,
     ];
     await ensureKafkaTopicsExist(allTopics);
-
-    for (const t of inventoryTopics)
-      this.inventoryClient.subscribeToResponseOf(t);
-    for (const t of supplierTopics)
-      this.supplierClient.subscribeToResponseOf(t);
-    for (const t of userTopics) this.userClient.subscribeToResponseOf(t);
-    for (const t of orderTopics) this.orderClient.subscribeToResponseOf(t);
-    for (const t of kafkaTopics) this.kafkaClient.subscribeToResponseOf(t);
 
     await Promise.all([
       connectKafkaClient(this.inventoryClient),
