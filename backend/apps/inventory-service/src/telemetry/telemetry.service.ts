@@ -26,8 +26,10 @@ export class TelemetryService implements OnModuleInit {
   // Bộ nhớ đệm ghi nhận mốc thời gian lưu MongoDB gần nhất của từng trạm
   private readonly lastSavedMap = new Map<string, number>();
 
-  // Ghi nhận trạng thái cảnh báo gần nhất để phát hiện mốc chuyển đổi trạng thái (State Transition)
+  // Ghi nhận trạng thái cảnh báo, cháy và boot gần nhất để không bỏ sót mốc chuyển trạng thái / sự cố cháy / reboot
   private readonly lastAlertMap = new Map<string, boolean>();
+  private readonly lastFireMap = new Map<string, boolean>();
+  private readonly lastBootMap = new Map<string, number>();
 
   constructor(
     @InjectModel(SensorTelemetry.name)
@@ -49,12 +51,13 @@ export class TelemetryService implements OnModuleInit {
   async handleIngestEvent(payload: {
     deviceId: string;
     isBatch: boolean;
+    forcePersist?: boolean;
     record?: any;
     records?: any[];
     stationMeta?: VerifiedStationMeta;
     receivedAt: string;
   }) {
-    const { deviceId, isBatch, record, records, stationMeta } = payload || ({} as any);
+    const { deviceId, isBatch, forcePersist, record, records, stationMeta } = payload || ({} as any);
     if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 40) return;
 
     // Fail-closed: tuyệt đối từ chối gói tin không kèm stationMeta hợp lệ từ Gateway
@@ -68,6 +71,8 @@ export class TelemetryService implements OnModuleInit {
     // Chống rò rỉ bộ nhớ RAM
     if (this.lastSavedMap.size > 500) this.lastSavedMap.clear();
     if (this.lastAlertMap.size > 500) this.lastAlertMap.clear();
+    if (this.lastFireMap.size > 500) this.lastFireMap.clear();
+    if (this.lastBootMap.size > 500) this.lastBootMap.clear();
 
     const items = isBatch ? records || [] : record ? [record] : [];
     if (items.length === 0) return;
@@ -158,14 +163,27 @@ export class TelemetryService implements OnModuleInit {
       } else {
         const lastSaved = this.lastSavedMap.get(deviceId) || 0;
         const lastAlert = this.lastAlertMap.get(deviceId);
+        const lastFire = this.lastFireMap.get(deviceId);
+        const lastBoot = this.lastBootMap.get(deviceId);
+        const currentBoot = Number(record?.boot ?? 0);
+        const isFire = latestDoc.metrics.temperature >= fireThreshold;
         const isAlertTransition = lastAlert !== undefined && lastAlert !== latestDoc.status.alert;
-        const interval = latestDoc.status.alert ? 30 : 60;
-        const shouldPersist = isAlertTransition || latestDoc.timestamp - lastSaved >= interval;
+        const isFireTransition = lastFire !== undefined && lastFire !== isFire;
+        const isBootTransition = lastBoot !== undefined && lastBoot !== currentBoot;
+        const interval = isFire ? 10 : latestDoc.status.alert ? 30 : 60;
+        const shouldPersist =
+          Boolean(forcePersist) ||
+          isAlertTransition ||
+          isFireTransition ||
+          isBootTransition ||
+          latestDoc.timestamp - lastSaved >= interval;
 
         if (shouldPersist) {
           await this.telemetryModel.create(latestDoc);
           this.lastSavedMap.set(deviceId, latestDoc.timestamp);
           this.lastAlertMap.set(deviceId, latestDoc.status.alert);
+          this.lastFireMap.set(deviceId, isFire);
+          this.lastBootMap.set(deviceId, currentBoot);
           this.logger.log(
             `[Storage-${interval}s] Đã lưu mốc quan trắc (${latestDoc.metrics.temperature}°C - ${latestDoc.metrics.humidity}%) từ ${deviceId} vào MongoDB`,
           );

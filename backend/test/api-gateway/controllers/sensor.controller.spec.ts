@@ -672,5 +672,136 @@ describe('SensorController & IotMqttService (Zero-Trust mTLS, Redis Cooldown/Deb
         expect(guards).toEqual(expect.arrayContaining([JwtAuthGuard, RolesGuard]));
       }
     });
+
+    it('TC-SENSOR-KAFKA-01: Chỉ kết nối MQTT ở onApplicationBootstrap (KHÔNG kết nối trong onModuleInit để tránh race condition mất Kafka .reply)', async () => {
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevDisabled = process.env.IOT_MQTT_DISABLED;
+      process.env.NODE_ENV = 'development';
+      delete process.env.IOT_MQTT_DISABLED;
+      const connectSpy = jest
+        .spyOn(mqttService as any, 'connectBroker')
+        .mockResolvedValue(undefined);
+
+      try {
+        await mqttService.onModuleInit();
+        expect(mockIotDeviceService.registerCommandPublisher).toHaveBeenCalledWith(mqttService);
+        expect(connectSpy).not.toHaveBeenCalled();
+
+        await mqttService.onApplicationBootstrap();
+        expect(connectSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        connectSpy.mockRestore();
+        process.env.NODE_ENV = prevNodeEnv;
+        if (prevDisabled !== undefined) {
+          process.env.IOT_MQTT_DISABLED = prevDisabled;
+        }
+      }
+    });
+
+    it('TC-SENSOR-KAFKA-02: Giữ 100% WebSocket 1Hz + Anti-Replay 1Hz nhưng giãn cách emit Kafka (60s bình thường / 30s cảnh báo / phát ngay khi chuyển trạng thái hoặc cháy)', async () => {
+      const baseMs = 1_800_000_000_000;
+      let currentMs = baseMs;
+      const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => currentMs);
+
+      try {
+        // 1. Gói bình thường đầu tiên (t=0) -> Emit Kafka #1
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 201, metrics: { temperature: 24.0, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+
+        // 2. Gói bình thường ở t+1s và t+30s (<60s) -> WebSocket & Redis seq vẫn chạy đủ, KHÔNG emit thừa vào Kafka
+        currentMs = baseMs + 1_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 202, metrics: { temperature: 24.1, humidity: 55.0 } })),
+        );
+        currentMs = baseMs + 30_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 203, metrics: { temperature: 24.2, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(1);
+        expect(redisStore.get('iot:seq:ESP32S3_A1B2C3')).toBe('1:203');
+        expect(mockWsGateway.server.to).toHaveBeenCalledWith('branch-BR-001');
+
+        // 3. Gói bình thường ở t+60s -> Emit Kafka #2
+        currentMs = baseMs + 60_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 204, metrics: { temperature: 24.3, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(2);
+
+        // 4. Chuyển sang vi phạm GSP ở t+61s -> Emit Kafka #3 NGAY LẬP TỨC (state transition)
+        currentMs = baseMs + 61_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 205, metrics: { temperature: 32.0, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(3);
+
+        // 5. Tiếp tục vi phạm GSP ở t+70s (<30s) -> không emit thừa
+        currentMs = baseMs + 70_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 206, metrics: { temperature: 32.1, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(3);
+
+        // 6. Tiếp tục vi phạm GSP ở t+91s (>=30s) -> Emit Kafka #4
+        currentMs = baseMs + 91_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 207, metrics: { temperature: 32.2, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(4);
+
+        // 7. Bùng cháy ở t+92s (>=50°C) -> Emit Kafka #5 NGAY LẬP TỨC kèm forcePersist=true
+        currentMs = baseMs + 92_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 208, metrics: { temperature: 55.0, humidity: 40.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(5);
+        expect(JSON.parse(mockInventoryClient.emit.mock.calls[4][1]).forcePersist).toBe(true);
+
+        // 8. Cháy kéo dài ở t+95s (<10s) -> không spam 1Hz Kafka; ở t+102s (>=10s) -> Emit Kafka #6
+        currentMs = baseMs + 95_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 209, metrics: { temperature: 56.0, humidity: 39.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(5);
+
+        currentMs = baseMs + 102_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 1, seq: 210, metrics: { temperature: 56.5, humidity: 38.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(6);
+
+        // 9. Reboot đổi boot=2 ở t+105s -> Emit Kafka #7 ngay kèm forcePersist=true
+        currentMs = baseMs + 105_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 2, seq: 1, metrics: { temperature: 25.0, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(7);
+        expect(JSON.parse(mockInventoryClient.emit.mock.calls[6][1]).forcePersist).toBe(true);
+
+        // 10. onDeviceLifecycleReset() phải xóa mốc throttle để gói kế tiếp emit ngay
+        mqttService.onDeviceLifecycleReset('ESP32S3_A1B2C3');
+        currentMs = baseMs + 106_000;
+        await mqttService.handleMqttMessage(
+          'abcpharmacy/devices/ESP32S3_A1B2C3/telemetry',
+          Buffer.from(JSON.stringify({ boot: 2, seq: 2, metrics: { temperature: 25.1, humidity: 55.0 } })),
+        );
+        expect(mockInventoryClient.emit).toHaveBeenCalledTimes(8);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
   });
 });
