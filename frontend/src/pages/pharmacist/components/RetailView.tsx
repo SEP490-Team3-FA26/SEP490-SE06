@@ -3135,7 +3135,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 : "border-slate-200 text-slate-700 hover:bg-slate-50"
                 }`}
             >
-              <QrCode size={16} /> VNPay/QR
+              <QrCode size={16} /> PayOS QR
             </button>
           </div>
         </div>

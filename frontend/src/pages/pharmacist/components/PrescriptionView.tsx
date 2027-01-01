@@ -2016,7 +2016,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
               <Printer size={18} />
               {!isShiftActive ? "CHƯA CHECK-IN CA LÀM VIỆC" : "Hoàn tất & In đơn (F10)"}
             </div>
-            <div className="text-[10px] opacity-80 font-medium">Tự động xuất kho theo FIFO</div>
+            <div className="text-[10px] opacity-80 font-medium">Tự động xuất kho theo FEFO</div>
           </button>
           <button
             onClick={() => { setPrescriptionItems([]); setPatientName(""); setDoctorName(""); setPrescriptionCode(""); }}
