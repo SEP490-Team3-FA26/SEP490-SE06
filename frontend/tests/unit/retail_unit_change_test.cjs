@@ -144,6 +144,8 @@ runTest('TC-UNIT-ABN-02: Xác minh RetailView, PrescriptionView, WholesaleView, 
   assert.ok(rv.includes('unopenedBoxes} {packageUnitName} nguyên'), 'Badge kho RetailView phải dùng packageUnitName');
   assert.ok(rv.includes('applyUnitChangeToCartItem(it, unitName)'), 'handleUnitChange phải gọi applyUnitChangeToCartItem');
   assert.ok(rv.includes('autoLoadOverview: false'), 'RetailView phải tắt autoLoadOverview để tránh 403 RFM');
+  assert.ok(!rv.includes('VNPay/QR'), 'RetailView không được còn nhãn cũ VNPay/QR');
+  assert.ok(rv.includes('PayOS QR'), 'RetailView phải hiển thị nhãn thống nhất PayOS QR');
   assert.ok(rv.includes('!isShiftActive || cart.length === 0'), 'Nút thanh toán RetailView phải khóa khi chưa check-in ca');
   assert.ok(rv.includes('if (!isShiftActive)'), 'handleCheckout RetailView phải chặn khi chưa check-in ca');
 
