@@ -53,9 +53,19 @@ export class EmailNewsletterController {
       };
     }
 
+    let decodedEmail: string;
+    try {
+      decodedEmail = decodeURIComponent(email);
+    } catch {
+      return {
+        success: false,
+        message: 'Link hủy đăng ký không hợp lệ. Vui lòng thử lại.',
+      };
+    }
+
     return await sendKafkaMessage(this.userClient, 'email.newsletter.unsubscribe', {
       token,
-      email: decodeURIComponent(email),
+      email: decodedEmail,
     });
   }
 

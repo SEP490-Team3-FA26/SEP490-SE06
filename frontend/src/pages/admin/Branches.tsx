@@ -328,6 +328,10 @@ export function Branches() {
 }
 
 function BranchDetailModal({ branch, onClose, onDelete, onViewEmployees }: { branch: Branch, onClose: () => void, onDelete: (id: string) => void, onViewEmployees: (branchCode: string) => void }) {
+   // Khởi tạo điều hướng cục bộ trong modal để tránh thiếu scope khi bấm xử lý cảnh báo
+   const navigate = useNavigate();
+   const location = useLocation();
+   const basePath = location.pathname.startsWith("/director") ? "/director" : "/admin";
    return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose} />
@@ -509,7 +513,19 @@ function BranchDetailModal({ branch, onClose, onDelete, onViewEmployees }: { bra
                                           <span className="flex items-center gap-1 text-slate-400 italic bg-white"><Bell size={12} /> Báo cáo lúc: {alert.time}</span>
                                        </div>
                                     </div>
-                                    <button className="text-slate-400 hover:text-[#0057cd] p-1.5 transition-colors">
+                                    <button
+                                       type="button"
+                                       onClick={() => {
+                                          // Điều hướng tới trang xử lý tương ứng theo loại cảnh báo (sắp hết / cận hạn)
+                                          if (alert.type === 'low_stock') {
+                                             navigate(`${basePath}/inventory`);
+                                          } else {
+                                             navigate(basePath === '/director' ? '/director/lot-tracking' : '/admin/inventory/dispose');
+                                          }
+                                       }}
+                                       title={alert.type === 'low_stock' ? 'Mở tồn kho để kiểm tra mặt hàng sắp hết' : 'Mở trang theo dõi / hủy lô cận hạn'}
+                                       className="text-slate-400 hover:text-[#0057cd] hover:bg-blue-50 rounded-lg p-1.5 transition-colors cursor-pointer"
+                                    >
                                        <ChevronRight size={18} />
                                     </button>
                                  </div>

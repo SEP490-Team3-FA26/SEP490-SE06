@@ -38,8 +38,21 @@ export interface EmailCampaignData {
     totalRecipients: number;
     sentCount: number;
     failedCount: number;
+    skippedCount?: number;
   };
   createdAt?: string;
+}
+
+export interface EmailCampaignPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface PaginatedEmailCampaignsResponse {
+  data: EmailCampaignData[];
+  pagination: EmailCampaignPagination;
 }
 
 export interface CampaignStatsData {
@@ -51,12 +64,51 @@ export interface CampaignStatsData {
     totalRecipients: number;
     sentCount: number;
     failedCount: number;
+    skippedCount?: number;
   };
   realtimeStats: {
     sentCount: number;
     failedCount: number;
     pendingCount: number;
+    skippedCount?: number;
   };
+}
+
+/**
+ * Lọc chỉ giữ các trường được phép gửi lên DTO API Gateway (chặn lỗi forbidNonWhitelisted 400).
+ */
+function sanitizeCampaignPayload(data: Partial<EmailCampaignData>): Record<string, any> {
+  const allowedKeys: Array<keyof EmailCampaignData> = [
+    'title',
+    'subject',
+    'preheader',
+    'bannerUrl',
+    'greetingText',
+    'mainContentHtml',
+    'promotionId',
+    'voucherCode',
+    'discountSummary',
+    'promotionStartDate',
+    'promotionEndDate',
+    'featuredProducts',
+    'ctaButtonText',
+    'ctaButtonUrl',
+    'termsAndConditions',
+    'targetAudience',
+    'sendMode',
+    'scheduledAt',
+    'status',
+  ];
+
+  const clean: Record<string, any> = {};
+  for (const key of allowedKeys) {
+    const val = data[key];
+    if (val === undefined) continue;
+    // Chỉ cho phép gửi status DRAFT hoặc SCHEDULED từ giao diện tạo/sửa
+    if (key === 'status' && val !== 'DRAFT' && val !== 'SCHEDULED') continue;
+    clean[key] = val;
+  }
+  return clean;
 }
 
 export interface AsyncAcceptedResponse {
@@ -70,11 +122,46 @@ export interface AsyncAcceptedResponse {
 // ===================================================================
 export const emailCampaignService = {
   /**
-   * Lấy danh sách chiến dịch email (có thể lọc theo status)
+   * Lấy danh sách chiến dịch email có phân trang (mặc định limit 20, tối đa 100)
    */
-  async getCampaigns(params?: { status?: string }): Promise<EmailCampaignData[]> {
-    const response = await api.get('/api/marketing/campaigns/email', { params });
-    return Array.isArray(response.data) ? response.data : response.data?.data || [];
+  async getCampaigns(params?: {
+    status?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<PaginatedEmailCampaignsResponse> {
+    const cleanParams: Record<string, any> = {
+      page: params?.page ?? 1,
+      limit: Math.min(Math.max(params?.limit ?? 20, 1), 100),
+    };
+    if (params?.status && params.status !== 'ALL') {
+      cleanParams.status = params.status;
+    }
+
+    const response = await api.get('/api/marketing/campaigns/email', { params: cleanParams });
+    const raw = response.data;
+
+    if (Array.isArray(raw)) {
+      return {
+        data: raw,
+        pagination: {
+          page: cleanParams.page,
+          limit: cleanParams.limit,
+          total: raw.length,
+          totalPages: raw.length > 0 ? 1 : 0,
+        },
+      };
+    }
+
+    const list = Array.isArray(raw?.data) ? raw.data : [];
+    return {
+      data: list,
+      pagination: raw?.pagination || {
+        page: cleanParams.page,
+        limit: cleanParams.limit,
+        total: list.length,
+        totalPages: list.length > 0 ? 1 : 0,
+      },
+    };
   },
 
   /**
@@ -90,7 +177,7 @@ export const emailCampaignService = {
    * Trả về chiến dịch đã lưu vào DB (không phải 202 Accepted — lưu đồng bộ)
    */
   async createCampaign(data: Omit<EmailCampaignData, '_id' | 'status' | 'stats' | 'createdAt'>): Promise<EmailCampaignData> {
-    const response = await api.post('/api/marketing/campaigns/email', data);
+    const response = await api.post('/api/marketing/campaigns/email', sanitizeCampaignPayload(data));
     return response.data;
   },
 
@@ -98,7 +185,7 @@ export const emailCampaignService = {
    * Cập nhật thông tin chiến dịch email
    */
   async updateCampaign(id: string, data: Partial<EmailCampaignData>): Promise<EmailCampaignData> {
-    const response = await api.put(`/api/marketing/campaigns/email/${id}`, data);
+    const response = await api.put(`/api/marketing/campaigns/email/${id}`, sanitizeCampaignPayload(data));
     return response.data;
   },
 

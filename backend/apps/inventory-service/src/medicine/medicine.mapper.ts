@@ -147,6 +147,35 @@ export class MedicineMapper {
   /**
    * Tính toán tổng tồn kho thực tế và hạn dùng gần nhất dựa trên ngữ cảnh chi nhánh vật lý
    */
+  /**
+   * Tính số dư tồn kho an toàn cho riêng một chi nhánh bán lẻ theo thứ tự ưu tiên:
+   * branch_stock_balances -> branch_inventories (ACTIVE > 0) -> medicinebatches của CHÍNH chi nhánh (ACTIVE > 0).
+   * Tuyệt đối không fallback sang tồn tổng toàn chuỗi (med.stock).
+   */
+  public static resolveBranchBalanceStock(
+    hasBalance: boolean,
+    balanceStockVal: number | undefined,
+    branchInvsForMed: any[],
+    branchBatchesForMed: any[],
+  ): number {
+    if (hasBalance && balanceStockVal !== undefined) {
+      return balanceStockVal;
+    }
+    const activeBranchInvs = (branchInvsForMed || []).filter(
+      (b) => Number(b?.stock || 0) > 0 && (!b?.status || String(b.status).toUpperCase() === 'ACTIVE'),
+    );
+    if (activeBranchInvs.length > 0) {
+      return activeBranchInvs.reduce((sum, b) => sum + Number(b.stock || 0), 0);
+    }
+    const activeBranchBatches = (branchBatchesForMed || []).filter(
+      (b) => String(b?.status || '').toUpperCase() === 'ACTIVE' && Number(b?.stock || 0) > 0,
+    );
+    if (activeBranchBatches.length > 0) {
+      return activeBranchBatches.reduce((sum, b) => sum + Number(b.stock || 0), 0);
+    }
+    return 0;
+  }
+
   public static computeStockAndExpiry(
     med: any,
     activeBatches: any[],
