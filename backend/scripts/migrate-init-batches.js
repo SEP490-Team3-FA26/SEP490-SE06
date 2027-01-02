@@ -240,11 +240,18 @@ async function migrateInitBatches({ uri, dbName, dryRun = true }) {
 
 if (require.main === module) {
   const apply = process.argv.includes('--apply');
-  const uri = process.env.INVENTORY_MONGO_URI || process.env.MONGODB_URI || process.env.MONGO_URI;
+  // Ưu tiên MONGODB_INVENTORY_URI (khớp tên biến chuẩn trong .env / Docker) để tránh trỏ nhầm Atlas WDP201
+  const uri =
+    process.env.MONGODB_INVENTORY_URI ||
+    process.env.INVENTORY_MONGO_URI ||
+    process.env.MONGODB_URI ||
+    process.env.MONGO_URI;
   if (!uri) {
-    console.error('❌ Thiếu biến môi trường INVENTORY_MONGO_URI / MONGODB_URI.');
+    console.error('❌ Thiếu biến môi trường MONGODB_INVENTORY_URI / INVENTORY_MONGO_URI / MONGODB_URI.');
     process.exit(1);
   }
+  const maskedUri = uri.replace(/\/\/[^@]+@/, '//***:***@');
+  console.log(`🔌 Kết nối MongoDB đích: ${maskedUri}`);
   migrateInitBatches({ uri, dryRun: !apply }).catch((err) => {
     console.error('❌ Lỗi khi migrate mã lô:', err);
     process.exit(1);
