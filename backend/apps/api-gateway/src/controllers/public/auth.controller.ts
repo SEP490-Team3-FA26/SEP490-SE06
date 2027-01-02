@@ -35,6 +35,16 @@ import { VerifyEmailDto, ResendVerificationDto } from '../../dto/public/verify-e
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { JwtService } from '@nestjs/jwt';
 
+// Guard tùy chỉnh cho Google OAuth callback: bắt lỗi token/code sai từ Passport để tránh trả HTTP 500
+export class GoogleOAuthGuard extends AuthGuard('google') {
+  handleRequest<TUser = any>(err: any, user: any): TUser {
+    if (err || !user) {
+      return null as unknown as TUser;
+    }
+    return user;
+  }
+}
+
 @ApiTags('🔐 Authentication')
 @Controller('api/auth')
 export class AuthController implements OnModuleInit {
@@ -64,6 +74,7 @@ export class AuthController implements OnModuleInit {
       'auth.forgot.password',
       'auth.reset.password',
       'auth.change.password',
+      'auth.change.password.otp',
       'auth.2fa.generate',
       'auth.2fa.enable',
       'auth.2fa.disable',
@@ -129,30 +140,46 @@ export class AuthController implements OnModuleInit {
   }
 
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(GoogleOAuthGuard)
   @ApiOperation({ summary: 'Google Callback' })
   async googleAuthRedirect(@Req() req, @Res() res) {
-    // Lúc này req.user đã chứa thông tin profile từ GoogleStrategy
-    // Gửi event 'auth.google.login' qua Kafka để Auth Microservice xử lý cấp JWT
-    const result: any = await lastValueFrom(
-      this.kafkaClient.send('auth.google.login', req.user)
-    );
+    const isProd = process.env.NODE_ENV === 'production';
+    const defaultFrontendUrl = process.env.FRONTEND_URL || (isProd ? '' : 'http://localhost:3001');
 
-    const role = result.user?.role;
-    let targetUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    // Nguyên tắc Fail-Closed: chặn fallback về localhost khi chạy production mà thiếu FRONTEND_URL
+    if (!defaultFrontendUrl) {
+      throw new HttpException('Hệ thống chưa cấu hình FRONTEND_URL cho OAuth callback.', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    // Nếu Google OAuth thất bại (code sai/hết hạn), redirect về /login kèm thông báo thay vì trả HTTP 500
+    if (!req?.user) {
+      return res.redirect(`${defaultFrontendUrl}/login?error=${encodeURIComponent('Đăng nhập Google thất bại hoặc mã xác thực không hợp lệ.')}`);
+    }
+
+    let result: any;
+    try {
+      // Dùng sendKafkaMessage để có timeout và chuẩn hóa lỗi thay cho lastValueFrom trực tiếp
+      result = await sendKafkaMessage(this.kafkaClient, 'auth.google.login', req.user);
+    } catch (err: any) {
+      const msg = err?.message || 'Không thể hoàn tất đăng nhập Google lúc này.';
+      return res.redirect(`${defaultFrontendUrl}/login?error=${encodeURIComponent(msg)}`);
+    }
+
+    const role = result?.user?.role;
+    let targetUrl = defaultFrontendUrl;
 
     if (role === 'pharmacist' || role === 'admin' || role === 'director' || role === 'head_branch' || role === 'warehouse') {
-      targetUrl = process.env.FRONTEND_STAFF_URL || 'http://localhost:3001'; // Thay đổi port/domain cho staff
+      targetUrl = process.env.FRONTEND_STAFF_URL || defaultFrontendUrl;
     } else {
-      targetUrl = process.env.FRONTEND_CUSTOMER_URL || process.env.FRONTEND_URL || 'http://localhost:3000'; // Dành cho customer
+      targetUrl = process.env.FRONTEND_CUSTOMER_URL || defaultFrontendUrl;
     }
 
-    if (result.error) {
-      return res.redirect(`${targetUrl}/login?error=${encodeURIComponent(result.message)}`);
+    if (!result || result.error || !result.access_token) {
+      return res.redirect(`${targetUrl}/login?error=${encodeURIComponent(result?.message || 'Đăng nhập Google thất bại.')}`);
     }
 
-    // Redirect về Frontend kèm JWT Token
-    return res.redirect(`${targetUrl}/login?token=${result.access_token}`);
+    // Trả JWT qua URL fragment (#token=...) thay vì query string để không lộ token trên access log / Referer
+    return res.redirect(`${targetUrl}/login#token=${encodeURIComponent(result.access_token)}`);
   }
 
   // ============================================================
@@ -227,6 +254,44 @@ export class AuthController implements OnModuleInit {
   }
 
   // ============================================================
+  // POST /api/auth/change-password/request-otp — Gửi OTP xác thực đổi mật khẩu (2FA)
+  // ============================================================
+  @Post('change-password/request-otp')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Gửi mã OTP 2FA về email để xác nhận đổi mật khẩu' })
+  @ApiResponse({ status: 200, description: 'Đã gửi mã OTP về email' })
+  async requestChangePasswordOtp(@Request() req) {
+    const userId = req.user.sub;
+
+    // Chống spam gửi email / đốt quota (cooldown 60 giây + tối đa 5 lần / 15 phút mỗi tài khoản)
+    const cooldownKey = `otp:cooldown:chgpw:${userId}`;
+    const countKey = `otp:count:chgpw:${userId}`;
+    const hasCooldown = await this.cacheManager.get(cooldownKey);
+    if (hasCooldown) {
+      throw new HttpException(
+        'Vui lòng chờ 60 giây trước khi yêu cầu gửi lại mã OTP đổi mật khẩu.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const currentCount = Number((await this.cacheManager.get(countKey)) || 0);
+    if (currentCount >= 5) {
+      throw new HttpException(
+        'Bạn đã yêu cầu gửi OTP quá số lần cho phép. Vui lòng thử lại sau 15 phút.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const result: any = await sendKafkaMessage(this.kafkaClient, 'auth.change.password.otp', userId);
+    if (result && !result.error) {
+      await this.cacheManager.set(cooldownKey, 1, 60_000);
+      await this.cacheManager.set(countKey, currentCount + 1, 15 * 60_000);
+    }
+    return result;
+  }
+
+  // ============================================================
   // POST /api/auth/change-password — Đổi mật khẩu
   // ============================================================
   @Post('change-password')
@@ -235,20 +300,27 @@ export class AuthController implements OnModuleInit {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Đổi mật khẩu tài khoản' })
   @ApiResponse({ status: 200, description: 'Đổi mật khẩu thành công' })
-  @ApiResponse({ status: 401, description: 'Mật khẩu cũ không chính xác hoặc chưa đăng nhập' })
+  @ApiResponse({ status: 401, description: 'Mật khẩu cũ hoặc mã OTP 2FA không chính xác' })
   async changePassword(@Request() req, @Body() dto: ChangePasswordDto) {
     const { sub: userId, email } = req.user;
     
-    // Gửi qua Kafka -> Auth Microservice
+    // Gửi qua Kafka -> Auth Microservice (kèm mã OTP 2FA nếu tài khoản đã bật 2FA)
     const result: any = await sendKafkaMessage(
       this.kafkaClient, 
       'auth.change.password', 
-      JSON.stringify({ userId, oldPassword: dto.oldPassword, newPassword: dto.newPassword })
+      JSON.stringify({
+        userId,
+        oldPassword: dto.oldPassword,
+        newPassword: dto.newPassword,
+        twoFactorCode: dto.twoFactorCode,
+      })
     );
 
-    // Xóa session cache của user trong Redis để đảm bảo an toàn sau khi đổi mật khẩu
-    await this.cacheManager.del(`auth:session:${email}`);
-    await this.cacheManager.del(`auth:profile:${userId}`);
+    // Chỉ xóa session & profile cache khi đổi mật khẩu thành công (tránh cache churn DoS khi nhập sai)
+    if (result && !result.error) {
+      await this.cacheManager.del(`auth:session:${email}`);
+      await this.cacheManager.del(`auth:profile:${userId}`);
+    }
 
     return result;
   }

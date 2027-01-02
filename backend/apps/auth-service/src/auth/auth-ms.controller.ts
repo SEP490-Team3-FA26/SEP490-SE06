@@ -113,14 +113,36 @@ export class AuthMsController {
   }
 
   /**
+   * Topic: auth.change.password.otp
+   * Gửi mã OTP xác thực 2FA trước khi đổi mật khẩu
+   */
+  @MessagePattern('auth.change.password.otp')
+  async handleRequestChangePasswordOtp(@Payload() userId: string) {
+    try {
+      const normalizedId = typeof userId === 'string' ? userId.replace(/^"|"$/g, '') : userId;
+      console.log(`📨 [Auth MS] Yêu cầu gửi OTP đổi mật khẩu cho user: ${normalizedId}`);
+      return await this.authService.requestChangePasswordOtp(normalizedId);
+    } catch (error) {
+      console.error(`❌ [Auth MS] Lỗi gửi OTP đổi mật khẩu:`, error.message);
+      return { error: true, message: error.message, statusCode: error.status || 400 };
+    }
+  }
+
+  /**
    * Topic: auth.change.password
    */
   @MessagePattern('auth.change.password')
   async handleChangePassword(@Payload() data: string) {
     try {
-      const { userId, oldPassword, newPassword } = typeof data === 'string' ? JSON.parse(data) : data;
+      const { userId, oldPassword, newPassword, twoFactorCode } =
+        typeof data === 'string' ? JSON.parse(data) : data;
       console.log(`📨 [Auth MS] Yêu cầu đổi mật khẩu cho user: ${userId}`);
-      return await this.authService.changePassword(userId, oldPassword, newPassword);
+      return await this.authService.changePassword(
+        userId,
+        oldPassword,
+        newPassword,
+        twoFactorCode,
+      );
     } catch (error) {
       console.error(`❌ [Auth MS] Lỗi đổi mật khẩu:`, error.message);
       return { error: true, message: error.message, statusCode: error.status || 400 };
@@ -424,6 +446,20 @@ export class AuthMsController {
       );
     } catch (error: any) {
       console.error(`[Auth MS] Lỗi xử lý đồng bộ và gửi email chào mừng nhân viên:`, error.message);
+    }
+  }
+
+  /**
+   * Sự kiện đồng bộ 3 trường hồ sơ cơ bản (fullName, phone, address) từ User Service sang Auth DB
+   */
+  @EventPattern('auth.user.profile_updated')
+  async handleUserProfileUpdated(@Payload() data: any) {
+    try {
+      const payload = typeof data === 'string' ? JSON.parse(data) : data;
+      console.log(`[Auth MS] Đồng bộ profile người dùng: ${payload?.userId || payload?.email}`);
+      await this.authService.syncUserProfile(payload);
+    } catch (error: any) {
+      console.error(`[Auth MS] Lỗi đồng bộ profile người dùng:`, error.message);
     }
   }
 

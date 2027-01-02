@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, MaxLength, IsOptional } from 'class-validator';
+import { IsEmail, IsString, MinLength, MaxLength, IsOptional, Matches } from 'class-validator';
+import { STRONG_PASSWORD_MESSAGE, STRONG_PASSWORD_REGEX } from '../password-policy';
 import { UserRole } from '../user.schema';
 
 export class RegisterDto {
@@ -12,10 +13,14 @@ export class RegisterDto {
   @IsEmail({}, { message: 'Email không hợp lệ' })
   email: string;
 
-  @ApiProperty({ example: '123456', description: 'Mật khẩu (tối thiểu 6 ký tự)' })
+  @ApiProperty({
+    example: 'StrongPass@123',
+    description: 'Mật khẩu (tối thiểu 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt)',
+  })
   @IsString()
-  @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
-  @MaxLength(100)
+  @MinLength(8, { message: STRONG_PASSWORD_MESSAGE })
+  @MaxLength(100, { message: 'Mật khẩu không được vượt quá 100 ký tự' })
+  @Matches(STRONG_PASSWORD_REGEX, { message: STRONG_PASSWORD_MESSAGE })
   password: string;
 
   @ApiProperty({ example: '0901234567', required: false })
