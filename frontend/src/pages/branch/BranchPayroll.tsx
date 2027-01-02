@@ -126,7 +126,7 @@ export default function BranchPayroll() {
     if (!payroll) return;
     const confirmed = await appDialog.confirm({
       title: `Phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear}`,
-      message: `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh? Quản lý chi nhánh chịu mọi trách nhiệm và rủi ro về bảng lương này.`,
+      message: `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh? Thao tác này do Ban Giám đốc / Admin chịu trách nhiệm (SoD).`,
       tone: "warning",
       confirmText: "Phê duyệt bảng lương",
       cancelText: "Hủy",
@@ -139,7 +139,7 @@ export default function BranchPayroll() {
     try {
       const res = await payrollService.approvePayroll(payroll._id);
       setPayroll(res);
-      setSuccess("Quản lý chi nhánh đã phê duyệt bảng lương thành công!");
+      setSuccess("Đã phê duyệt bảng lương thành công!");
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || "Lỗi khi phê duyệt bảng lương.");
     } finally {
@@ -203,7 +203,7 @@ export default function BranchPayroll() {
       case "APPROVED":
         return (
           <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Quản Lý Đã Phê Duyệt
+            Ban Giám Đốc / Admin Đã Duyệt
           </span>
         );
       case "PAID":

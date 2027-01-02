@@ -7,6 +7,8 @@ export function Suppliers() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pageErrorMsg, setPageErrorMsg] = useState<string | null>(null);
   
   // Form State
   const [formData, setFormData] = useState({ 
@@ -25,6 +27,7 @@ export function Suppliers() {
   }, []);
 
   const toggleStatus = async (id: string, currentStatus: string) => {
+    setPageErrorMsg(null);
     try {
       const newStatus = currentStatus === "ACTIVE" ? "INACTIVE" : "ACTIVE";
       await supplierService.updateSupplier(id, { status: newStatus });
@@ -34,20 +37,26 @@ export function Suppliers() {
         }
         return s;
       }));
-    } catch (error) {
+    } catch (error: any) {
+      const msg = error?.response?.data?.message || error?.message || "Không thể cập nhật trạng thái nhà cung cấp.";
+      setPageErrorMsg(Array.isArray(msg) ? msg.join(", ") : msg);
       console.error('Failed to toggle status', error);
     }
   };
 
   const isExpired = (dateString: string) => {
     if (!dateString) return false;
+    // Đồng bộ mốc so sánh theo đầu ngày UTC giống Backend để không báo hết hạn sớm đối với ngày hôm nay
     const expiry = new Date(dateString);
+    if (Number.isNaN(expiry.getTime())) return false;
     const today = new Date();
-    return expiry < today;
+    const startOfTodayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    return expiry.getTime() < startOfTodayUtc;
   };
 
   const handleOpenAdd = () => {
     setFormData({ _id: "", name: "", contact_info: "", business_registration_number: "", gdp_certificate_number: "", gdp_expiry_date: "" });
+    setErrorMsg(null);
     setIsEditing(false);
     setIsModalOpen(true);
   };
@@ -61,6 +70,7 @@ export function Suppliers() {
       gdp_certificate_number: supplier.gdp_certificate_number || "",
       gdp_expiry_date: supplier.gdp_expiry_date ? new Date(supplier.gdp_expiry_date).toISOString().split('T')[0] : "" 
     });
+    setErrorMsg(null);
     setIsEditing(true);
     setIsModalOpen(true);
   };
@@ -68,6 +78,7 @@ export function Suppliers() {
   const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name || !formData.gdp_certificate_number || !formData.gdp_expiry_date) return;
+    setErrorMsg(null);
     
     try {
       const payload = {
@@ -86,7 +97,9 @@ export function Suppliers() {
         setSuppliers([...suppliers, newSupplier]);
       }
       setIsModalOpen(false);
-    } catch (err) {
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || "Lưu hồ sơ nhà cung cấp thất bại.";
+      setErrorMsg(Array.isArray(msg) ? msg.join(", ") : msg);
       console.error('Failed to save supplier', err);
     }
   };
@@ -108,6 +121,18 @@ export function Suppliers() {
           <span>Thêm nhà cung cấp</span>
         </button>
       </div>
+
+      {pageErrorMsg && (
+        <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={18} className="text-rose-600 shrink-0" />
+            <span>{pageErrorMsg}</span>
+          </div>
+          <button onClick={() => setPageErrorMsg(null)} className="text-rose-500 hover:text-rose-700 p-1">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col" style={{ height: 'calc(100vh - 160px)' }}>
         <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50/50">
@@ -227,6 +252,12 @@ export function Suppliers() {
              </div>
 
              <form onSubmit={handleSaveSupplier} className="p-6 space-y-5">
+                {errorMsg && (
+                  <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2">
+                    <AlertTriangle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
                 <div className="space-y-1.5">
                    <label className="text-sm font-bold text-slate-700">Tên Doanh Nghiệp (Nhà Cung Cấp) *</label>
                    <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0057cd] transition-all" placeholder="Ví dụ: Công ty Dược phẩm X" />
@@ -260,7 +291,7 @@ export function Suppliers() {
                             </h4>
                             <p className={`text-xs mt-1 leading-relaxed ${isFormExpired ? 'text-rose-700' : 'text-sky-700'}`}>
                                {isFormExpired 
-                                 ? 'Lưu ý: Nếu bạn thêm nhà cung cấp này, hệ thống Lên Đơn Nhập Hàng (Purchase Order) sẽ tự động CHẶN không cho phép nhập thuốc từ doanh nghiệp này.' 
+                                 ? 'Lưu ý: Hệ thống sẽ CHẶN lưu hồ sơ nhà cung cấp ở trạng thái Đang hoạt động (ACTIVE) khi chứng nhận GDP đã hết hạn. Vui lòng cập nhật ngày hết hạn hợp lệ hoặc tạm khóa nhà cung cấp trước khi gia hạn.' 
                                  : 'Giấy phép GDP còn thời hạn sử dụng. Doanh nghiệp này sẽ được cấp quyền nhập hàng trên hệ thống.'}
                             </p>
                          </div>

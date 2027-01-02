@@ -9,6 +9,7 @@ import { JwtAuthGuard } from '../../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../core/guards/roles.guard';
 import { Roles } from '../../../core/decorators/roles.decorator';
 import { AuditLogAction } from '../../../core/decorators/audit-log.decorator';
+import { UpdatePurchaseRequisitionStatusDto } from '../../../dto/warehouse/purchase-requisition.dto';
 
 @ApiTags('📝 Purchase Requisitions (PR)')
 @ApiBearerAuth()
@@ -182,10 +183,16 @@ export class PurchaseRequisitionController implements OnModuleInit {
 
   @Patch(':id/status')
   @Roles('admin', 'director', 'head_branch', 'warehouse')
-  async updatePurchaseRequisitionStatus(@Param('id') id: string, @Body() data: { status: string, rejectionReason?: string, approvedBy?: string }, @Req() req: any) {
+  async updatePurchaseRequisitionStatus(@Param('id') id: string, @Body() data: UpdatePurchaseRequisitionStatusDto, @Req() req: any) {
     assertValidObjectId(id, 'Mã PR');
     const approvedBy = req.user?.sub || req.user?.id;
-    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update_status', { id, status: data.status, approvedBy });
+    // Truyền đầy đủ lý do từ chối qua Kafka để microservice lưu vào DB
+    const result = await sendKafkaMessage(this.inventoryClient, 'inventory.pr.update_status', {
+      id,
+      status: data.status,
+      rejectionReason: data.rejectionReason,
+      approvedBy,
+    });
 
     // Broadcast real-time event to all connected frontend clients
     if (this.websocketGateway.server) {
@@ -201,7 +208,7 @@ export class PurchaseRequisitionController implements OnModuleInit {
           branchId: prData.branchId,
           branchName: prData.branchName || 'Chi nhánh',
           message: `Yêu cầu nhập hàng ${prData.prCode || 'PR-???'} đã được phê duyệt`,
-          approvedBy: data.approvedBy || 'Admin',
+          approvedBy: approvedBy || 'Admin',
           timestamp: new Date().toISOString(),
         };
         

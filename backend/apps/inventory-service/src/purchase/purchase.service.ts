@@ -722,16 +722,64 @@ export class PurchaseService {
   }
 
   /**
-   * Cập nhật trạng thái PR (ví dụ: OUT_OF_STOCK, REJECTED)
+   * Cập nhật trạng thái PR (ví dụ: OUT_OF_STOCK, REJECTED) kèm lý do từ chối và mã lỗi chuẩn
    */
-  async updatePurchaseRequisitionStatus(id: string, status: string) {
+  async updatePurchaseRequisitionStatus(
+    id: string,
+    status: string,
+    rejectionReason?: string,
+    approvedBy?: string,
+  ) {
+    // Danh sách trạng thái hợp lệ đồng bộ với PurchaseRequisition schema
+    const validStatuses = new Set([
+      "DRAFT",
+      "SUBMITTED",
+      "WAREHOUSE_SUBMITTED",
+      "CONSOLIDATED",
+      "URGENT_PENDING",
+      "APPROVED",
+      "DISPATCH_PENDING",
+      "SHIPPING",
+      "COMPLETED",
+      "OUT_OF_STOCK",
+      "REJECTED",
+      "CANCELLED",
+    ]);
+
+    if (!validStatuses.has(status)) {
+      throw new RpcException({
+        statusCode: 400,
+        message: `Trạng thái PR không hợp lệ: ${status}`,
+      });
+    }
+
     const pr = await this.prModel.findById(id).exec();
     if (!pr)
       throw new RpcException({
+        statusCode: 404,
         message: `Không tìm thấy phiếu yêu cầu PR: ${id}`,
       });
 
     pr.status = status;
+    // Chỉ lưu rejectionReason khi trạng thái là REJECTED và chuỗi không rỗng
+    if (
+      status === "REJECTED" &&
+      typeof rejectionReason === "string" &&
+      rejectionReason.trim().length > 0
+    ) {
+      pr.rejectionReason = rejectionReason.trim().slice(0, 500);
+    }
+
+    // Ghi nhận người duyệt từ JWT (do Gateway truyền xuống) khi trạng thái chuyển sang APPROVED
+    if (
+      status === "APPROVED" &&
+      typeof approvedBy === "string" &&
+      approvedBy.trim().length > 0
+    ) {
+      pr.approvedBy = approvedBy.trim();
+      pr.approvedAt = new Date();
+    }
+
     await pr.save();
     return pr;
   }

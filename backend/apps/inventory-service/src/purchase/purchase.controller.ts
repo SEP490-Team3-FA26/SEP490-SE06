@@ -58,9 +58,16 @@ export class PurchaseController {
   }
 
   @MessagePattern('inventory.pr.update_status')
-  async updatePurchaseRequisitionStatus(@Payload() data: { id: string, status: string }) {
+  async updatePurchaseRequisitionStatus(
+    @Payload() data: { id: string; status: string; rejectionReason?: string; approvedBy?: string },
+  ) {
     try {
-      return await this.purchaseService.updatePurchaseRequisitionStatus(data.id, data.status);
+      return await this.purchaseService.updatePurchaseRequisitionStatus(
+        data.id,
+        data.status,
+        data.rejectionReason,
+        data.approvedBy,
+      );
     } catch (error) {
       if (error instanceof RpcException) throw error;
       throw new RpcException(error.message || 'Lỗi hệ thống khi cập nhật trạng thái PR');

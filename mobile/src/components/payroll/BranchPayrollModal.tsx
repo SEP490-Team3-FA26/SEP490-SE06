@@ -29,7 +29,9 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
-  const isManager = user?.role === 'branch' || user?.role === 'admin';
+  // Tách biệt quyền SoD: branch/admin được tính dự thảo, chỉ director/admin được phê duyệt bảng lương
+  const isManager = user?.role === 'branch' || user?.role === 'admin' || user?.role === 'director';
+  const canApprove = user?.role === 'director' || user?.role === 'admin';
 
   const currentDate = new Date();
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.getMonth() + 1);
@@ -82,8 +84,8 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
   };
 
   const handleApprovePayroll = () => {
-    if (!isManager) {
-      showToast.error('Từ chối quyền', 'Chỉ Quản lý chi nhánh mới có quyền phê duyệt bảng lương cơ sở.');
+    if (!canApprove) {
+      showToast.error('Từ chối quyền', 'Chỉ Ban Giám đốc hoặc Admin mới có quyền phê duyệt bảng lương (SoD).');
       return;
     }
     if (!payroll?._id && !payroll?.id) return;
@@ -91,7 +93,7 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
 
     Alert.alert(
       'PHÊ DUYỆT BẢNG LƯƠNG CƠ SỞ',
-      `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh?\n\nQuản lý chi nhánh có toàn quyền tự quyết và chịu trách nhiệm về bảng lương này (không cần Admin hay Giám đốc duyệt).`,
+      `Xác nhận phê duyệt bảng lương Tháng ${selectedMonth}/${selectedYear} cho toàn bộ nhân sự chi nhánh?\n\nThao tác phê duyệt thuộc thẩm quyền Ban Giám đốc / Admin (quy tắc tách biệt quyền SoD).`,
       [
         { text: 'Hủy bỏ', style: 'cancel' },
         {
@@ -101,7 +103,7 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
               setApproving(true);
               const res = await ApiService.approveBranchPayroll(payrollId);
               setPayroll(res);
-              showToast.success('Thành công', 'Quản lý cơ sở đã phê duyệt bảng lương thành công! Phiếu lương đã công bố.');
+              showToast.success('Thành công', 'Đã phê duyệt bảng lương thành công! Phiếu lương đã công bố.');
               loadPayroll();
               if (onSuccess) onSuccess();
             } catch (e: any) {
@@ -271,27 +273,34 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
                 </TouchableOpacity>
 
                 {payroll && !isApproved && (
-                  <TouchableOpacity
-                    onPress={handleApprovePayroll}
-                    style={[styles.actionBtn, { backgroundColor: '#0284C7', flex: 2 }]}
-                    disabled={approving}
-                  >
-                    {approving ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <>
-                        <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-                        <Text style={[styles.actionBtnText, { color: '#FFFFFF' }]}>Duyệt Lương Cơ Sở</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
+                  canApprove ? (
+                    <TouchableOpacity
+                      onPress={handleApprovePayroll}
+                      style={[styles.actionBtn, { backgroundColor: '#0284C7', flex: 2 }]}
+                      disabled={approving}
+                    >
+                      {approving ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
+                          <Text style={[styles.actionBtnText, { color: '#FFFFFF' }]}>Duyệt Lương Cơ Sở</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={[styles.readOnlyNoticeBox, { flex: 2, justifyContent: 'center' }]}>
+                      <Ionicons name="time-outline" size={16} color="#0284C7" />
+                      <Text style={styles.readOnlyNoticeText}>Chờ Giám Đốc / Admin Duyệt</Text>
+                    </View>
+                  )
                 )}
               </View>
             ) : (
               <View style={styles.readOnlyNoticeBox}>
                 <Ionicons name="lock-closed" size={16} color="#64748B" />
                 <Text style={styles.readOnlyNoticeText}>
-                  Chế độ chỉ đọc: Chỉ Quản lý cơ sở mới có quyền tính toán và duyệt bảng lương chi nhánh.
+                  Chế độ chỉ đọc: Chỉ Quản lý cơ sở / Ban Giám đốc / Admin được tính toán, và chỉ Ban Giám đốc / Admin mới có quyền phê duyệt bảng lương (SoD).
                 </Text>
               </View>
             )}
