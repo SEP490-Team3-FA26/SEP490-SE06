@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import { BadRequestException } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
@@ -21,8 +22,11 @@ describe('Supplier GDP Active Guard & DTO Validation (UC50-TC1)', () => {
         return payload;
       }),
     }));
-    model.findById = jest.fn().mockReturnValue({
-      exec: jest.fn().mockResolvedValue(existingDoc ?? null),
+    model.findById = jest.fn().mockImplementation(() => {
+      const result = existingDoc ?? null;
+      const promise: any = Promise.resolve(result);
+      promise.exec = jest.fn().mockResolvedValue(result);
+      return promise;
     });
     model.findByIdAndUpdate = jest.fn().mockReturnValue({
       exec: jest.fn().mockImplementation(async () => ({ ...existingDoc, updated: true })),
@@ -98,6 +102,27 @@ describe('Supplier GDP Active Guard & DTO Validation (UC50-TC1)', () => {
         expect(err.getError()).toMatchObject({ statusCode: 400 });
       }
     });
+
+    it('validateSupplierForOrder đồng bộ đầu ngày UTC: cho phép hết hạn hôm nay, chặn hôm qua', async () => {
+      const todaySupplier = {
+        _id: '507f1f77bcf86cd799439011',
+        status: 'ACTIVE',
+        gdp_expiry_date: new Date(isoDateOffset(0)),
+      };
+      const yesterdaySupplier = {
+        _id: '507f1f77bcf86cd799439012',
+        status: 'ACTIVE',
+        gdp_expiry_date: new Date(isoDateOffset(-1)),
+      };
+
+      const { service: okService } = makeMockService(todaySupplier);
+      await expect(okService.validateSupplierForOrder('507f1f77bcf86cd799439011')).resolves.toBe(true);
+
+      const { service: expiredService } = makeMockService(yesterdaySupplier);
+      await expect(expiredService.validateSupplierForOrder('507f1f77bcf86cd799439012')).rejects.toThrow(
+        BadRequestException,
+      );
+    });
   });
 
   describe('[Abnormal Values]', () => {
@@ -130,18 +155,24 @@ describe('Supplier GDP Active Guard & DTO Validation (UC50-TC1)', () => {
       }
     });
 
-    it('DTO chặn status rác, creditLimit âm, paymentTermDays âm', async () => {
+    it('DTO chặn status rác, creditLimit âm, paymentTermDays âm và chuỗi toàn khoảng trắng', async () => {
       const badCreate = plainToInstance(CreateSupplierDto, {
         name: 'Bad Sup',
         gdp_certificate_number: 'GDP-X',
         gdp_expiry_date: 'not-a-date',
         creditLimit: -100,
       });
+      const whitespaceCreate = plainToInstance(CreateSupplierDto, {
+        name: '   ',
+        gdp_certificate_number: '   ',
+        gdp_expiry_date: isoDateOffset(10),
+      });
       const badUpdate = plainToInstance(UpdateSupplierDto, {
         status: 'HACKED',
         paymentTermDays: -30,
       });
       expect((await validate(badCreate)).length).toBeGreaterThan(0);
+      expect((await validate(whitespaceCreate)).length).toBeGreaterThanOrEqual(2);
       expect((await validate(badUpdate)).length).toBeGreaterThan(0);
     });
   });

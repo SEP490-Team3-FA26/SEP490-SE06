@@ -203,7 +203,7 @@ export default function BranchPayroll() {
       case "APPROVED":
         return (
           <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Quản Lý Đã Phê Duyệt
+            Ban Giám Đốc / Admin Đã Duyệt
           </span>
         );
       case "PAID":

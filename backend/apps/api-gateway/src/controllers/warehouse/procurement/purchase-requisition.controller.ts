@@ -208,7 +208,7 @@ export class PurchaseRequisitionController implements OnModuleInit {
           branchId: prData.branchId,
           branchName: prData.branchName || 'Chi nhánh',
           message: `Yêu cầu nhập hàng ${prData.prCode || 'PR-???'} đã được phê duyệt`,
-          approvedBy: data.approvedBy || 'Admin',
+          approvedBy: approvedBy || 'Admin',
           timestamp: new Date().toISOString(),
         };
         

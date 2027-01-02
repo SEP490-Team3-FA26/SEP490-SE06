@@ -46,9 +46,12 @@ export function Suppliers() {
 
   const isExpired = (dateString: string) => {
     if (!dateString) return false;
+    // Đồng bộ mốc so sánh theo đầu ngày UTC giống Backend để không báo hết hạn sớm đối với ngày hôm nay
     const expiry = new Date(dateString);
+    if (Number.isNaN(expiry.getTime())) return false;
     const today = new Date();
-    return expiry < today;
+    const startOfTodayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    return expiry.getTime() < startOfTodayUtc;
   };
 
   const handleOpenAdd = () => {
@@ -288,7 +291,7 @@ export function Suppliers() {
                             </h4>
                             <p className={`text-xs mt-1 leading-relaxed ${isFormExpired ? 'text-rose-700' : 'text-sky-700'}`}>
                                {isFormExpired 
-                                 ? 'Lưu ý: Nếu bạn thêm nhà cung cấp này, hệ thống Lên Đơn Nhập Hàng (Purchase Order) sẽ tự động CHẶN không cho phép nhập thuốc từ doanh nghiệp này.' 
+                                 ? 'Lưu ý: Hệ thống sẽ CHẶN lưu hồ sơ nhà cung cấp ở trạng thái Đang hoạt động (ACTIVE) khi chứng nhận GDP đã hết hạn. Vui lòng cập nhật ngày hết hạn hợp lệ hoặc tạm khóa nhà cung cấp trước khi gia hạn.' 
                                  : 'Giấy phép GDP còn thời hạn sử dụng. Doanh nghiệp này sẽ được cấp quyền nhập hàng trên hệ thống.'}
                             </p>
                          </div>

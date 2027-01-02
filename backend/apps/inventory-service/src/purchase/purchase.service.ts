@@ -728,6 +728,7 @@ export class PurchaseService {
     id: string,
     status: string,
     rejectionReason?: string,
+    approvedBy?: string,
   ) {
     // Danh sách trạng thái hợp lệ đồng bộ với PurchaseRequisition schema
     const validStatuses = new Set([
@@ -760,9 +761,23 @@ export class PurchaseService {
       });
 
     pr.status = status;
-    // Chỉ cập nhật rejectionReason khi được truyền chuỗi không rỗng
-    if (typeof rejectionReason === "string" && rejectionReason.trim().length > 0) {
+    // Chỉ lưu rejectionReason khi trạng thái là REJECTED và chuỗi không rỗng
+    if (
+      status === "REJECTED" &&
+      typeof rejectionReason === "string" &&
+      rejectionReason.trim().length > 0
+    ) {
       pr.rejectionReason = rejectionReason.trim().slice(0, 500);
+    }
+
+    // Ghi nhận người duyệt từ JWT (do Gateway truyền xuống) khi trạng thái chuyển sang APPROVED
+    if (
+      status === "APPROVED" &&
+      typeof approvedBy === "string" &&
+      approvedBy.trim().length > 0
+    ) {
+      pr.approvedBy = approvedBy.trim();
+      pr.approvedAt = new Date();
     }
 
     await pr.save();

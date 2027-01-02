@@ -55,6 +55,46 @@ describe('PurchaseRequisition Status & Rejection Reason (UC39-TC1/TC2)', () => {
       expect(mockDoc.save).toHaveBeenCalledTimes(1);
     });
 
+    it('lưu approvedBy từ Gateway và đặt approvedAt khi chuyển sang APPROVED', async () => {
+      const mockDoc: any = {
+        _id: '507f1f77bcf86cd799439011',
+        status: 'SUBMITTED',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const { svc } = createServiceWithPrModel(mockDoc);
+
+      const res = await svc.updatePurchaseRequisitionStatus(
+        '507f1f77bcf86cd799439011',
+        'APPROVED',
+        undefined,
+        '  507f1f77bcf86cd799439099  ',
+      );
+
+      expect(res.status).toBe('APPROVED');
+      expect(res.approvedBy).toBe('507f1f77bcf86cd799439099');
+      expect(res.approvedAt).toBeInstanceOf(Date);
+    });
+
+    it('không ghi đè rejectionReason khi chuyển sang trạng thái khác REJECTED', async () => {
+      const mockDoc: any = {
+        _id: '507f1f77bcf86cd799439011',
+        status: 'SUBMITTED',
+        rejectionReason: '',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const { svc } = createServiceWithPrModel(mockDoc);
+
+      const res = await svc.updatePurchaseRequisitionStatus(
+        '507f1f77bcf86cd799439011',
+        'APPROVED',
+        'Lý do giả mạo',
+        '507f1f77bcf86cd799439099',
+      );
+
+      expect(res.status).toBe('APPROVED');
+      expect(res.rejectionReason).toBe('');
+    });
+
     it('DTO hợp lệ với REJECTED + rejectionReason hoặc WAREHOUSE_SUBMITTED + warehouseSubmittedBy', async () => {
       const dto1 = plainToInstance(UpdatePurchaseRequisitionStatusDto, {
         status: 'REJECTED',
@@ -133,7 +173,7 @@ describe('PurchaseRequisition Status & Rejection Reason (UC39-TC1/TC2)', () => {
       }
     });
 
-    it('DTO chặn status rác và rejectionReason vượt 500 ký tự', async () => {
+    it('DTO chặn status rác, rejectionReason vượt 500 ký tự và trường approvedBy từ client', async () => {
       const badStatus = plainToInstance(UpdatePurchaseRequisitionStatusDto, {
         status: 'HACKED',
       });
@@ -141,8 +181,15 @@ describe('PurchaseRequisition Status & Rejection Reason (UC39-TC1/TC2)', () => {
         status: 'REJECTED',
         rejectionReason: 'x'.repeat(501),
       });
+      const spoofedApprover = plainToInstance(UpdatePurchaseRequisitionStatusDto, {
+        status: 'APPROVED',
+        approvedBy: 'fake-admin-id',
+      });
       expect((await validate(badStatus)).length).toBeGreaterThan(0);
       expect((await validate(tooLong)).length).toBeGreaterThan(0);
+      expect(
+        (await validate(spoofedApprover, { whitelist: true, forbidNonWhitelisted: true })).length,
+      ).toBeGreaterThan(0);
     });
   });
 });

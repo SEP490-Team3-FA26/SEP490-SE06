@@ -1,13 +1,18 @@
 import {
   IsDateString,
   IsIn,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+// Hàm chuẩn hóa chuỗi nhập từ client: cắt khoảng trắng đầu/cuối để chặn dữ liệu toàn dấu cách
+const trimString = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 
 // Trạng thái hoạt động hợp lệ của nhà cung cấp (đồng bộ với supplier.schema.ts)
 export const VALID_SUPPLIER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'] as const;
@@ -17,7 +22,9 @@ export type ValidSupplierStatus = (typeof VALID_SUPPLIER_STATUSES)[number];
  * DTO tạo mới nhà cung cấp GDP
  */
 export class CreateSupplierDto {
+  @Transform(trimString)
   @IsString({ message: 'Tên nhà cung cấp là bắt buộc' })
+  @IsNotEmpty({ message: 'Tên nhà cung cấp không được để trống' })
   @MaxLength(200)
   name: string;
 
@@ -31,7 +38,9 @@ export class CreateSupplierDto {
   @MaxLength(100)
   business_registration_number?: string;
 
+  @Transform(trimString)
   @IsString({ message: 'Số chứng nhận GDP là bắt buộc' })
+  @IsNotEmpty({ message: 'Số chứng nhận GDP không được để trống' })
   @MaxLength(100)
   gdp_certificate_number: string;
 
@@ -60,7 +69,9 @@ export class CreateSupplierDto {
  */
 export class UpdateSupplierDto {
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @IsNotEmpty({ message: 'Tên nhà cung cấp không được để trống' })
   @MaxLength(200)
   name?: string;
 
@@ -75,7 +86,9 @@ export class UpdateSupplierDto {
   business_registration_number?: string;
 
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @IsNotEmpty({ message: 'Số chứng nhận GDP không được để trống' })
   @MaxLength(100)
   gdp_certificate_number?: string;
 

@@ -86,6 +86,16 @@ export class SupplierServiceService implements OnModuleInit {
   }
 
   /**
+   * Kiểm tra ngày hết hạn chứng nhận GDP theo đầu ngày UTC để đồng bộ giữa tạo/cập nhật NCC, lên đơn PO và Frontend
+   */
+  private isGdpDateExpired(gdpExpiryDate: Date | string): boolean {
+    const expiry = new Date(gdpExpiryDate);
+    const now = new Date();
+    const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    return expiry.getTime() < startOfTodayUtc;
+  }
+
+  /**
    * Kiểm tra chứng nhận GDP còn hiệu lực khi nhà cung cấp ở trạng thái ACTIVE (vẫn cho phép INACTIVE/SUSPENDED)
    */
   private assertGdpNotExpiredForActive(status: string, gdpExpiryDate: any) {
@@ -103,10 +113,7 @@ export class SupplierServiceService implements OnModuleInit {
         message: 'Ngày hết hạn chứng nhận GDP không hợp lệ',
       });
     }
-    // So sánh theo đầu ngày UTC để nhất quán với chuỗi ngày YYYY-MM-DD từ client
-    const now = new Date();
-    const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    if (expiry.getTime() < startOfTodayUtc) {
+    if (this.isGdpDateExpired(expiry)) {
       throw new RpcException({
         statusCode: 400,
         message: 'Không thể đặt trạng thái ACTIVE cho nhà cung cấp đã hết hạn chứng nhận GDP',
@@ -179,8 +186,8 @@ export class SupplierServiceService implements OnModuleInit {
       throw new BadRequestException('Nhà cung cấp hiện không hoạt động');
     }
 
-    const currentDate = new Date();
-    if (supplier.gdp_expiry_date && supplier.gdp_expiry_date < currentDate) {
+    // So sánh theo cùng mốc đầu ngày UTC với hàm assertGdpNotExpiredForActive
+    if (supplier.gdp_expiry_date && this.isGdpDateExpired(supplier.gdp_expiry_date)) {
       throw new BadRequestException('Hồ sơ GDP của Nhà cung cấp đã hết hạn. Hệ thống chặn không cho lên đơn nhập hàng.');
     }
 

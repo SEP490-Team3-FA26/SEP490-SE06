@@ -32,10 +32,6 @@ export class UpdatePurchaseRequisitionStatusDto {
   rejectionReason?: string;
 
   @IsOptional()
-  @IsString({ message: 'Người duyệt phải là chuỗi ký tự' })
-  approvedBy?: string;
-
-  @IsOptional()
   @IsString({ message: 'Người gửi kho phải là chuỗi ký tự' })
   warehouseSubmittedBy?: string;
 }

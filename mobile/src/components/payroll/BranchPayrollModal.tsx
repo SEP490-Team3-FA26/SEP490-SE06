@@ -300,7 +300,7 @@ export const BranchPayrollModal: React.FC<BranchPayrollModalProps> = ({
               <View style={styles.readOnlyNoticeBox}>
                 <Ionicons name="lock-closed" size={16} color="#64748B" />
                 <Text style={styles.readOnlyNoticeText}>
-                  Chế độ chỉ đọc: Chỉ Quản lý cơ sở mới có quyền tính toán và duyệt bảng lương chi nhánh.
+                  Chế độ chỉ đọc: Chỉ Quản lý cơ sở / Ban Giám đốc / Admin được tính toán, và chỉ Ban Giám đốc / Admin mới có quyền phê duyệt bảng lương (SoD).
                 </Text>
               </View>
             )}
