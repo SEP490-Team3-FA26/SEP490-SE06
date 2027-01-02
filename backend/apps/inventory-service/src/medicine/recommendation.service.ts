@@ -120,7 +120,11 @@ export class RecommendationService {
   // 4. THUẬT TOÁN GỢI Ý CÁ NHÂN HÓA PHARMA-SMART (RFM + SEARCH INTENT)
   // =========================================================================
   async getPersonalizedRecommendations(
-    params: UserClientIdentifier & { branchId?: string },
+    params: UserClientIdentifier & {
+      branchId?: string;
+      cartKeywords?: string[];
+      excludeIds?: string[];
+    },
   ): Promise<RecommendationResponse> {
     try {
       let rfmSegment: string | undefined = undefined;
@@ -188,49 +192,70 @@ export class RecommendationService {
       });
 
       // -----------------------------------------------------------------------
-      // BƯỚC C: PHÂN TÍCH Ý ĐỊNH LÂM SÀNG & QUY TẮC PHARMA CROSS-SELL
+      // BƯỚC C: PHÂN TÍCH NGỮ CẢNH GIỎ HÀNG (CROSS-SELL) & LỊCH SỬ TÌM KIẾM
       // -----------------------------------------------------------------------
+      // Ưu tiên từ khóa từ sản phẩm đang có trong giỏ hàng (giới hạn 10 mục, mỗi mục tối đa 80 ký tự)
+      const safeCartKeywords = Array.isArray(params.cartKeywords)
+        ? params.cartKeywords
+            .map((k) => String(k || '').trim().toLowerCase().slice(0, 80))
+            .filter((k) => k.length >= 2)
+            .slice(0, 10)
+        : [];
+      const intentSource: 'cart' | 'search' | 'none' =
+        safeCartKeywords.length > 0
+          ? 'cart'
+          : recentKeywords.length > 0
+            ? 'search'
+            : 'none';
+      const combinedQuery =
+        intentSource === 'cart'
+          ? safeCartKeywords.join(' ')
+          : recentKeywords.join(' ').toLowerCase();
+
       let targetCategories: string[] = [];
       let nameKeywordsRegex: RegExp[] = [];
       let recommendationReason = 'Sản phẩm chăm sóc sức khỏe thiết yếu cho gia đình';
       let recommendationType: RecommendationResponse['recommendationType'] = 'POPULAR_FAMILY_CARE';
 
-      if (recentKeywords.length > 0) {
-        const combinedQuery = recentKeywords.join(' ').toLowerCase();
+      if (combinedQuery) {
+        const prefix =
+          intentSource === 'cart'
+            ? 'Gợi ý mua kèm theo sản phẩm trong giỏ'
+            : 'Dựa trên tìm kiếm gần đây';
 
         // 1. Nhóm Cảm sốt / Đau đầu / Giảm đau
         if (/(sot|sốt|panadol|paracetamol|hapacol|efferalgan|dau dau|đau đầu|cam cum|cảm cúm)/i.test(combinedQuery)) {
           targetCategories = ['Thuốc bổ, vitamin', 'Thuốc bổ sung vitamin và khoáng chất', 'Dung dịch súc miệng', 'Thuốc bù điện giải'];
           nameKeywordsRegex = [/vitamin\s*c/i, /oresol/i, /xịt\s*mũi/i, /khẩu\s*trang/i, /súc\s*miệng/i];
-          recommendationReason = `Dựa trên tìm kiếm gần đây về giảm sốt/cảm cúm: Đề xuất TPCN tăng đề kháng & bù điện giải`;
+          recommendationReason = `${prefix} về giảm sốt/cảm cúm: Đề xuất TPCN tăng đề kháng & bù điện giải`;
           recommendationType = 'CROSS_SELL_HEALTH_BOOST';
         }
         // 2. Nhóm Dạ dày / Tiêu hóa / Trào ngược
         else if (/(da day|dạ dày|bao tu|bao tử|trao nguoc|trào ngược|gaviscon|omeprazole|tieu chay|tiêu chảy|day bung|đầy bụng)/i.test(combinedQuery)) {
           targetCategories = ['Probiotic', 'Siro tiêu hoá', 'Thuốc dạ dày, tiêu hóa', 'Dinh dưỡng'];
           nameKeywordsRegex = [/men\s*vi\s*sinh/i, /curcumin/i, /tiêu\s*hóa/i, /trà\s*dây/i, /probiotic/i];
-          recommendationReason = `Dựa trên tìm kiếm về dạ dày/tiêu hóa: Đề xuất Men vi sinh & Thảo dược bảo vệ đường ruột`;
+          recommendationReason = `${prefix} về dạ dày/tiêu hóa: Đề xuất Men vi sinh & Thảo dược bảo vệ đường ruột`;
           recommendationType = 'CROSS_SELL_HEALTH_BOOST';
         }
         // 3. Nhóm Ho / Viêm họng / Hô hấp
         else if (/(ho|eugica|prospan|viem hong|viêm họng|rat hong|rát họng|phe quan|phế quản)/i.test(combinedQuery)) {
           targetCategories = ['Siro trị ho cảm', 'Thuốc ho', 'Dung dịch súc miệng', 'Thuốc bổ, vitamin'];
           nameKeywordsRegex = [/keo\s*ong/i, /ngậm/i, /siro/i, /prospan/i, /eugica/i, /muối\s*biển/i];
-          recommendationReason = `Dựa trên tìm kiếm về hô hấp: Đề xuất Xịt họng keo ong & Viên ngậm thảo dược dịu họng`;
+          recommendationReason = `${prefix} về hô hấp: Đề xuất Xịt họng keo ong & Viên ngậm thảo dược dịu họng`;
           recommendationType = 'CROSS_SELL_HEALTH_BOOST';
         }
         // 4. Nhóm Mỹ phẩm / Da liễu / Mụn
         else if (/(mun|mụn|da|kem|chong nang|chống nắng|duong am|dưỡng ẩm|sua rua mat|sữa rửa mặt)/i.test(combinedQuery)) {
           targetCategories = ['Mỹ phẩm', 'Mỹ phẩm có chống nắng', 'Thuốc bôi sẹo - liền sẹo', 'Thuốc bôi ngoài da'];
           nameKeywordsRegex = [/rửa\s*mặt/i, /chống\s*nắng/i, /dưỡng\s*ẩm/i, /b5/i, /trị\s*mụn/i];
-          recommendationReason = `Dựa trên tìm kiếm về chăm sóc da: Đề xuất Dược mỹ phẩm làm sạch & Bảo vệ phục hồi da`;
+          recommendationReason = `${prefix} về chăm sóc da: Đề xuất Dược mỹ phẩm làm sạch & Bảo vệ phục hồi da`;
           recommendationType = 'CROSS_SELL_HEALTH_BOOST';
         }
-        // 5. Nhóm Xương khớp / Đau nhức / Cơ
-        else if (/(khop|khớp|dau lung|đau lưng|xuong|xương|glucosamine|gout|gút|moi goi|mỏi gối)/i.test(combinedQuery)) {
+        // 5. Nhóm Xương khớp / Đau nhức / Cơ / Miếng dán giảm đau
+        else if (/(khop|khớp|dau lung|đau lưng|xuong|xương|glucosamine|gout|gút|moi goi|mỏi gối|tiger\s*balm|plaster|miếng\s*dán|mieng\s*dan|dầu\s*nóng|dau\s*nong|cao\s*xoa|xoa\s*bóp|xoa\s*bop)/i.test(combinedQuery)) {
           targetCategories = ['Bổ xương khớp', 'Miếng dán giảm đau', 'Dầu nóng xoa bóp', 'Dầu nóng, xoa bóp', 'Cao xoa'];
           nameKeywordsRegex = [/salonpas/i, /canxi/i, /glucosamine/i, /dầu\s*xoa/i, /cao\s*dán/i];
-          recommendationReason = `Dựa trên tìm kiếm về cơ xương khớp: Đề xuất Cao dán thảo dược & Dinh dưỡng bổ khớp`;
+          recommendationReason = `${prefix} về cơ xương khớp: Đề xuất Cao dán thảo dược & Dinh dưỡng bổ khớp`;
           recommendationType = 'CROSS_SELL_HEALTH_BOOST';
         }
       }
@@ -247,6 +272,23 @@ export class RecommendationService {
         stock: { $gt: 0 },
       };
 
+      // Loại trừ các sản phẩm đang nằm sẵn trong giỏ để tránh gợi ý trùng
+      const excludeObjIds = Array.isArray(params.excludeIds)
+        ? Array.from(
+            new Set(
+              params.excludeIds
+                .map((id) => String(id || '').trim())
+                .filter((id) => Types.ObjectId.isValid(id) && /^[0-9a-fA-F]{24}$/.test(id)),
+            ),
+          )
+            .slice(0, 30)
+            .map((id) => new Types.ObjectId(id))
+        : [];
+      const idConstraints: any[] = [];
+      if (excludeObjIds.length > 0) {
+        idConstraints.push({ _id: { $nin: excludeObjIds } });
+      }
+
       // Nếu có branchId cụ thể: Ưu tiên lọc các thuốc thực tế có tồn kho tại chi nhánh
       if (params.branchId && params.branchId !== 'all') {
         try {
@@ -259,11 +301,16 @@ export class RecommendationService {
           if (branchItems.length > 0) {
             const rawIds = branchItems.map((b) => String(b.medicineId));
             const validObjIds = rawIds.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
-            safeFilter._id = { $in: [...validObjIds, ...rawIds] };
+            idConstraints.push({ _id: { $in: [...validObjIds, ...rawIds] } });
           }
         } catch (branchErr) {
           this.logger.warn(`Lỗi khi lọc tồn kho chi nhánh ${params.branchId}: ${branchErr}`);
         }
+      }
+      if (idConstraints.length === 1) {
+        Object.assign(safeFilter, idConstraints[0]);
+      } else if (idConstraints.length > 1) {
+        safeFilter.$and = idConstraints;
       }
 
       let queryConditions: any[] = [];

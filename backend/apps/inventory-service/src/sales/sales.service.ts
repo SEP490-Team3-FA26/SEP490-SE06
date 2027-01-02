@@ -819,16 +819,17 @@ export class SalesService implements OnModuleInit {
         (it) => it.medicineId.toString() === medicineId.toString()
       );
       if (!orderItem) {
-        throw new RpcException({ message: `Sản phẩm với ID ${medicineId} không có trong hóa đơn gốc` });
+        throw new RpcException({ statusCode: 400, message: `Sản phẩm với ID ${medicineId} không có trong hóa đơn gốc` });
       }
 
       const currentReturned = orderItem.returnedQuantity || 0;
       const returnQuantity = Number(quantity);
       if (!Number.isInteger(returnQuantity) || returnQuantity <= 0) {
-        throw new RpcException({ message: 'Số lượng trả phải là số nguyên dương' });
+        throw new RpcException({ statusCode: 400, message: 'Số lượng trả phải là số nguyên dương' });
       }
       if (currentReturned + returnQuantity > orderItem.quantity) {
         throw new RpcException({
+          statusCode: 400,
           message: `Số lượng trả vượt quá số lượng đã mua (Đã trả: ${currentReturned}, Yêu cầu trả thêm: ${returnQuantity}, Đã mua: ${orderItem.quantity})`
         });
       }
@@ -943,16 +944,17 @@ export class SalesService implements OnModuleInit {
         (it) => it.medicineId.toString() === medicineId.toString()
       );
       if (!orderItem) {
-        throw new RpcException({ message: `Sản phẩm với ID ${medicineId} không có trong hóa đơn gốc` });
+        throw new RpcException({ statusCode: 400, message: `Sản phẩm với ID ${medicineId} không có trong hóa đơn gốc` });
       }
 
       const currentReturned = orderItem.returnedQuantity || 0;
       const returnQuantity = Number(quantity);
       if (!Number.isInteger(returnQuantity) || returnQuantity <= 0) {
-        throw new RpcException({ message: 'Số lượng đổi trả phải là số nguyên dương' });
+        throw new RpcException({ statusCode: 400, message: 'Số lượng đổi trả phải là số nguyên dương' });
       }
       if (currentReturned + returnQuantity > orderItem.quantity) {
         throw new RpcException({
+          statusCode: 400,
           message: `Số lượng trả vượt quá số lượng đã mua (Đã trả: ${currentReturned}, Yêu cầu trả thêm: ${returnQuantity}, Đã mua: ${orderItem.quantity})`
         });
       }
@@ -1017,14 +1019,14 @@ export class SalesService implements OnModuleInit {
       const { medicineId } = newItem;
       const medicine = await this.medicineModel.findById(medicineId).exec();
       if (!medicine) {
-        throw new RpcException({ message: `Không tìm thấy thuốc có ID: ${medicineId}` });
+        throw new RpcException({ statusCode: 404, message: `Không tìm thấy thuốc có ID: ${medicineId}` });
       }
 
       const selectedUnit = getSelectedUnit(medicine, newItem.unit);
       const exchangeValue = getUnitFactor(selectedUnit);
       const requestedQuantity = Number(newItem.quantity);
       if (!Number.isInteger(requestedQuantity) || requestedQuantity <= 0) {
-        throw new RpcException({ message: `Số lượng đổi của thuốc "${medicine.name}" phải là số nguyên dương` });
+        throw new RpcException({ statusCode: 400, message: `Số lượng đổi của thuốc "${medicine.name}" phải là số nguyên dương` });
       }
       const requiredBaseQuantity = requestedQuantity * exchangeValue;
       const stockModel: any = salesOrder.branchId && salesOrder.branchId !== 'CENTRAL_WH'
@@ -1042,6 +1044,7 @@ export class SalesService implements OnModuleInit {
       const totalAvailable = batches.reduce((sum, b) => sum + b.stock, 0);
       if (totalAvailable < requiredBaseQuantity) {
         throw new RpcException({
+          statusCode: 400,
           message: `Thuốc "${medicine.name}" không đủ tồn kho khả dụng để đổi (Yêu cầu: ${requiredBaseQuantity}, Khả dụng: ${totalAvailable})`
         });
       }

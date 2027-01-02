@@ -14,6 +14,13 @@ import { voucherService } from "../../../services/sales/voucher.service";
 import { VietQRCode } from "../../../components/common/VietQRCode";
 import AIPharmacistAuditModal, { AIPharmacistConfirmationData } from "./AIPharmacistAuditModal";
 import { aiClinicalService } from "../../../services/ai/aiClinical.service";
+import {
+  buildUnitOptions,
+  getBaseUnitOption,
+  getLargestUnitOption,
+  getUnitFactor,
+  resolveBaseUnitLabel,
+} from "../../../utils/medicineUnits";
 
 // Helper to decode JWT token to extract branchId and user info
 function getBranchInfoFromToken() {
@@ -822,6 +829,9 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
 
   const handleAddMedicineDirect = (med: any) => {
     const medId = med.id || med._id;
+    const unitOptions = buildUnitOptions(med);
+    const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+    const packageUnitName = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
     const existing = prescriptionItems.find(it => it.medicineId === medId);
     if (existing) {
       setPrescriptionItems(prescriptionItems.map(it =>
@@ -830,7 +840,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
           : it
       ));
       if (existing.quantity + 1 > (med.stock || 0)) {
-        showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${med.unit || 'viên'})!`, "warning");
+        showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${baseUnitName})!`, "warning");
       }
     } else {
       setPrescriptionItems([...prescriptionItems, {
@@ -840,14 +850,16 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
         price: med.price,
         quantity: 1,
         dosage: "Ngày uống 2 lần, mỗi lần 1 viên sau ăn.",
-        unit: med.unit,
+        unit: packageUnitName,
+        packageUnit: packageUnitName,
+        baseUnit: baseUnitName,
         stock: med.stock,
         expiry: med.expiry,
         status: (med.stock || 0) > 0 ? "In Stock" : "Out of Stock"
       }]);
 
       if ((med.stock || 0) <= 0) {
-        showToast(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0).`, "warning");
+        showToast(`Thuốc "${med.name}" hiện đang hết hàng ở chi nhánh (Tồn: 0 ${baseUnitName}).`, "warning");
       }
     }
 
@@ -1006,6 +1018,11 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
   };
 
   const handleCheckout = async () => {
+    // Khóa chặt cả bước tạo link PayOS lẫn thanh toán trực tiếp khi chưa check-in ca
+    if (!isShiftActive) {
+      showToast("Bạn chưa đến ca làm việc hoặc chưa điểm danh ca trực hôm nay qua ứng dụng di động!", "warning");
+      return;
+    }
     if (prescriptionItems.length === 0) {
       setError("Vui lòng thêm ít nhất một loại thuốc vào đơn kê.");
       return;
@@ -1018,7 +1035,8 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
     // 🛡️ CHECKOUT GUARD: Kiem tra ton kho truoc khi thanh toan
     const overStockItem = prescriptionItems.find((it: any) => it.quantity > (it.stock || 0));
     if (overStockItem) {
-      const msg = `Không thể thanh toán: Thuốc "${overStockItem.name}" vượt quá tồn kho (Yêu cầu ${overStockItem.quantity} ${overStockItem.unit}, chỉ còn ${overStockItem.stock} ${overStockItem.unit})!`;
+      const stockUnit = overStockItem.baseUnit || overStockItem.unit;
+      const msg = `Không thể thanh toán: Thuốc "${overStockItem.name}" vượt quá tồn kho (Yêu cầu ${overStockItem.quantity} ${overStockItem.unit}, chỉ còn ${overStockItem.stock} ${stockUnit})!`;
       setError(msg);
       showToast(msg, "error");
       return;
@@ -1397,10 +1415,12 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                 </div>
                 {searchResults.map((med) => {
                   const totalStock = med.stock || 0;
-                  const boxCap = med.boxCapacity || (med.units && med.units[0]?.exchangeValue) || (med.unit === 'Hộp' ? 100 : 1);
+                  const unitOptions = buildUnitOptions(med);
+                  const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
                   const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                   const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                  const baseUnitName = med.baseUnit || (med.units && med.units.length > 1 ? med.units[med.units.length - 1].unitName : med.unit) || 'viên';
+                  const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+                  const packageUnitName = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
 
                   return (
                     <button
@@ -1413,7 +1433,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                         <div className="text-xs text-slate-500 mt-0.5">{med.category} | Hoạt chất: {med.active_ingredient || "N/A"}</div>
                         <div className="flex items-center gap-2 mt-1">
                           <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                            📦 {unopenedBoxes} {med.unit || 'Hộp'} nguyên
+                            📦 {unopenedBoxes} {packageUnitName} nguyên
                           </span>
                           {boxCap > 1 && (
                             <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
@@ -1424,7 +1444,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                       </div>
                       <div className="text-right shrink-0 font-bold text-[#0057cd] text-sm">
                         <div>{med.price?.toLocaleString()}₫</div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-semibold">Tồn: {totalStock} {med.unit}</div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-semibold">Tổng tồn: {totalStock} {baseUnitName}</div>
                       </div>
                     </button>
                   );
@@ -1655,7 +1675,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                           <div className="flex items-center gap-2 font-bold">
                             <AlertTriangle size={18} className="text-rose-600 shrink-0" />
                             <span>
-                              Vượt quá tồn kho khả dụng! Cần <span className="text-rose-700 underline font-black">{it.quantity} {it.unit}</span>, nhưng kho chỉ còn <span className="text-rose-700 font-black">{it.stock || 0} {it.unit}</span>.
+                              Vượt quá tồn kho khả dụng! Cần <span className="text-rose-700 underline font-black">{it.quantity} {it.unit}</span>, nhưng kho chỉ còn <span className="text-rose-700 font-black">{it.stock || 0} {it.baseUnit || it.unit}</span>.
                             </span>
                           </div>
                           <button
@@ -1693,7 +1713,7 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shadow-2xs ${
                               isOutOfStock ? "bg-rose-100 text-rose-800 border-rose-200" : "bg-sky-50 text-sky-800 border-sky-200"
                             }`}>
-                              Tồn kho: {it.stock || 0} {it.unit}
+                              Tồn kho: {it.stock || 0} {it.baseUnit || it.unit}
                             </span>
                             {it.batchNo && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded border bg-slate-100 text-slate-700 border-slate-200 flex items-center gap-1">
@@ -1988,14 +2008,15 @@ export default function PrescriptionView({ showToast, isShiftActive = true }: Pr
 
           <button
             onClick={handleCheckout}
-            disabled={prescriptionItems.length === 0 || loading || prescriptionItems.some((it: any) => it.quantity > (it.stock || 0))}
+            disabled={!isShiftActive || prescriptionItems.length === 0 || loading || prescriptionItems.some((it: any) => it.quantity > (it.stock || 0))}
+            title={!isShiftActive ? "Vui lòng check-in ca làm việc trước khi thanh toán" : undefined}
             className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl py-4 shadow-sm hover:shadow transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer disabled:cursor-not-allowed active:scale-[0.99]"
           >
             <div className="flex items-center gap-2 font-black text-sm uppercase tracking-wider">
               <Printer size={18} />
-              Hoàn tất & In đơn (F10)
+              {!isShiftActive ? "CHƯA CHECK-IN CA LÀM VIỆC" : "Hoàn tất & In đơn (F10)"}
             </div>
-            <div className="text-[10px] opacity-80 font-medium">Tự động xuất kho theo FIFO</div>
+            <div className="text-[10px] opacity-80 font-medium">Tự động xuất kho theo FEFO</div>
           </button>
           <button
             onClick={() => { setPrescriptionItems([]); setPatientName(""); setDoctorName(""); setPrescriptionCode(""); }}

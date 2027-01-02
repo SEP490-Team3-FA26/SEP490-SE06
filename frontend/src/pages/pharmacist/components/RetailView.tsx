@@ -23,11 +23,13 @@ import QuickRegisterCustomerModal from "./QuickRegisterCustomerModal";
 import { QuickTranslateModal } from "./QuickTranslateModal";
 import { customerService, AllergyCheckResult, QuickRegisterCustomerDto } from "../../../services/sales/customer.service";
 import {
+  applyUnitChangeToCartItem,
   buildRetailDosageInstruction,
   buildUnitOptions,
   calculateRetailQuantity,
   getBaseUnitOption,
   getDefaultUnitOption,
+  getLargestUnitOption,
   getUnitFactor,
   getUnitPrice,
   isPackageOnlyUnit,
@@ -154,8 +156,11 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
   const [alternativesList, setAlternativesList] = useState<any[]>([]);
   const [loadingAlternatives, setLoadingAlternatives] = useState(false);
 
-  // RFM Customer Segmentation
-  const { currentCustomerSegment, lookupCustomerSegment, clearCustomerSegment } = useCustomerRFM();
+  // RFM Customer Segmentation (tắt tải overview toàn chuỗi để tránh lỗi 403 trên màn hình POS dược sĩ)
+  const { currentCustomerSegment, lookupCustomerSegment, clearCustomerSegment } = useCustomerRFM(
+    undefined,
+    { autoLoadOverview: false },
+  );
 
   // Loyalty states
   const [customerPhone, setCustomerPhone] = useState("");
@@ -1390,13 +1395,16 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
           baseUnitName: baseUnit,
         });
 
+        const packageUnit = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
         const newItem = {
           ...med,
           id: medId,
           baseUnit: baseUnit,
+          packageUnit,
           unitOptions,
           selectedUnit: defaultUnit.unitName,
-          unit: defaultUnit.unitName,
+          // Giữ unit là đơn vị đóng gói gốc để badge tồn kho không đổi chữ khi đổi selectedUnit
+          unit: packageUnit,
           exchangeValue: getUnitFactor(defaultUnit),
           price: getUnitPrice(med, defaultUnit),
           quantity: qty,
@@ -1412,7 +1420,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
     });
 
     if (isStockExceeded) {
-      showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${med.unit || 'viên'})!`, "warning");
+      showToast(`Cảnh báo: Số lượng thuốc "${med.name}" vượt quá tồn kho (${med.stock || 0} ${baseUnit})!`, "warning");
     } else if (wasAccumulated) {
       showToast(`Đã tăng số lượng "${med.name}" lên ${newQty}!`, "success");
     } else {
@@ -1496,33 +1504,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
   const handleUnitChange = (medId: string, unitName: string) => {
     setCart(cart.map(it => {
       if ((it.id || it._id) !== medId) return it;
-      const opt = it.unitOptions?.find((u: any) => u.unitName === unitName) || { unitName, exchangeValue: 1, price: it.price };
-      const newQty = isPackageOnlyUnit(opt.unitName)
-        ? 1
-        : calculateRetailQuantity({
-          unit: opt,
-          dailyDose: it.dailyDose || 2,
-          durationDays: it.durationDays || 7,
-        });
-      const baseUnit = getBaseUnitOption(it.unitOptions || [opt]);
-      return {
-        ...it,
-        selectedUnit: opt.unitName,
-        unit: opt.unitName,
-        exchangeValue: getUnitFactor(opt),
-        price: getUnitPrice(it, opt),
-        baseUnit: it.baseUnit || baseUnit.unitName,
-        quantity: newQty,
-        dosageInstructions: buildRetailDosageInstruction({
-          unitName: opt.unitName,
-          dosageForm: it.dosage_form,
-          medicineName: it.name,
-          dosePerTime: it.dosePerTime || 1,
-          timesPerDay: it.timesPerDay || 2,
-          durationDays: it.durationDays || 7,
-          baseUnitName: it.baseUnit || baseUnit.unitName,
-        }),
-      };
+      return applyUnitChangeToCartItem(it, unitName);
     }));
   };
 
@@ -1792,6 +1774,12 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
   };
 
   const handleCheckout = async () => {
+    if (!isShiftActive) {
+      const msg = "Bạn chưa check-in ca làm việc hoặc ca trực đã kết thúc. Vui lòng check-in ca trước khi thanh toán!";
+      setError(msg);
+      showToast(msg, "warning");
+      return;
+    }
     if (cart.length === 0) return;
 
     // 🛡️ CHECKOUT GUARD: Kiểm tra tồn kho trước khi thanh toán
@@ -2047,76 +2035,133 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
         {/* Tìm kiếm & Tư vấn bằng giọng nói AI */}
         <div className="relative shrink-0 flex flex-col gap-3">
-          <div className="flex gap-3 items-center">
-            <div className="relative flex-1">
-              <div className="absolute inset-y-0 left-0 pl-4.5 flex items-center pointer-events-none text-slate-400">
-                {isBarcodeLoading ? (
-                  <Loader2 size={18} className="animate-spin text-sky-600" />
-                ) : loading ? (
-                  <Loader2 size={18} className="animate-spin text-emerald-600" />
-                ) : (
-                  <SearchIcon size={18} />
-                )}
-              </div>
-              <input
-                type="text"
-                placeholder="Nhập tên thuốc, hoạt chất hoặc quét mã vạch Barcode (USB Scanner)..."
-                value={searchQuery}
-                onFocus={() => { if (searchResults.length > 0) setIsDropdownOpen(true); }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && searchQuery && /^\d{6,}$/.test(searchQuery.trim())) {
-                    e.preventDefault();
-                    handleBarcodeScanned(searchQuery.trim());
-                    setSearchQuery('');
-                  }
-                }}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-11 pr-24 py-3.5 bg-white border border-slate-200 rounded-[12px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-[#0057cd] transition-all shadow-sm text-sm"
-              />
-              <div className="absolute inset-y-0 right-0 pr-2 flex items-center gap-1.5">
-                {searchQuery && (
-                  <button
-                    onClick={() => { setSearchQuery(""); }}
-                    className="p-1 text-slate-400 hover:text-slate-700"
-                  >
-                    <X size={16} />
-                  </button>
-                )}
-                <div
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider select-none transition-all ${isBarcodeLoading
-                      ? 'bg-sky-500 text-white animate-pulse shadow-sm shadow-sky-500/50'
-                      : 'bg-sky-50 text-sky-700 border border-sky-200/60'
-                    }`}
-                  title="Máy quét Barcode USB / Camera sẵn sàng"
-                >
-
-                </div>
-              </div>
+          {/* Hàng 1: Thanh tìm kiếm chiếm trọn chiều ngang để luôn thấy rõ chữ khi gõ */}
+          <div className="relative w-full">
+            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+              {isBarcodeLoading ? (
+                <Loader2 size={18} className="animate-spin text-sky-600" />
+              ) : loading ? (
+                <Loader2 size={18} className="animate-spin text-emerald-600" />
+              ) : (
+                <SearchIcon size={18} />
+              )}
             </div>
+            <input
+              type="text"
+              placeholder="Nhập tên thuốc, hoạt chất hoặc quét mã vạch Barcode (USB Scanner)..."
+              value={searchQuery}
+              onFocus={() => { if (searchResults.length > 0) setIsDropdownOpen(true); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery && /^\d{6,}$/.test(searchQuery.trim())) {
+                  e.preventDefault();
+                  handleBarcodeScanned(searchQuery.trim());
+                  setSearchQuery('');
+                }
+              }}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={`w-full pl-11 ${isBarcodeLoading ? 'pr-32' : 'pr-10'} py-3.5 bg-white border border-slate-200 rounded-[12px] text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-[#0057cd] transition-all shadow-sm text-sm`}
+            />
+            <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center gap-1.5">
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => { setSearchQuery(""); }}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  title="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={16} />
+                </button>
+              )}
+              {isBarcodeLoading && (
+                <div
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider select-none bg-sky-500 text-white animate-pulse shadow-sm shadow-sky-500/50"
+                  title="Đang xử lý mã vạch"
+                >
+                  Đang quét
+                </div>
+              )}
+            </div>
+
+            {/* Kết quả tìm kiếm dropdown neo sát ngay dưới ô nhập */}
+            {isDropdownOpen && searchResults.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-2 bg-white rounded-xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto z-40 divide-y divide-slate-100">
+                <div className="p-2 bg-slate-50 text-[11px] font-bold text-slate-500 flex justify-between items-center sticky top-0 border-b border-slate-100">
+                  <span>Tìm thấy {searchResults.length} kết quả</span>
+                  <span className="text-[10px] text-slate-400">Nhấn Esc để đóng</span>
+                </div>
+                {searchResults.map((med) => {
+                  const totalStock = med.stock || 0;
+                  const unitOptions = buildUnitOptions(med);
+                  const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
+                  const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
+                  const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
+                  const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
+                  const packageUnitName = getLargestUnitOption(unitOptions).unitName || med.unit || 'Hộp';
+
+                  return (
+                    <button
+                      key={med.id || med._id}
+                      onClick={() => { addToCart(med); setIsDropdownOpen(false); }}
+                      className="w-full p-3.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between group"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900 text-[14px] group-hover:text-[#0057cd] transition-colors">{med.name}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{med.category} | Hoạt chất: {med.active_ingredient || "N/A"}</div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            📦 {unopenedBoxes} {packageUnitName} nguyên
+                          </span>
+                          {boxCap > 1 && (
+                            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                              💊 Hộp lẻ: {openedUnits} {baseUnitName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 flex flex-col items-end">
+                        <div className="font-bold text-[#0057cd]">{med.price?.toLocaleString()}₫</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 font-semibold">Tổng tồn: {totalStock} {baseUnitName}</div>
+                        {totalStock <= 0 && (
+                          <span className="text-[9px] font-bold text-rose-500 mt-1 uppercase border border-rose-200 bg-rose-50 px-1.5 py-0.5 rounded">Hết hàng - Tìm thay thế</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Hàng 2: Các nút thao tác nhanh tự xuống dòng khi màn hình hẹp để không bị cắt mép phải */}
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
+              type="button"
               onClick={() => setIsLiveCameraOpen(true)}
-              className="px-4 py-3.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
+              className="px-3.5 py-2.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
               title="Bật Camera máy tính quét trực tiếp mã vạch sản phẩm để thêm vào giỏ hàng"
             >
               <Camera size={15} /> Quét bằng Camera
             </button>
             <button
+              type="button"
               onClick={() => setIsWifiScannerOpen(true)}
-              className="px-4 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
+              className="px-3.5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
               title="Dùng điện thoại di động quét mã vạch sản phẩm không dây"
             >
               <Wifi size={15} /> Quét bằng điện thoại
             </button>
             <button
+              type="button"
               onClick={() => setTranslateModalOpen(true)}
-              className="px-4 py-3.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
+              className="px-3.5 py-2.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
               title="Phiên dịch trực tiếp hai chiều với khách nước ngoài"
             >
               <Globe size={15} /> Dịch cho khách nước ngoài
             </button>
             <button
+              type="button"
               onClick={() => setVoiceModalOpen(true)}
-              className="px-5 py-3.5 bg-gradient-to-r from-purple-600 to-[#0057cd] hover:from-purple-700 hover:to-[#00419e] text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
+              className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-[#0057cd] hover:from-purple-700 hover:to-[#00419e] text-white font-extrabold rounded-[12px] flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer text-xs uppercase tracking-wider shrink-0"
             >
               <Sparkles size={15} /> Ghi âm tư vấn khách
             </button>
@@ -2205,54 +2250,6 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
               </button>
             )}
           </div>
-
-          {/* Kết quả tìm kiếm dropdown */}
-          {isDropdownOpen && searchResults.length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-2 bg-white rounded-xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto z-40 divide-y divide-slate-100">
-              <div className="p-2 bg-slate-50 text-[11px] font-bold text-slate-500 flex justify-between items-center sticky top-0 border-b border-slate-100">
-                <span>Tìm thấy {searchResults.length} kết quả</span>
-                <span className="text-[10px] text-slate-400">Nhấn Esc để đóng</span>
-              </div>
-              {searchResults.map((med) => {
-                const totalStock = med.stock || 0;
-                const unitOptions = buildUnitOptions(med);
-                const boxCap = med.boxCapacity || Math.max(...unitOptions.map((u: any) => getUnitFactor(u)), 1);
-                const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
-                const openedUnits = med.openedBoxUnits !== undefined ? med.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
-                const baseUnitName = med.baseUnit || resolveBaseUnitLabel(med, getBaseUnitOption(unitOptions));
-
-                return (
-                  <button
-                    key={med.id || med._id}
-                    onClick={() => { addToCart(med); setIsDropdownOpen(false); }}
-                    className="w-full p-3.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between group"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900 text-[14px] group-hover:text-[#0057cd] transition-colors">{med.name}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{med.category} | Hoạt chất: {med.active_ingredient || "N/A"}</div>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                          📦 {unopenedBoxes} {med.unit || 'Hộp'} nguyên
-                        </span>
-                        {boxCap > 1 && (
-                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                            💊 Hộp lẻ: {openedUnits} {baseUnitName}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 flex flex-col items-end">
-                      <div className="font-bold text-[#0057cd]">{med.price?.toLocaleString()}₫</div>
-                      <div className="text-[10px] text-slate-500 mt-0.5 font-semibold">Tổng tồn: {totalStock} {med.unit}</div>
-                      {totalStock <= 0 && (
-                        <span className="text-[9px] font-bold text-rose-500 mt-1 uppercase border border-rose-200 bg-rose-50 px-1.5 py-0.5 rounded">Hết hàng - Tìm thay thế</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         {error && (
@@ -2482,6 +2479,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 const unopenedBoxes = boxCap > 1 ? Math.max(0, Math.floor(totalStock / boxCap)) : totalStock;
                 const openedUnits = it.openedBoxUnits !== undefined ? it.openedBoxUnits : (boxCap > 1 ? (totalStock % boxCap) : 0);
                 const baseUnitName = it.baseUnit || resolveBaseUnitLabel(it, getBaseUnitOption(unitOptions));
+                const packageUnitName = it.packageUnit || getLargestUnitOption(unitOptions).unitName || it.unit || 'Hộp';
 
                 const factor = getUnitFactor({ unitName: it.selectedUnit || it.unit, exchangeValue: it.exchangeValue });
                 const requiredBaseQty = it.quantity * factor;
@@ -2551,7 +2549,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                         {/* Badges Kho tồn & Lô FEFO */}
                         <div className="flex flex-wrap items-center gap-2 mt-2">
                           <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200 shadow-2xs">
-                            📦 Kho: {unopenedBoxes} {it.unit || 'Hộp'} nguyên
+                            📦 Kho: {unopenedBoxes} {packageUnitName} nguyên
                           </span>
                           {boxCap > 1 && (
                             <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
@@ -3137,7 +3135,7 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
                 : "border-slate-200 text-slate-700 hover:bg-slate-50"
                 }`}
             >
-              <QrCode size={16} /> VNPay/QR
+              <QrCode size={16} /> PayOS QR
             </button>
           </div>
         </div>
@@ -3170,11 +3168,12 @@ export default function RetailView({ showToast, isShiftActive = true }: RetailVi
 
         <button
           onClick={handleCheckout}
-          disabled={cart.length === 0 || loading || cart.some(it => ((it.quantity || 1) * (it.exchangeValue || 1)) > (it.stock || 0))}
+          disabled={!isShiftActive || cart.length === 0 || loading || cart.some(it => ((it.quantity || 1) * (it.exchangeValue || 1)) > (it.stock || 0))}
+          title={!isShiftActive ? "Vui lòng check-in ca làm việc trước khi thanh toán" : undefined}
           className="w-full bg-[#0057cd] hover:bg-[#00419e] disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl py-5 shadow-sm transition-all flex items-center justify-center gap-2 font-black text-[16px] uppercase tracking-wide mt-auto cursor-pointer disabled:cursor-not-allowed"
         >
           <Printer size={20} />
-          XÁC NHẬN & IN HÓA ĐƠN
+          {!isShiftActive ? "CHƯA CHECK-IN CA LÀM VIỆC" : "XÁC NHẬN & IN HÓA ĐƠN"}
         </button>
       </div>
 
