@@ -12,6 +12,7 @@ import { InventoryTransaction } from '../purchase/schemas/inventory-transaction.
 import { DispatchOrder } from '../dispatch/schemas/dispatch-order.schema';
 import { NationalPharmaService } from '../national-pharma/national-pharma.service';
 import { MedicineMapper } from './medicine.mapper';
+import { buildSequentialBatchNo } from './batch-naming.helper';
 import {
   DEFAULT_BIN_CAPACITY,
   LOW_STOCK_RATIO,
@@ -254,10 +255,16 @@ export class MedicineService implements OnModuleInit {
           }
         }
 
+        // Ưu tiên mã lô do người dùng truyền vào; nếu bỏ trống thì sinh mã lô tuần tự LOT-YYMM-<SKU>-01 (tránh mã INIT cũ)
+        const requestedBatchNo = String(data.batchNo || '').trim();
+        const initialBatchNo =
+          requestedBatchNo ||
+          buildSequentialBatchNo(saved.sku || medIdStr.substring(0, 6), []);
+
         await this.batchModel.create({
           medicineId: medIdStr,
           branchId: 'CENTRAL_WH',
-          batchNo: `INIT-${saved.sku || medIdStr.substring(0, 6)}`,
+          batchNo: initialBatchNo,
           expDate,
           mfgDate: new Date(),
           stock: initialStock,
@@ -394,25 +401,43 @@ export class MedicineService implements OnModuleInit {
     try {
       const medicine = await this.medicineModel.findById(id).exec();
       if (!medicine) {
-        throw new RpcException('Medicine not found');
+        throw new RpcException({ statusCode: 404, message: 'Medicine not found' });
       }
 
-      // Cập nhật tồn kho ở lô INIT-BATCH nếu có tham số stock
+      // Cập nhật tồn kho trên lô chưa hủy có hạn dùng sớm nhất; nếu chưa có lô nào thì tạo lô tuần tự mới (không dùng INIT-BATCH)
       if (stock !== undefined) {
-        let initBatch = await this.batchModel.findOne({ medicineId: id, batchNo: 'INIT-BATCH' }).exec();
-        if (initBatch) {
-          initBatch.stock = stock;
-          initBatch.status = initBatch.expDate < new Date() ? 'EXPIRED' : 'ACTIVE';
-          await initBatch.save();
+        const targetBatch = await this.batchModel
+          .findOne({ medicineId: id, status: { $ne: 'DISPOSED' } })
+          .sort({ expDate: 1 })
+          .exec();
+        if (targetBatch) {
+          targetBatch.stock = stock;
+          targetBatch.status =
+            targetBatch.expDate && targetBatch.expDate < new Date() ? 'EXPIRED' : 'ACTIVE';
+          await targetBatch.save();
         } else {
-          initBatch = new this.batchModel({
+          const existingBatches = await this.batchModel
+            .find({ medicineId: id })
+            .select('batchNo')
+            .lean()
+            .exec();
+          const newBatchNo = buildSequentialBatchNo(
+            medicine.sku || String(id).substring(0, 6),
+            existingBatches.map((b: any) => b.batchNo),
+          );
+          const fallbackExp = medicine.expiry_date
+            ? new Date(medicine.expiry_date)
+            : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+          const newBatch = new this.batchModel({
             medicineId: id,
-            batchNo: 'INIT-BATCH',
-            expDate: medicine.expiry_date ? new Date(medicine.expiry_date) : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+            branchId: 'CENTRAL_WH',
+            batchNo: newBatchNo,
+            mfgDate: new Date(),
+            expDate: fallbackExp,
             stock: stock,
-            status: 'ACTIVE'
+            status: fallbackExp < new Date() ? 'EXPIRED' : 'ACTIVE',
           });
-          await initBatch.save();
+          await newBatch.save();
         }
       }
 
