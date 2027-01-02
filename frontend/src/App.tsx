@@ -285,7 +285,6 @@ export default function App() {
               <Route path="goods-receipt/scan" element={<GoodsReceiptInspectionPage />} />
               <Route path="mobile-ai-inspection" element={<MobileAIInspection />} />
               <Route path="audit-logs" element={<AuditLogs />} />
-              <Route path="ai-tokens" element={<AiTokenDashboard />} />
               <Route path="ai-insights" element={<AIInsights />} />
               <Route path="ai-forecast" element={<AIForecast />} />
               <Route path="rfq" element={<RFQManagement />} />
