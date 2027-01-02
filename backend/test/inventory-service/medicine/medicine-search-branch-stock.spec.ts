@@ -147,4 +147,37 @@ describe('Kiểm thử tính toán Tồn kho Chi nhánh khi Tìm kiếm Thuốc 
       expect(dto.stock).not.toBe(3344);
     });
   });
+
+  // =========================================================================
+  // 4. resolveBranchBalanceStock — Fallback an toàn sang medicinebatches của chính CN
+  // =========================================================================
+  describe('4. resolveBranchBalanceStock (chống báo ảo hết hàng khi lệch DB chi nhánh)', () => {
+    it('[Normal] Thiếu balance và branch_inventories nhưng medicinebatches chi nhánh còn lô ACTIVE -> trả đúng tổng lô CN', () => {
+      const branchBatches = [
+        { batchNo: 'LOT-PAN-2026-01', stock: 350, status: 'ACTIVE', branchId: 'BR-001' },
+        { batchNo: 'LOT-PAN-2026-02', stock: 150, status: 'ACTIVE', branchId: 'BR-001' },
+      ];
+      const stock = MedicineMapper.resolveBranchBalanceStock(false, undefined, [], branchBatches);
+      expect(stock).toBe(500);
+    });
+
+    it('[Boundary] Đã có bản ghi balance = 0 thì giữ nguyên 0, KHÔNG lấy ngược từ medicinebatches cũ', () => {
+      const branchBatches = [
+        { batchNo: 'LOT-PAN-2026-01', stock: 350, status: 'ACTIVE', branchId: 'BR-001' },
+      ];
+      const stock = MedicineMapper.resolveBranchBalanceStock(true, 0, [], branchBatches);
+      expect(stock).toBe(0);
+    });
+
+    it('[Abnormal] Bỏ qua các lô EXPIRED/QUARANTINED/DISPOSED hoặc tồn âm khi fallback từ medicinebatches', () => {
+      const branchBatches = [
+        { batchNo: 'LOT-EXP', stock: 100, status: 'EXPIRED' },
+        { batchNo: 'LOT-Q', stock: 50, status: 'QUARANTINED' },
+        { batchNo: 'LOT-D', stock: 25, status: 'DISPOSED' },
+        { batchNo: 'LOT-NEG', stock: -10, status: 'ACTIVE' },
+      ];
+      const stock = MedicineMapper.resolveBranchBalanceStock(false, undefined, [], branchBatches);
+      expect(stock).toBe(0);
+    });
+  });
 });
