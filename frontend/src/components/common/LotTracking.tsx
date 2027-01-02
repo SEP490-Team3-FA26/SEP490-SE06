@@ -96,7 +96,7 @@ export function LotTracking() {
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
 
   // Một số gợi ý lô mẫu để người dùng dễ thử nghiệm
-  const mockSuggestedLots = ["LOT-DHG-2026", "INIT-BATCH", "LOT-2026-A", "LOT-2026-B"];
+  const mockSuggestedLots = ["LOT-DHG-2026", "LOT-2701-PARA-01", "LOT-2026-A", "LOT-2026-B"];
 
   useEffect(() => {
     const qBatch = searchParams.get("batchNo");
@@ -341,7 +341,7 @@ export function LotTracking() {
                 value={searchBatchNo}
                 onChange={(e) => setSearchBatchNo(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSearch(searchBatchNo)}
-                placeholder="Ví dụ: LOT-DHG-2026, INIT-BATCH, LOT-2026-A..."
+                placeholder="Ví dụ: LOT-DHG-2026, LOT-2701-PARA-01, LOT-2026-A..."
                 className="w-full pl-10 pr-4 py-3 bg-slate-50 border-2 border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 outline-none transition-all text-sm font-medium"
               />
             </div>

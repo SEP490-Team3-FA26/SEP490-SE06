@@ -5,6 +5,7 @@ export enum TokenType {
   EMAIL_VERIFICATION = 'email_verification',
   PASSWORD_RESET = 'password_reset',
   TWO_FACTOR = 'two_factor',
+  CHANGE_PASSWORD_OTP = 'change_password_otp',
 }
 
 @Schema({ timestamps: true })

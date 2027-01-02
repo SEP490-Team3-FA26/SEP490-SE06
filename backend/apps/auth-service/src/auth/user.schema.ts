@@ -14,23 +14,6 @@ export enum UserRole {
 
 export type UserDocument = User & Document;
 
-/**
- * Chuẩn hóa số điện thoại Việt Nam (+84 / 84 -> 0) ở tầng Schema DB.
- * Chuyển chuỗi rỗng thành undefined để tương thích với sparse unique index.
- */
-function normalizePhoneForSchema(raw?: string | null): string | undefined {
-  if (raw === null || raw === undefined) return undefined;
-  const cleaned = String(raw).replace(/[\s.-]/g, '').trim();
-  if (!cleaned) return undefined;
-  if (cleaned.startsWith('+84') && cleaned.length === 12) {
-    return '0' + cleaned.slice(3);
-  }
-  if (cleaned.startsWith('84') && cleaned.length === 11) {
-    return '0' + cleaned.slice(2);
-  }
-  return cleaned;
-}
-
 @Schema({ timestamps: true })
 export class User extends Document {
   /** Email dùng để đăng nhập và nhận thông báo hệ thống (Duy nhất trong hệ thống) */
@@ -325,3 +308,19 @@ UserSchema.pre('updateOne', function (next) {
   next();
 });
 
+/**
+ * Chuẩn hóa số điện thoại Việt Nam (+84 / 84 -> 0) ở tầng Schema DB.
+ * Chuyển chuỗi rỗng thành undefined để tương thích với sparse unique index.
+ */
+function normalizePhoneForSchema(raw?: string | null): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const cleaned = String(raw).replace(/[\s.-]/g, '').trim();
+  if (!cleaned) return undefined;
+  if (cleaned.startsWith('+84') && cleaned.length === 12) {
+    return '0' + cleaned.slice(3);
+  }
+  if (cleaned.startsWith('84') && cleaned.length === 11) {
+    return '0' + cleaned.slice(2);
+  }
+  return cleaned;
+}

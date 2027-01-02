@@ -618,8 +618,10 @@ export class PrescriptionController implements OnModuleInit {
     }
   }
 
+  // Chỉ cho phép dược sĩ / nhân sự có thẩm quyền sử dụng tư vấn triệu chứng AI (chặn khách hàng user)
   @Post("symptom-consult")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("pharmacist", "branch", "head_branch", "director", "admin")
   async textConsult(
     @Body("symptoms") symptoms: string,
     @Body("branch_id") branchId?: string,

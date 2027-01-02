@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsEmail, IsString, MinLength, MaxLength, IsOptional, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { STRONG_PASSWORD_MESSAGE, STRONG_PASSWORD_REGEX } from '../../utils/security/password-policy';
 
 export enum UserRole {
   ADMIN = 'admin',
@@ -15,26 +16,27 @@ export enum UserRole {
 }
 
 export class RegisterDto {
-  @ApiProperty({ example: 'Nguyễn Văn A' })
+
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(2)
   @MaxLength(100, { message: 'Họ và tên không được vượt quá 100 ký tự' })
   fullName: string;
 
-  @ApiProperty({ example: 'nguyenvana@wdp301.com' })
+
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsEmail({}, { message: 'Email không hợp lệ' })
   @MaxLength(254, { message: 'Email không được vượt quá 254 ký tự' })
   email: string;
 
-  @ApiProperty({ example: 'abccamon' })
+
   @IsString()
-  @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
-  @MaxLength(100)
+  @MinLength(8, { message: STRONG_PASSWORD_MESSAGE })
+  @MaxLength(100, { message: 'Mật khẩu không được vượt quá 100 ký tự' })
+  @Matches(STRONG_PASSWORD_REGEX, { message: STRONG_PASSWORD_MESSAGE })
   password: string;
 
-  @ApiProperty({ example: '0901234567', required: false })
+
   @Transform(({ value }) => {
     if (typeof value !== 'string') return value;
     const cleaned = value.replace(/[\s.-]+/g, '').trim();

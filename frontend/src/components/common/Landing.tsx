@@ -131,6 +131,16 @@ export function Landing() {
   const cartIconRef = useRef<HTMLAnchorElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const [openFAQ, setOpenFAQ] = useState<number | null>(null);
+  // Trạng thái mở modal đọc nhanh bài viết sức khỏe và chính sách footer
+  const [selectedArticle, setSelectedArticle] = useState<{
+    title: string;
+    category: string;
+    date: string;
+    author: string;
+    image: string;
+    summary: string;
+  } | null>(null);
+  const [activePolicyModal, setActivePolicyModal] = useState<"privacy" | "terms" | "shipping" | null>(null);
 
   // Authentication & Role Detection
   const [user, setUser] = useState<any>(null);
@@ -1316,7 +1326,7 @@ export function Landing() {
             <span className="text-xs font-black text-[#0057cd] uppercase tracking-widest mb-1 block">{t("landing:articles.eyebrow")}</span>
             <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">{t("landing:articles.title")}</h2>
           </div>
-          <Link to="/customer/consultant" className="text-xs font-black text-[#0057cd] hover:underline flex items-center gap-1">
+          <Link to="/customer/ai-consult" className="text-xs font-black text-[#0057cd] hover:underline flex items-center gap-1">
             {t("landing:articles.viewMore")} <ArrowRight size={14} />
           </Link>
         </div>
@@ -1328,24 +1338,45 @@ export function Landing() {
               category: t("landing:articles.post1Category"),
               date: formatDate("2026-09-14", currentLng),
               author: t("landing:articles.post1Author"),
-              image: "https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?w=500&auto=format&fit=crop&q=60"
+              image: "https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?w=500&auto=format&fit=crop&q=60",
+              summary: currentLng.startsWith("en")
+                ? "Consult a licensed pharmacist before combining over-the-counter medicines with prescription regimens, and always check active ingredients to prevent double dosing."
+                : "Hãy tham khảo ý kiến dược sĩ trước khi kết hợp thuốc không kê đơn với đơn thuốc đang điều trị, đồng thời kiểm tra kỹ hoạt chất để tránh trùng liều."
             },
             {
               title: t("landing:articles.post2Title"),
               category: t("landing:articles.post2Category"),
               date: formatDate("2026-09-12", currentLng),
               author: t("landing:articles.post2Author"),
-              image: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=500&auto=format&fit=crop&q=60"
+              image: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=500&auto=format&fit=crop&q=60",
+              summary: currentLng.startsWith("en")
+                ? "Store medicines in a dry place below 30°C away from direct sunlight. Verify batch numbers and expiry dates before each use, especially for antibiotics and supplements."
+                : "Bảo quản thuốc ở nơi khô ráo dưới 30°C, tránh ánh nắng trực tiếp. Luôn kiểm tra số lô và hạn sử dụng trước khi dùng, đặc biệt với kháng sinh và thực phẩm bổ sung."
             },
             {
               title: t("landing:articles.post3Title"),
               category: t("landing:articles.post3Category"),
               date: formatDate("2026-09-10", currentLng),
               author: t("landing:articles.post3Author"),
-              image: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=500&auto=format&fit=crop&q=60"
+              image: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=500&auto=format&fit=crop&q=60",
+              summary: currentLng.startsWith("en")
+                ? "Consistent sleep, balanced hydration, and timely preventive care help reduce seasonal illness risks. Use our AI Pharmacist assistant for preliminary OTC guidance."
+                : "Duy trì giấc ngủ đều đặn, uống đủ nước và chăm sóc phòng ngừa đúng lúc giúp giảm nguy cơ mắc bệnh theo mùa. Bạn có thể hỏi nhanh Trợ lý Dược sĩ AI để được hướng dẫn sơ bộ."
             }
           ].map((post, idx) => (
-            <div key={idx} className="bg-white rounded-2xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-lg transition-all group flex flex-col">
+            <div
+              key={idx}
+              role="button"
+              tabIndex={0}
+              onClick={() => setSelectedArticle(post)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setSelectedArticle(post);
+                }
+              }}
+              className="bg-white rounded-2xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-lg transition-all group flex flex-col cursor-pointer"
+            >
               <div className="h-44 overflow-hidden relative">
                 <img
                   src={post.image}
@@ -1496,9 +1527,9 @@ export function Landing() {
         <div className="max-w-7xl mx-auto border-t border-slate-800 pt-6 flex flex-col md:flex-row items-center justify-between text-slate-500 text-[11px] gap-2">
           <p>{t("landing:footer.copyright")}</p>
           <div className="flex gap-4">
-            <a href="#" className="hover:text-white">{t("landing:footer.privacyPolicy")}</a>
-            <a href="#" className="hover:text-white">{t("landing:footer.terms")}</a>
-            <a href="#" className="hover:text-white">{t("landing:footer.shippingPolicy")}</a>
+            <button type="button" onClick={() => setActivePolicyModal("privacy")} className="hover:text-white cursor-pointer">{t("landing:footer.privacyPolicy")}</button>
+            <button type="button" onClick={() => setActivePolicyModal("terms")} className="hover:text-white cursor-pointer">{t("landing:footer.terms")}</button>
+            <button type="button" onClick={() => setActivePolicyModal("shipping")} className="hover:text-white cursor-pointer">{t("landing:footer.shippingPolicy")}</button>
           </div>
         </div>
       </footer>
@@ -1615,6 +1646,106 @@ export function Landing() {
       )}
 
             {/* Đã đồng bộ sang trang chi tiết /customer/product/:id chuẩn Long Châu (Issue #267) */}
+
+      {/* Modal đọc tóm tắt bài viết sức khỏe */}
+      {selectedArticle && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => setSelectedArticle(null)}
+        >
+          <div
+            className="bg-white rounded-[24px] max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedArticle(null)}
+              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/90 text-slate-600 hover:text-slate-900 flex items-center justify-center shadow cursor-pointer"
+              aria-label="Đóng"
+            >
+              <X size={16} />
+            </button>
+            <img src={selectedArticle.image} alt={selectedArticle.title} className="w-full h-48 object-cover" />
+            <div className="p-6 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0057cd]">
+                <span className="px-2.5 py-0.5 rounded-md bg-blue-50">{selectedArticle.category}</span>
+                <span className="text-slate-400 font-medium">{selectedArticle.date} • {selectedArticle.author}</span>
+              </div>
+              <h3 className="text-lg font-black text-slate-900 leading-snug">{selectedArticle.title}</h3>
+              <p className="text-sm text-slate-600 leading-relaxed">{selectedArticle.summary}</p>
+              <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setSelectedArticle(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  {currentLng.startsWith("en") ? "Close" : "Đóng"}
+                </button>
+                <Link
+                  to="/customer/ai-consult"
+                  onClick={() => setSelectedArticle(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-black bg-[#0057cd] text-white hover:bg-[#00419e] flex items-center gap-1.5"
+                >
+                  {currentLng.startsWith("en") ? "Ask AI Pharmacist" : "Tư vấn cùng Dược sĩ AI"} <ArrowRight size={14} />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal chính sách bảo mật / điều khoản / giao hàng từ footer */}
+      {activePolicyModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => setActivePolicyModal(null)}
+        >
+          <div
+            className="bg-white rounded-[24px] max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <h3 className="text-lg font-black text-slate-900">
+                {activePolicyModal === "privacy"
+                  ? t("landing:footer.privacyPolicy")
+                  : activePolicyModal === "terms"
+                    ? t("landing:footer.terms")
+                    : t("landing:footer.shippingPolicy")}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActivePolicyModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {activePolicyModal === "privacy"
+                ? (currentLng.startsWith("en")
+                    ? "ABC Pharmacy protects customer accounts, medical records, and order data using encrypted transport, role-based access control, and strict PII masking on public lookups."
+                    : "ABC Pharmacy bảo vệ tài khoản, hồ sơ sức khỏe và dữ liệu đơn hàng bằng truyền tải mã hóa, phân quyền chặt chẽ (RBAC) và che mờ thông tin cá nhân trên các tra cứu công khai.")
+                : activePolicyModal === "terms"
+                  ? (currentLng.startsWith("en")
+                      ? "Prescription medicines (Rx) cannot be ordered directly online without pharmacist verification at the branch counter. Online orders apply exclusively to OTC products and supplements."
+                      : "Thuốc kê đơn (Rx) không được đặt mua trực tuyến khi chưa có dược sĩ xác minh tại quầy chi nhánh. Đơn online chỉ áp dụng cho thuốc không kê đơn (OTC) và thực phẩm bảo vệ sức khỏe.")
+                  : (currentLng.startsWith("en")
+                      ? "Orders are dispatched from the nearest GPP-certified branch with batch/FEFO traceability and temperature-controlled packaging where required. Delivery times depend on destination distance."
+                      : "Đơn hàng được điều phối từ chi nhánh đạt chuẩn GPP gần nhất với truy xuất lô/FEFO rõ ràng và bảo quản nhiệt độ phù hợp. Thời gian giao phụ thuộc khoảng cách khu vực nhận.")}
+            </p>
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActivePolicyModal(null)}
+                className="px-4 py-2 rounded-xl bg-[#0057cd] text-white text-xs font-black hover:bg-[#00419e] cursor-pointer"
+              >
+                {currentLng.startsWith("en") ? "Understood" : "Đã hiểu"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Dược sĩ Bồ Câu AI nổi ở góc phải (đã gộp linh vật và khung chat) */}
       <ChatWidget />
