@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Loader2, 
   Search,
   Filter,
@@ -818,8 +819,16 @@ function LeafletBranchMap({
 }
 
 export function SupplyChainDashboard() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/director')
+    ? '/director'
+    : location.pathname.startsWith('/warehouse')
+      ? '/warehouse'
+      : '/admin';
   const [currentView, setCurrentView] = useState<'monitor' | 'anomalies'>('monitor');
   const [activeTab, setActiveTab] = useState<'critical' | 'all'>('critical');
+  const [investigationFilter, setInvestigationFilter] = useState<'ALL' | 'HIGH' | 'MEDIUM'>('ALL');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isRefreshingModel, setIsRefreshingModel] = useState(false);
 
@@ -1549,8 +1558,14 @@ export function SupplyChainDashboard() {
                     <div className="scd-panel-title">Dự báo hết hàng</div>
                     <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 500 }}>Mức tồn kho tính toán bởi AI so với tốc độ tiêu thụ hiện tại</span>
                   </div>
-                  <button className="scd-btn scd-btn-secondary" style={{ padding: '6px 12px', fontSize: '12px' }}>
-                    30 ngày tới
+                  <button
+                    type="button"
+                    className="scd-btn scd-btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '12px', cursor: 'pointer' }}
+                    title="Nhấn để đổi chu kỳ dự báo (7 / 30 / 90 ngày)"
+                    onClick={() => setPeriodDays((prev) => (prev === 7 ? 30 : prev === 30 ? 90 : 7))}
+                  >
+                    {periodDays} ngày tới
                   </button>
                 </div>
 
@@ -1618,8 +1633,36 @@ export function SupplyChainDashboard() {
                 <div className="scd-panel-header" style={{ marginBottom: 12 }}>
                   <div className="scd-panel-title">Hoạt động điều tra đang diễn ra</div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="scd-btn scd-btn-secondary" style={{ padding: 6 }}><Filter size={14} /></button>
-                    <button className="scd-btn scd-btn-secondary" style={{ padding: 6 }} onClick={handleExportCSV}><Download size={14} /></button>
+                    <button
+                      type="button"
+                      className="scd-btn scd-btn-secondary"
+                      style={{
+                        padding: '6px 10px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: '11px',
+                        borderColor: investigationFilter !== 'ALL' ? '#0057cd' : undefined,
+                        color: investigationFilter !== 'ALL' ? '#0057cd' : undefined,
+                      }}
+                      title="Lọc bất thường theo mức độ: Tất cả / Cao / Trung bình"
+                      onClick={() =>
+                        setInvestigationFilter((prev) =>
+                          prev === 'ALL' ? 'HIGH' : prev === 'HIGH' ? 'MEDIUM' : 'ALL',
+                        )
+                      }
+                    >
+                      <Filter size={14} />
+                      <span>
+                        {investigationFilter === 'ALL'
+                          ? 'Tất cả'
+                          : investigationFilter === 'HIGH'
+                            ? 'Cao'
+                            : 'Trung bình'}
+                      </span>
+                    </button>
+                    <button type="button" className="scd-btn scd-btn-secondary" style={{ padding: 6, cursor: 'pointer' }} title="Xuất báo cáo CSV" onClick={handleExportCSV}><Download size={14} /></button>
                   </div>
                 </div>
 
@@ -1627,72 +1670,84 @@ export function SupplyChainDashboard() {
                   <table className="scd-data-table">
                     <thead>
                       <tr>
-                        <th>Chi nhánh / Mã số</th>
+                        <th>Chi nhánh / Sản phẩm</th>
                         <th>Loại bất thường</th>
-                        <th>Trạng thái</th>
+                        <th>Mức độ</th>
                         <th>Thao tác</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr>
-                        <td>
-                          <div className="scd-item-name">Chi nhánh Quận 7</div>
-                          <div className="scd-item-sub">AN-7829-X</div>
-                        </td>
-                        <td>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '12px', fontWeight: 700, color: '#ef4444' }}>
-                            <AlertCircle size={13} /> Chênh lệch số liệu
-                          </span>
-                        </td>
-                        <td>
-                          <span className="scd-badge orange">ĐANG ĐÁNH GIÁ</span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <span className="scd-action-link" style={{ fontSize: '12.5px' }} onClick={() => setSelectedItem(MOCK_MEDICINES[0])}>Kiểm toán</span>
-                            <span className="scd-action-link" style={{ fontSize: '12.5px', color: '#64748b' }}>Liên hệ</span>
-                          </div>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <div className="scd-item-name">Chi nhánh Quận 1</div>
-                          <div className="scd-item-sub">AN-7830-Y</div>
-                        </td>
-                        <td>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '12px', fontWeight: 700, color: '#f97316' }}>
-                            <TrendingUp size={13} /> Nhu cầu tăng vọt
-                          </span>
-                        </td>
-                        <td>
-                          <span className="scd-badge blue">ĐANG GIÁM SÁT</span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <span className="scd-action-link" style={{ fontSize: '12.5px' }} onClick={() => setSelectedItem(MOCK_MEDICINES[1])}>Bổ sung</span>
-                            <span className="scd-action-link" style={{ fontSize: '12.5px', color: '#64748b' }}>Chi tiết</span>
-                          </div>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <div className="scd-item-name">Kho trung tâm</div>
-                          <div className="scd-item-sub">AN-7831-Z</div>
-                        </td>
-                        <td>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '12px', fontWeight: 700, color: '#3b82f6' }}>
-                            <FileText size={13} /> Sai lệch dữ liệu
-                          </span>
-                        </td>
-                        <td>
-                          <span className="scd-badge sky">ĐÃ XỬ LÝ</span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <span className="scd-action-link" style={{ fontSize: '12.5px', color: '#0284c7' }}>Đã lưu trữ</span>
-                          </div>
-                        </td>
-                      </tr>
+                      {(() => {
+                        const rows = finalAnomalies
+                          .filter((a) => {
+                            const score = Math.abs(a.statistics?.zScore ?? 0);
+                            if (investigationFilter === 'HIGH') return a.severity === 'HIGH' || score >= zScore;
+                            if (investigationFilter === 'MEDIUM') return a.severity === 'MEDIUM' && score < zScore;
+                            return true;
+                          })
+                          .slice(0, 5);
+
+                        if (rows.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={4} style={{ textAlign: 'center', padding: '18px 12px', color: '#64748b', fontSize: '12.5px' }}>
+                                Không có bất thường nào khớp bộ lọc hiện tại.
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return rows.map((a, idx) => {
+                          const score = a.statistics?.zScore ?? 0;
+                          const isHigh = a.severity === 'HIGH' || Math.abs(score) >= zScore;
+                          // Hiển thị nhãn loại bất thường theo đúng enum AnomalyItem
+                          const anomalyLabel =
+                            a.anomalyType === 'SPIKE_EXPORT'
+                              ? 'Xuất kho tăng vọt'
+                              : a.anomalyType === 'UNUSUAL_LOW'
+                                ? 'Sụt giảm bất thường'
+                                : 'Điều chỉnh lớn';
+                          return (
+                            <tr key={`${a.id || a.medicineId}-${idx}`}>
+                              <td>
+                                <div className="scd-item-name">{a.medicineName || 'Dược phẩm'}</div>
+                                <div className="scd-item-sub">{a.performedBy || a.category || 'Toàn chuỗi'} · Z={Number(score).toFixed(2)}σ</div>
+                              </td>
+                              <td>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '12px', fontWeight: 700, color: isHigh ? '#ef4444' : '#f97316' }}>
+                                  {isHigh ? <AlertCircle size={13} /> : <TrendingUp size={13} />}
+                                  {anomalyLabel}
+                                </span>
+                              </td>
+                              <td>
+                                <span className={`scd-badge ${isHigh ? 'orange' : 'blue'}`}>
+                                  {isHigh ? 'MỨC CAO' : 'ĐANG GIÁM SÁT'}
+                                </span>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    className="scd-action-link"
+                                    style={{ fontSize: '12.5px', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                                    onClick={() => setSelectedAnomaly(a)}
+                                  >
+                                    Chi tiết
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="scd-action-link"
+                                    style={{ fontSize: '12.5px', color: '#64748b', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                                    onClick={() => navigate(basePath === '/warehouse' ? '/warehouse/inventory' : `${basePath}/branches`)}
+                                  >
+                                    {basePath === '/warehouse' ? 'Xem kho' : 'Liên hệ'}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
                     </tbody>
                   </table>
                 </div>

@@ -37,6 +37,8 @@ export function Inventory() {
   const [lowStockReport, setLowStockReport] = useState<any[]>([]);
   const [lowStockLoading, setLowStockLoading] = useState(false);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  // Trạng thái mở menu thao tác mở rộng (...) trên từng dòng bảng tồn kho / sắp hết hàng
+  const [openActionMenuKey, setOpenActionMenuKey] = useState<string | null>(null);
 
   // Import - Export - Stock Report States
   const [reportData, setReportData] = useState<any[]>([]);
@@ -236,6 +238,110 @@ export function Inventory() {
   };
 
 
+
+  const getInventoryBasePath = () => {
+    const path = window.location.pathname;
+    if (path.startsWith('/warehouse')) return '/warehouse';
+    if (path.startsWith('/director')) return '/director';
+    return '/admin';
+  };
+
+  // Menu thao tác bổ sung cho nút (...) ở bảng tồn kho và bảng báo cáo sắp hết hàng
+  const renderActionMenu = (item: any, menuKey: string) => {
+    const basePath = getInventoryBasePath();
+    const isOpen = openActionMenuKey === menuKey;
+    return (
+      <div className="relative inline-flex">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenActionMenuKey(isOpen ? null : menuKey);
+          }}
+          className="text-slate-400 hover:text-slate-700 transition-colors p-1.5 rounded-lg hover:bg-slate-100 border border-transparent hover:border-slate-200 cursor-pointer"
+          title="Thao tác khác"
+          aria-expanded={isOpen}
+        >
+          <MoreHorizontal size={15} />
+        </button>
+        {isOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-20"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenActionMenuKey(null);
+              }}
+            />
+            <div className="absolute right-0 top-full mt-1 w-52 rounded-xl bg-white border border-slate-200 shadow-xl z-30 py-1.5 text-left text-xs animate-in fade-in zoom-in-95 duration-100">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionMenuKey(null);
+                  fetchMedicineDetails(item.id);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-slate-700 hover:bg-blue-50 hover:text-[#0057cd] font-semibold transition-colors cursor-pointer"
+              >
+                <Eye size={14} /> Xem chi tiết &amp; lô hạn
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionMenuKey(null);
+                  setEditingMedicine(item);
+                  setEditModalOpen(true);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-slate-700 hover:bg-amber-50 hover:text-amber-700 font-semibold transition-colors cursor-pointer"
+              >
+                <Edit2 size={14} /> Sửa thông tin thuốc
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionMenuKey(null);
+                  openPriceTiersModal(item);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-slate-700 hover:bg-sky-50 hover:text-sky-700 font-semibold transition-colors cursor-pointer"
+              >
+                <Tag size={14} /> Cấu hình giá bán sỉ
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionMenuKey(null);
+                  navigate(`${basePath}/inventory/lot-tracking`);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-slate-700 hover:bg-slate-50 font-semibold transition-colors cursor-pointer"
+              >
+                <Package size={14} /> Theo dõi lô thuốc
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenActionMenuKey(null);
+                  navigate(basePath === '/warehouse' ? '/warehouse/inventory/import' : basePath === '/admin' ? '/admin/inventory/import' : '/director/inventory', {
+                    state: basePath === '/warehouse'
+                      ? {
+                          prefillPrItems: [{ medicineId: item.id, quantity: Math.max(20, (item.minStock || 50) * 2 - (item.stock || 0)) }]
+                        }
+                      : undefined
+                  });
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-amber-700 hover:bg-amber-50 font-semibold transition-colors cursor-pointer border-t border-slate-100 mt-1 pt-2"
+              >
+                <Truck size={14} /> {basePath === '/warehouse' ? 'Lập yêu cầu nhập hàng' : 'Kiểm tra tồn kho'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     fetchStats();
@@ -719,8 +825,8 @@ export function Inventory() {
                       {item.stock <= item.minStock && (
                         <button
                           onClick={() => {
-                            const isWarehouse = window.location.pathname.startsWith('/warehouse');
-                            const importPath = isWarehouse ? '/warehouse/inventory/import/new' : '/admin/inventory/import/new';
+                            const basePath = getInventoryBasePath();
+                            const importPath = basePath === '/warehouse' ? '/warehouse/inventory/import' : basePath === '/admin' ? '/admin/inventory/import' : '/director/inventory';
                             navigate(importPath, {
                               state: {
                                 prefillPrItems: [{ medicineId: item.id, quantity: Math.max(20, (item.minStock || 50) * 2 - item.stock) }]
@@ -757,9 +863,7 @@ export function Inventory() {
                       >
                         <Eye size={15} />
                       </button>
-                      <button className="text-slate-400 hover:text-slate-700 transition-colors p-1.5 rounded-lg hover:bg-slate-100 border border-transparent hover:border-slate-200">
-                        <MoreHorizontal size={15} />
-                      </button>
+                      {renderActionMenu(item, `inv-${item.id}`)}
                     </td>
                   </tr>
                 ))}
@@ -901,8 +1005,8 @@ export function Inventory() {
             {!lowStockLoading && lowStockReport.length > 0 && (
               <button
                 onClick={() => {
-                  const isWarehouse = window.location.pathname.startsWith('/warehouse');
-                  const importPath = isWarehouse ? '/warehouse/inventory/import/new' : '/admin/inventory/import/new';
+                  const basePath = getInventoryBasePath();
+                  const importPath = basePath === '/warehouse' ? '/warehouse/inventory/import' : basePath === '/admin' ? '/admin/inventory/import' : '/director/inventory';
                   navigate(importPath, {
                     state: {
                       prefillPrItems: lowStockReport.map(item => ({ medicineId: item.id, quantity: Math.max(20, (item.minStock || 50) * 2 - item.stock) }))
@@ -1073,8 +1177,8 @@ export function Inventory() {
                       {item.stock <= item.minStock && (
                         <button
                           onClick={() => {
-                            const isWarehouse = window.location.pathname.startsWith('/warehouse');
-                            const importPath = isWarehouse ? '/warehouse/inventory/import/new' : '/admin/inventory/import/new';
+                            const basePath = getInventoryBasePath();
+                            const importPath = basePath === '/warehouse' ? '/warehouse/inventory/import' : basePath === '/admin' ? '/admin/inventory/import' : '/director/inventory';
                             navigate(importPath, {
                               state: {
                                 prefillPrItems: [{ medicineId: item.id, quantity: Math.max(20, (item.minStock || 50) * 2 - item.stock) }]
@@ -1101,9 +1205,7 @@ export function Inventory() {
                       >
                         <Eye size={15} />
                       </button>
-                      <button className="text-slate-400 hover:text-slate-700 transition-colors p-1.5 rounded-lg hover:bg-slate-100 border border-transparent hover:border-slate-200">
-                        <MoreHorizontal size={15} />
-                      </button>
+                      {renderActionMenu(item, `low-${item.id}`)}
                     </td>
                   </tr>
                 ))}
