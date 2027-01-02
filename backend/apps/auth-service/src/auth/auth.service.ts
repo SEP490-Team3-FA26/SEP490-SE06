@@ -23,6 +23,11 @@ import { VerificationToken, TokenType } from './verification-token.schema';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { SqsEmailService } from '../email/sqs-email.service';
+import {
+  OTP_6_DIGITS_REGEX,
+  STRONG_PASSWORD_MESSAGE,
+  STRONG_PASSWORD_REGEX,
+} from './password-policy';
 
 @Injectable()
 export class AuthService implements OnApplicationBootstrap {
@@ -627,7 +632,7 @@ export class AuthService implements OnApplicationBootstrap {
             </div>
           `,
         });
-        console.log(`✉️ [Email] Đã enqueue OTP đến ${email} (SQS→Lambda→SES)`);
+        console.log(`✉️ [Email] Đã gửi OTP đặt lại mật khẩu đến ${email}`);
       } else {
         console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP đặt lại mật khẩu cho ${email} (không ghi log mã OTP).`);
       }
@@ -802,6 +807,43 @@ export class AuthService implements OnApplicationBootstrap {
     };
   }
 
+  /**
+   * Đồng bộ 3 trường hồ sơ cơ bản (fullName, phone, address) từ User Service sang Auth DB.
+   * Tuyệt đối không cho phép thay đổi role, passwordHash hay trạng thái tài khoản qua sự kiện này.
+   */
+  async syncUserProfile(payload: {
+    userId?: string;
+    email?: string;
+    fullName?: string;
+    phone?: string;
+    address?: string;
+  }): Promise<void> {
+    let user: any = null;
+    if (payload.userId && Types.ObjectId.isValid(payload.userId)) {
+      user = await this.userModel.findById(payload.userId);
+    }
+    if (!user && payload.email) {
+      user = await this.userModel.findOne({ email: String(payload.email).toLowerCase().trim() });
+    }
+    if (!user) return;
+
+    if (typeof payload.fullName === 'string' && payload.fullName.trim()) {
+      user.fullName = payload.fullName.trim();
+    }
+    if (payload.phone !== undefined) {
+      user.phone = payload.phone ? String(payload.phone).trim() : undefined;
+    }
+    if (payload.address !== undefined) {
+      user.address = String(payload.address || '').trim();
+    }
+
+    try {
+      await user.save();
+    } catch (err: any) {
+      console.warn(`[AuthService] Lỗi đồng bộ profile sang Auth DB: ${err?.message}`);
+    }
+  }
+
   // ============================================================
   // TỰ ĐỘNG GỬI EMAIL CHÀO MỪNG & THIẾT LẬP MẬT KHẨU NHÂN VIÊN MỚI
   // ============================================================
@@ -903,7 +945,12 @@ export class AuthService implements OnApplicationBootstrap {
   // ĐẶT LẠI MẬT KHẨU
   // ============================================================
   async resetPassword(email: string, token: string, newPassword: string): Promise<{ message: string }> {
-    const resetToken = await this.verifyAndConsumeOtp(
+    // Kiểm tra độ mạnh mật khẩu ngay tại service (Defense-in-Depth)
+    if (!STRONG_PASSWORD_REGEX.test(String(newPassword || ''))) {
+      throw new BadRequestException(STRONG_PASSWORD_MESSAGE);
+    }
+
+    await this.verifyAndConsumeOtp(
       email,
       TokenType.PASSWORD_RESET,
       token,
@@ -926,19 +973,73 @@ export class AuthService implements OnApplicationBootstrap {
     mongoUser.tokenVersion = Number(mongoUser.tokenVersion || 0) + 1;
     await mongoUser.save();
 
-    resetToken.isUsed = true;
-    await resetToken.save();
-
     return { message: 'Đổi mật khẩu thành công! Bạn có thể đăng nhập ngay bây giờ.' };
+  }
+
+  // ============================================================
+  // GỬI MÃ OTP RIÊNG ĐỂ XÁC NHẬN ĐỔI MẬT KHẨU (Tách biệt khỏi 2FA login)
+  // ============================================================
+  async requestChangePasswordOtp(userId: string): Promise<{ message: string }> {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new NotFoundException('Không tìm thấy tài khoản!');
+    }
+    if ((user as any).isBanned || (user as any).isActive === false) {
+      throw new UnauthorizedException('Tài khoản đã bị khóa hoặc vô hiệu hóa!');
+    }
+
+    // Dùng TokenType.CHANGE_PASSWORD_OTP riêng để chặn replay chéo giữa login 2FA và đổi mật khẩu
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const expiresAt = new Date();
+    expiresAt.setMinutes(expiresAt.getMinutes() + 5);
+
+    await this.tokenModel.deleteMany({ userId: user.email, type: TokenType.CHANGE_PASSWORD_OTP });
+    await this.tokenModel.create({
+      token: this.hashOtp(user.email, TokenType.CHANGE_PASSWORD_OTP, otp),
+      type: TokenType.CHANGE_PASSWORD_OTP,
+      expiresAt,
+      userId: user.email,
+      isUsed: false,
+      failedAttempts: 0,
+    });
+
+    if (this.emailService.isEnabled) {
+      await this.emailService.sendEmail({
+        to: user.email,
+        subject: 'Mã xác nhận đổi mật khẩu — ABC Pharmacy',
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px;">
+            <h2 style="color: #004bb5;">Xác nhận đổi mật khẩu</h2>
+            <p>Mã xác thực OTP 6 chữ số để đổi mật khẩu của bạn là:</p>
+            <div style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #1e40af; padding: 16px 0;">${otp}</div>
+            <p style="color: #64748b; font-size: 13px;">Mã có hiệu lực trong <strong>5 phút</strong>. Nếu bạn không yêu cầu đổi mật khẩu, hãy bảo mật tài khoản ngay.</p>
+          </div>
+        `,
+      });
+    } else {
+      console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP đổi mật khẩu cho ${user.email} (không ghi log mã OTP).`);
+    }
+
+    return {
+      message: 'Mã xác thực OTP đổi mật khẩu đã được gửi vào email của bạn!',
+    };
   }
 
   // ============================================================
   // ĐỔI MẬT KHẨU (CHO USER ĐÃ ĐĂNG NHẬP)
   // ============================================================
-  async changePassword(userId: string, oldPassword: string, newPassword: string): Promise<{ message: string }> {
+  async changePassword(
+    userId: string,
+    oldPassword: string,
+    newPassword: string,
+    twoFactorCode?: string,
+  ): Promise<{ message: string }> {
     const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('Không tìm thấy tài khoản!');
+    }
+    if ((user as any).isBanned || (user as any).isActive === false) {
+      throw new UnauthorizedException('Tài khoản đã bị khóa hoặc vô hiệu hóa!');
     }
 
     const isPasswordValid = await bcrypt.compare(oldPassword, user.passwordHash);
@@ -946,10 +1047,39 @@ export class AuthService implements OnApplicationBootstrap {
       throw new UnauthorizedException('Mật khẩu cũ không chính xác!');
     }
 
+    // Kiểm tra độ mạnh mật khẩu mới bằng quy tắc dùng chung
+    if (!STRONG_PASSWORD_REGEX.test(String(newPassword || ''))) {
+      throw new BadRequestException(STRONG_PASSWORD_MESSAGE);
+    }
+
+    // Ngăn đặt lại mật khẩu trùng với mật khẩu hiện tại
+    if (oldPassword === newPassword) {
+      throw new BadRequestException('Mật khẩu mới không được trùng với mật khẩu hiện tại!');
+    }
+
+    // Bắt buộc xác thực OTP email 6 chữ số với tài khoản khách hàng (user) hoặc tài khoản đã bật 2FA
+    if (user.role === UserRole.USER || user.isTwoFactorEnabled) {
+      const normalizedCode = String(twoFactorCode || '').trim();
+      if (!OTP_6_DIGITS_REGEX.test(normalizedCode)) {
+        throw new UnauthorizedException(
+          'Vui lòng nhập mã xác thực OTP 6 chữ số đã gửi về email để đổi mật khẩu!',
+        );
+      }
+      await this.verifyAndConsumeOtp(
+        user.email,
+        TokenType.CHANGE_PASSWORD_OTP,
+        normalizedCode,
+        'Mã xác thực OTP không chính xác!',
+        'Mã xác thực OTP đã hết hạn!',
+      );
+    }
+
     const passwordHash = await bcrypt.hash(newPassword, 12);
     user.passwordHash = passwordHash;
     // Vô hiệu hóa toàn bộ thiết bị sinh trắc học theo chuẩn ngân hàng khi đổi mật khẩu
     user.biometricDevices = [];
+    // Tăng tokenVersion để thu hồi toàn bộ JWT cũ ngay sau khi đổi mật khẩu
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     await user.save();
 
     // Gửi email xác nhận đổi mật khẩu thành công
@@ -985,7 +1115,7 @@ export class AuthService implements OnApplicationBootstrap {
             </div>
           `,
         });
-        console.log(`✉️ [Email] Đã gửi thông báo đổi mật khẩu đến ${user.email} (SQS→Lambda→SES)`);
+        console.log(`✉️ [Email] Đã gửi thông báo đổi mật khẩu đến ${user.email}`);
       } else {
         console.warn(`⚠️ [MOCK EMAIL] Thông báo đổi mật khẩu thành công đã được gửi đến ${user.email}.`);
       }
@@ -1066,7 +1196,7 @@ export class AuthService implements OnApplicationBootstrap {
             </div>
           `,
         });
-        console.log(`✉️ [Email] Đã gửi OTP 2FA đến ${email} (SQS→Lambda→SES)`);
+        console.log(`✉️ [Email] Đã gửi OTP 2FA đến ${email}`);
       } else {
         console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP 2FA cho ${email} (không ghi log mã OTP).`);
       }
@@ -1104,7 +1234,7 @@ export class AuthService implements OnApplicationBootstrap {
       throw new NotFoundException('Không tìm thấy tài khoản!');
     }
 
-    const verificationToken = await this.verifyAndConsumeOtp(
+    await this.verifyAndConsumeOtp(
       user.email,
       TokenType.TWO_FACTOR,
       token,
@@ -1114,9 +1244,6 @@ export class AuthService implements OnApplicationBootstrap {
 
     user.isTwoFactorEnabled = true;
     await user.save();
-
-    verificationToken.isUsed = true;
-    await verificationToken.save();
 
     return { message: 'Đã kích hoạt xác thực 2 lớp (2FA) qua Email thành công!' };
   }
@@ -1140,8 +1267,8 @@ export class AuthService implements OnApplicationBootstrap {
       return { message: 'Mã xác thực tắt 2FA đã được gửi vào email của bạn!' };
     }
 
-    // Nếu truyền token -> xác thực OTP để tắt
-    const verificationToken = await this.verifyAndConsumeOtp(
+    // Nếu truyền token -> xác thực OTP để tắt (verifyAndConsumeOtp đã đánh dấu isUsed=true nguyên tử)
+    await this.verifyAndConsumeOtp(
       user.email,
       TokenType.TWO_FACTOR,
       token,
@@ -1151,9 +1278,6 @@ export class AuthService implements OnApplicationBootstrap {
 
     user.isTwoFactorEnabled = false;
     await user.save();
-
-    verificationToken.isUsed = true;
-    await verificationToken.save();
 
     return { message: 'Đã hủy kích hoạt xác thực 2 lớp (2FA) thành công!' };
   }
@@ -1279,7 +1403,7 @@ export class AuthService implements OnApplicationBootstrap {
             </div>
           `,
         });
-        console.log(`✉️ [Email] Đã gửi OTP kích hoạt đến ${email} (SQS→Lambda→SES)`);
+        console.log(`✉️ [Email] Đã gửi OTP kích hoạt đến ${email}`);
       } else {
         console.warn(`⚠️ [MOCK EMAIL] Dịch vụ gửi email đang tắt; đã tạo OTP kích hoạt cho ${email} (không ghi log mã OTP).`);
       }

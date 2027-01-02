@@ -176,20 +176,68 @@ export class UserService implements OnModuleInit, OnApplicationShutdown {
 
     const user = await this.userModel.findById(userId);
     if (!user) {
-      return { error: true, message: 'User not found', statusCode: 404 };
+      return { error: true, message: 'Không tìm thấy tài khoản người dùng!', statusCode: 404 };
     }
 
-    if (data.fullName) {
-      user.fullName = data.fullName;
+    if (typeof data.fullName === 'string' && data.fullName.trim()) {
+      user.fullName = data.fullName.trim();
     }
-    if (data.phone) {
-      user.phone = data.phone;
+    if (data.phone !== undefined) {
+      const cleanedPhone = String(data.phone || '').replace(/[\s.-]+/g, '').trim();
+      if (!cleanedPhone) {
+        user.phone = undefined;
+      } else {
+        const normalizedPhone = cleanedPhone.startsWith('+84') && cleanedPhone.length === 12
+          ? `0${cleanedPhone.slice(3)}`
+          : cleanedPhone.startsWith('84') && cleanedPhone.length === 11
+            ? `0${cleanedPhone.slice(2)}`
+            : cleanedPhone;
+        if (!/^(03|05|07|08|09)\d{8}$/.test(normalizedPhone)) {
+          return {
+            error: true,
+            statusCode: 400,
+            message: 'Số điện thoại Việt Nam không hợp lệ (10 chữ số, đầu 03/05/07/08/09).',
+          };
+        }
+        user.phone = normalizedPhone;
+      }
     }
-    if (data.address) {
-      user.address = data.address;
+    if (data.address !== undefined) {
+      user.address = String(data.address || '').trim();
     }
 
-    await user.save();
+    try {
+      await user.save();
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        return {
+          error: true,
+          statusCode: 409,
+          message: 'Số điện thoại này đã được đăng ký cho tài khoản khác!',
+        };
+      }
+      if (err?.name === 'ValidationError') {
+        return {
+          error: true,
+          statusCode: 400,
+          message: err.message || 'Thông tin hồ sơ không hợp lệ!',
+        };
+      }
+      throw err;
+    }
+
+    // Đồng bộ hồ sơ an toàn (chỉ 3 trường fullName, phone, address) sang Auth Service (wdp301_auth)
+    try {
+      this.authClient.emit('auth.user.profile_updated', {
+        userId: user._id.toString(),
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        address: user.address,
+      });
+    } catch (syncErr: any) {
+      this.logger.warn(`Không thể bắn event auth.user.profile_updated: ${syncErr?.message}`);
+    }
 
     const result = user.toObject();
     delete result.passwordHash;

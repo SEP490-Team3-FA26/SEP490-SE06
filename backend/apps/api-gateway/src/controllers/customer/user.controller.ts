@@ -85,12 +85,22 @@ export class UserController implements OnModuleInit {
     @Body() data: UpdateProfileDto,
   ) {
     // Luôn đặt userId từ JWT sau khi map rõ ràng từng trường để chống IDOR & Mass Assignment
-    return await sendKafkaMessage(this.kafkaClient, "user.edit_profile", {
+    const result = await sendKafkaMessage(this.kafkaClient, "user.edit_profile", {
       fullName: data.fullName,
       phone: data.phone,
       address: data.address,
       userId: req.user.sub,
     });
+
+    // Chỉ xóa cache profile và session trong Redis khi cập nhật thành công
+    if (result && !result.error) {
+      await this.cacheManager.del(`auth:profile:${req.user.sub}`);
+      if (req.user.email) {
+        await this.cacheManager.del(`auth:session:${req.user.email}`);
+      }
+    }
+
+    return result;
   }
 
   @Post("avatar")

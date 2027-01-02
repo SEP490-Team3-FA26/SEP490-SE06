@@ -1,10 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 
 /**
- * Một "email job" đẩy vào queue hoặc gửi trực tiếp.
+ * Một "email job" gửi trực tiếp qua Resend hoặc Gmail SMTP.
  */
 export interface EmailJob {
   to: string | string[];
@@ -16,10 +15,9 @@ export interface EmailJob {
 }
 
 /**
- * Service gửi Email đa tầng:
+ * Service gửi Email đa tầng (đã gỡ bỏ hoàn toàn AWS SQS):
  * 1. Resend API (ưu tiên cao nhất nếu có RESEND_API_KEY).
- * 2. AWS SQS (nếu có SQS_EMAIL_QUEUE_URL).
- * 3. Gmail SMTP (fallback).
+ * 2. Gmail SMTP (fallback nếu có SMTP_USER và SMTP_PASS).
  */
 @Injectable()
 export class SqsEmailService {
@@ -29,12 +27,6 @@ export class SqsEmailService {
     ? new Resend(process.env.RESEND_API_KEY)
     : null;
   private readonly resendFrom = process.env.RESEND_FROM_EMAIL || 'no-reply@abcpharmacy.store';
-
-  private readonly sqs = new SQSClient({
-    region: process.env.AWS_REGION || 'ap-southeast-1',
-  });
-  private readonly queueUrl = process.env.SQS_EMAIL_QUEUE_URL;
-  private readonly defaultFrom = process.env.SES_FROM_EMAIL;
 
   private readonly transporter = process.env.SMTP_USER && process.env.SMTP_PASS
     ? nodemailer.createTransport({
@@ -48,9 +40,9 @@ export class SqsEmailService {
       })
     : null;
 
-  /** Có cấu hình Resend, SQS hoặc SMTP hay chưa. */
+  /** Có cấu hình Resend hoặc Gmail SMTP hay chưa. */
   get isEnabled(): boolean {
-    return !!this.resend || !!this.queueUrl || !!this.transporter;
+    return !!this.resend || !!this.transporter;
   }
 
   async sendEmail(job: EmailJob): Promise<void> {
@@ -72,36 +64,15 @@ export class SqsEmailService {
         }
 
         const recipients = Array.isArray(job.to) ? job.to.join(', ') : job.to;
-        this.logger.log(`Da gui email thanh cong toi ${recipients} qua Resend (ID: ${data?.id})`);
+        this.logger.log(`Đã gửi email thành công tới ${recipients} qua Resend (ID: ${data?.id})`);
         return;
       } catch (err: any) {
-        this.logger.error(`Loi gui Resend toi ${JSON.stringify(job.to)}: ${err.message}`);
+        this.logger.error(`Lỗi gửi Resend tới ${JSON.stringify(job.to)}: ${err.message}`);
         errors.push(`Resend: ${err.message}`);
       }
     }
 
-    // 2. Fallback sang AWS SQS (nếu lỗi sẽ tự động fallback tiếp sang Gmail SMTP)
-    if (this.queueUrl) {
-      try {
-        const body: EmailJob = { from: this.defaultFrom, ...job };
-
-        await this.sqs.send(
-          new SendMessageCommand({
-            QueueUrl: this.queueUrl,
-            MessageBody: JSON.stringify(body),
-          }),
-        );
-        this.logger.log(
-          `Đã enqueue email tới ${Array.isArray(job.to) ? job.to.join(', ') : job.to} qua SQS`,
-        );
-        return;
-      } catch (err: any) {
-        this.logger.error(`Lỗi enqueue AWS SQS tới ${JSON.stringify(job.to)}: ${err.message}`);
-        errors.push(`SQS: ${err.message}`);
-      }
-    }
-
-    // 3. Fallback sang Gmail SMTP
+    // 2. Fallback sang Gmail SMTP
     if (this.transporter) {
       try {
         const mailOptions = {
@@ -132,4 +103,3 @@ export class SqsEmailService {
     );
   }
 }
-
