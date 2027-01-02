@@ -730,12 +730,13 @@ export class MedicineService implements OnModuleInit {
       const hasBalance = balancesMap.has(medId);
       const balanceStockVal = balancesMap.get(medId);
 
-      // Nếu không có bản ghi balance và không có lô hàng nào ở chi nhánh, gán dứt khoát 0 (không fallback tồn chuỗi)
-      const safeBalanceStock = hasBalance
-        ? balanceStockVal
-        : branchInvsForMed.length > 0
-        ? branchInvsForMed.reduce((sum, b) => sum + Number(b.stock || 0), 0)
-        : 0;
+      // Ưu tiên branch_stock_balances -> branch_inventories -> medicinebatches của CHÍNH chi nhánh (không fallback tồn chuỗi)
+      const safeBalanceStock = MedicineMapper.resolveBranchBalanceStock(
+        hasBalance,
+        balanceStockVal,
+        branchInvsForMed,
+        medBatches,
+      );
 
       return MedicineMapper.toListItemDto(med, medBatches, {
         dbMed: med,
