@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document, Types } from 'mongoose';
+import { Document, Schema as MongooseSchema, Types } from 'mongoose';
 
 // Enum trạng thái gửi email tới từng người nhận
 export enum DeliveryStatus {
@@ -18,12 +18,12 @@ export type EmailDeliveryLogDocument = EmailDeliveryLog & Document;
 // ===================================================================
 @Schema({ timestamps: true })
 export class EmailDeliveryLog {
-  /** ID chiến dịch email liên kết */
-  @Prop({ type: Types.ObjectId, ref: 'EmailCampaign', required: true, index: true })
+  /** ID chiến dịch email liên kết (dùng MongooseSchema.Types.ObjectId để Mongoose tự cast đúng kiểu) */
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'EmailCampaign', required: true, index: true })
   campaignId: Types.ObjectId;
 
   /** ID người dùng trong hệ thống */
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true })
   userId: Types.ObjectId;
 
   /** Địa chỉ email người nhận (lưu lowercase) */

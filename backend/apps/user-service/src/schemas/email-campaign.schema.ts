@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document, Types } from 'mongoose';
+import { Document, Schema as MongooseSchema, Types } from 'mongoose';
 
 // ===================================================================
 // Schema sản phẩm nổi bật đính kèm trong chiến dịch email
@@ -7,7 +7,7 @@ import { Document, Types } from 'mongoose';
 @Schema({ _id: false })
 export class FeaturedProduct {
   /** ID thuốc trong hệ thống kho */
-  @Prop({ type: Types.ObjectId, ref: 'Medicine' })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Medicine' })
   productId?: Types.ObjectId;
 
   /** Tên thuốc / sản phẩm */
@@ -41,6 +41,9 @@ export class CampaignStats {
 
   /** Số email gửi thất bại */
   @Prop({ default: 0 }) failedCount: number;
+
+  /** Số email bị bỏ qua (sai cú pháp hoặc domain thử nghiệm) */
+  @Prop({ default: 0 }) skippedCount: number;
 }
 
 export const CampaignStatsSchema = SchemaFactory.createForClass(CampaignStats);
@@ -103,7 +106,7 @@ export class EmailCampaign {
   // --- Liên kết Khuyến mãi ---
 
   /** ID chương trình khuyến mãi liên kết */
-  @Prop({ type: Types.ObjectId, ref: 'Promotion' })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Promotion' })
   promotionId?: Types.ObjectId;
 
   /** Mã voucher dành riêng cho chiến dịch — VD: "ABCVITAMIN20" */
@@ -176,8 +179,11 @@ export class EmailCampaign {
   stats: CampaignStats;
 
   /** ID người Admin tạo chiến dịch */
-  @Prop({ type: Types.ObjectId, ref: 'User' })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User' })
   createdBy?: Types.ObjectId;
 }
 
 export const EmailCampaignSchema = SchemaFactory.createForClass(EmailCampaign);
+
+// Khai báo index phục vụ sắp xếp danh sách chiến dịch mới nhất trước
+EmailCampaignSchema.index({ createdAt: -1 });

@@ -25,6 +25,12 @@ import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { AuditLogAction } from '../../core/decorators/audit-log.decorator';
+import {
+  CreateEmailCampaignGatewayDto,
+  ListEmailCampaignQueryDto,
+  SendTestEmailGatewayDto,
+  UpdateEmailCampaignGatewayDto,
+} from '../../dto/admin-director/email-campaign.dto';
 
 @ApiTags('📢 Marketing Campaigns & ROI')
 @ApiBearerAuth()
@@ -32,6 +38,9 @@ import { AuditLogAction } from '../../core/decorators/audit-log.decorator';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'director', 'head_branch')
 export class MarketingCampaignController implements OnModuleInit {
+  // TTL cache chi tiết chiến dịch: 5 phút = 300.000 ms (cache-manager v5 tính theo mili-giây)
+  private static readonly EMAIL_CAMPAIGN_CACHE_TTL_MS = 300_000;
+
   constructor(
     @Inject('ORDER_SERVICE') private readonly orderClient: ClientKafka,
     @Inject('USER_SERVICE') private readonly userClient: ClientKafka,
@@ -123,7 +132,7 @@ export class MarketingCampaignController implements OnModuleInit {
     eventType: 'CREATE',
     entityType: 'EmailCampaign',
   })
-  async createEmailCampaign(@Body() body: any, @Req() req: any) {
+  async createEmailCampaign(@Body() body: CreateEmailCampaignGatewayDto, @Req() req: any) {
     return await sendKafkaMessage(this.userClient, 'email.campaign.create', {
       dto: body,
       createdBy: req.user?.userId || req.user?.sub,
@@ -145,7 +154,7 @@ export class MarketingCampaignController implements OnModuleInit {
   })
   async updateEmailCampaign(
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: UpdateEmailCampaignGatewayDto,
   ) {
     assertValidObjectId(id, 'ID chiến dịch email');
     const res = await sendKafkaMessage(this.userClient, 'email.campaign.update', {
@@ -158,18 +167,22 @@ export class MarketingCampaignController implements OnModuleInit {
   }
 
   /**
-   * Lấy danh sách chiến dịch Email Newsletter
-   * Có thể lọc theo trạng thái: DRAFT, SCHEDULED, PROCESSING, COMPLETED...
+   * Lấy danh sách chiến dịch Email Newsletter (có phân trang & lọc theo status)
+   * Có thể lọc theo trạng thái: DRAFT, SCHEDULED, PROCESSING, COMPLETED, PARTIAL_FAILED, CANCELLED
    */
   @Get('email')
-  @ApiOperation({ summary: 'Danh sách chiến dịch Email Newsletter' })
-  async listEmailCampaigns(@Query('status') status?: string) {
-    return await sendKafkaMessage(this.userClient, 'email.campaign.get.all', { status });
+  @ApiOperation({ summary: 'Danh sách chiến dịch Email Newsletter (Phân trang)' })
+  async listEmailCampaigns(@Query() query: ListEmailCampaignQueryDto) {
+    return await sendKafkaMessage(this.userClient, 'email.campaign.get.all', {
+      status: query?.status,
+      page: query?.page ?? 1,
+      limit: query?.limit ?? 20,
+    });
   }
 
   /**
    * Lấy chi tiết 1 chiến dịch Email Newsletter
-   * Áp dụng mô hình Cache-Aside (TTL 5 phút) giảm tải truy vấn lặp lại vào MongoDB
+   * Áp dụng mô hình Cache-Aside (TTL 5 phút = 300_000 ms) giảm tải truy vấn lặp lại vào MongoDB
    */
   @Get('email/:id')
   @ApiOperation({ summary: 'Chi tiết chiến dịch Email Newsletter (Cache-Aside)' })
@@ -192,10 +205,14 @@ export class MarketingCampaignController implements OnModuleInit {
     // 2. Cache Miss: Gọi sang user-service qua Kafka
     const campaign = await sendKafkaMessage(this.userClient, 'email.campaign.get.by.id', { id });
 
-    // 3. Ghi dữ liệu vào Redis Cache với TTL 5 phút (300 giây)
+    // 3. Ghi dữ liệu vào Redis Cache với TTL 5 phút (300_000 ms cho cache-manager v5)
     if (campaign && this.cacheManager) {
       try {
-        await this.cacheManager.set(cacheKey, campaign, 300);
+        await this.cacheManager.set(
+          cacheKey,
+          campaign,
+          MarketingCampaignController.EMAIL_CAMPAIGN_CACHE_TTL_MS,
+        );
       } catch (err) {
         // Bỏ qua lỗi ghi cache
       }
@@ -224,7 +241,7 @@ export class MarketingCampaignController implements OnModuleInit {
   @ApiOperation({ summary: 'Gửi email test cho Admin kiểm tra giao diện' })
   async sendTestEmail(
     @Param('id') id: string,
-    @Body() body: { testEmail: string },
+    @Body() body: SendTestEmailGatewayDto,
   ) {
     assertValidObjectId(id, 'ID chiến dịch email');
     return await sendKafkaMessage(this.userClient, 'email.campaign.send_test', {

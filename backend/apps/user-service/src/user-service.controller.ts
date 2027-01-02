@@ -771,10 +771,12 @@ export class UserServiceController {
     return JSON.parse(JSON.stringify(res));
   }
 
-  /** Lấy danh sách chiến dịch email (có thể lọc theo status) */
+  /** Lấy danh sách chiến dịch email (bắt buộc phân trang, có thể lọc theo status) */
   @MessagePattern('email.campaign.get.all')
-  async handleGetAllEmailCampaigns(@Payload() data: { status?: string }) {
-    const res = await this.emailMarketingService.getAllCampaigns(data?.status);
+  async handleGetAllEmailCampaigns(
+    @Payload() data: { status?: string; page?: number; limit?: number },
+  ) {
+    const res = await this.emailMarketingService.getAllCampaigns(data);
     return JSON.parse(JSON.stringify(res));
   }
 

@@ -141,6 +141,20 @@ describe('NewsletterCronService - Automated Email Campaign Scheduler', () => {
       expect(mockEmailMarketingService.executeCampaignSend).toHaveBeenCalledTimes(1);
       expect(mockEmailMarketingService.executeCampaignSend).toHaveBeenCalledWith('camp_single_99');
     });
+
+    it('B-03: Khi EMAIL_CRON_ENABLED=false thì không khởi động Cron Scheduler', () => {
+      const cron = require('node-cron');
+      const prev = process.env.EMAIL_CRON_ENABLED;
+      process.env.EMAIL_CRON_ENABLED = 'false';
+      try {
+        service.onModuleInit();
+        expect(cron.schedule).not.toHaveBeenCalled();
+        expect(scheduledCallback).toBeNull();
+      } finally {
+        if (prev === undefined) delete process.env.EMAIL_CRON_ENABLED;
+        else process.env.EMAIL_CRON_ENABLED = prev;
+      }
+    });
   });
 
   // =========================================================================
