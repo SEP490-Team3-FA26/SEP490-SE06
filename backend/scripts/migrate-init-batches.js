@@ -62,20 +62,48 @@ function buildSequentialBatchNo(skuOrId, takenSet, refDate) {
  */
 function planInitBatchRenames({ batches = [], branchInventories = [], medicineSkuMap = new Map() }) {
   const takenByMed = new Map();
+  // Theo dõi thêm tập mã lô toàn cục để tránh hai thuốc khác nhau trùng mã (VD cùng prefix ObjectId/SKU)
+  const takenGlobal = new Set();
   for (const b of batches) {
     const medKey = String(b.medicineId || '');
     if (!takenByMed.has(medKey)) takenByMed.set(medKey, new Set());
     if (!isLegacyInitBatchNo(b.batchNo)) {
-      takenByMed.get(medKey).add(String(b.batchNo || '').trim().toUpperCase());
+      const upper = String(b.batchNo || '').trim().toUpperCase();
+      takenByMed.get(medKey).add(upper);
+      takenGlobal.add(upper);
     }
   }
   for (const inv of branchInventories) {
     const medKey = String(inv.medicineId || '');
     if (!takenByMed.has(medKey)) takenByMed.set(medKey, new Set());
     if (!isLegacyInitBatchNo(inv.batchNo)) {
-      takenByMed.get(medKey).add(String(inv.batchNo || '').trim().toUpperCase());
+      const upper = String(inv.batchNo || '').trim().toUpperCase();
+      takenByMed.get(medKey).add(upper);
+      takenGlobal.add(upper);
     }
   }
+
+  const pickSkuHint = (medKey) => {
+    const sku = String(medicineSkuMap.get(medKey) || '').trim();
+    if (sku && !/^MED[-_]?$/i.test(sku)) return sku;
+    // Dùng 6 ký tự cuối của ObjectId (phần counter duy nhất) thay vì 6 ký tự đầu (timestamp giống nhau)
+    return medKey.slice(-6);
+  };
+
+  const buildUniqueBatchNo = (medKey, refDate) => {
+    const hint = pickSkuHint(medKey);
+    const medTaken = takenByMed.get(medKey);
+    let candidate = buildSequentialBatchNo(hint, medTaken, refDate);
+    if (takenGlobal.has(candidate)) {
+      // Nếu trùng mã lô của thuốc khác (VD nhiều SKU cùng bắt đầu bằng MED-SALON...), nối 4 ký tự cuối của medicineId
+      const uniqueHint = `${normalizeSegment(hint).slice(0, 4)}${medKey.slice(-4).toUpperCase()}`;
+      candidate = buildSequentialBatchNo(uniqueHint, takenGlobal, refDate);
+      medTaken.add(candidate);
+    } else {
+      takenGlobal.add(candidate);
+    }
+    return candidate;
+  };
 
   const renameMap = new Map(); // key: `${medKey}::${branchId}::${oldBatchNo}` -> newBatchNo
   const batchUpdates = [];
@@ -91,9 +119,8 @@ function planInitBatchRenames({ batches = [], branchInventories = [], medicineSk
     const oldBatchNo = String(b.batchNo || '').trim();
     if (!takenByMed.has(medKey)) takenByMed.set(medKey, new Set());
 
-    const skuHint = medicineSkuMap.get(medKey) || medKey.slice(0, 6);
     const refDate = b.mfgDate || b.createdAt || b.expDate || new Date();
-    const newBatchNo = buildSequentialBatchNo(skuHint, takenByMed.get(medKey), refDate);
+    const newBatchNo = buildUniqueBatchNo(medKey, refDate);
 
     renameMap.set(`${medKey}::${branchId}::${oldBatchNo}`, newBatchNo);
     batchUpdates.push({
@@ -117,9 +144,8 @@ function planInitBatchRenames({ batches = [], branchInventories = [], medicineSk
     let newBatchNo = renameMap.get(mapKey);
     if (!newBatchNo) {
       if (!takenByMed.has(medKey)) takenByMed.set(medKey, new Set());
-      const skuHint = medicineSkuMap.get(medKey) || medKey.slice(0, 6);
       const refDate = inv.mfgDate || inv.createdAt || inv.expDate || new Date();
-      newBatchNo = buildSequentialBatchNo(skuHint, takenByMed.get(medKey), refDate);
+      newBatchNo = buildUniqueBatchNo(medKey, refDate);
       renameMap.set(mapKey, newBatchNo);
     }
     branchUpdates.push({

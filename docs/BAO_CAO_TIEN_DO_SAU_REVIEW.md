@@ -4,7 +4,7 @@
 
 ## 1. Tóm tắt số lượng
 Trên **9 hạng mục chốt xử lý** *(tạm gác 1 ý chưa rõ câu hỏi: "tránh trùng lặp khi chi nhánh yêu cầu nhập thuốc")*:
-- ✅ **Đã xong:** **6 / 9** *(mục #9 xong code + script migration, chỉ còn chạy `--apply` trên DB live)*
+- ✅ **Đã xong:** **6 / 9**
 - ⏳ **Dang dở:** **3 / 9**
 - ❌ **Chưa đụng vào:** **0 / 9**
 
@@ -20,7 +20,7 @@ Trên **9 hạng mục chốt xử lý** *(tạm gác 1 ý chưa rõ câu hỏi:
 | 6 | **AI dịch real-time đa ngôn ngữ** | ⏳ Dang dở | Đã có `/pharmacist/live-translator` (2 chiều text/voice, nút `Xoay 180°`, TTS). Còn bổ sung/test `zh`, `ko`, `ja` (fallback code mới khai `vi`, `en`). | `05/01/2027` |
 | 7 | **Rà nút chết & Report 4/5/6/7** | ⏳ Dang dở | Đã làm sạch `Report5` (`FE-03`/`FE-04` 0% boilerplate), thêm `UC-91`, sửa `PayOS QR`/`FEFO`/thanh tìm kiếm POS. Còn `Report4` cũ, boilerplate `FE-02/05/06`, và quét nốt `Report6/7`. | `07/01/2027` |
 | 8 | **NCC giao sai vs giao thiếu** | ⏳ Dang dở | Duyệt PO đã có `PAID` / `CREDIT` / `Hủy`; GRN đã có `PARTIAL_RECEIVED` & `Từ chối/Hủy phiên`. Còn tách rõ UI/demo: *giao sai → hủy đơn* vs *giao thiếu → nhận phần đủ + nợ hàng*. | `07/01/2027` |
-| 9 | **Sửa dữ liệu `init batch`** | ✅ Xong code | Đã bỏ sinh `INIT-BATCH`/`INIT-<sku>` trong `medicine.service.ts` (đổi sang `LOT-YYMM-<SKU>-01, 02, 03…`) và tạo script `migrate-init-batches.js` (`--dry-run` / `--apply` có backup JSON). Còn chạy `--apply` trên DB live. | Chạy migrate trước `04/01/2027` |
+| 9 | **Sửa dữ liệu `init batch`** | ✅ Xong | Đã bỏ sinh `INIT-BATCH`/`INIT-<sku>` (`medicine.service.ts` + `LotTracking.tsx`) và chạy migrate sạch **1,656 lô kho tổng + 65 lô chi nhánh** trên MongoDB (có backup JSON, verify `--dry-run` còn **0** lô `INIT`). | Xong |
 
 > *Ghi chú ý tạm gác:* **"Tránh trùng lặp khi chi nhánh yêu cầu nhập thuốc (PR)"** — note buổi họp chưa rõ ý câu hỏi nên nhóm chưa đưa vào kế hoạch fix; hiện đã có chống trùng mã đơn (`E11000`) và trùng phiên GRN Web–Mobile.
 

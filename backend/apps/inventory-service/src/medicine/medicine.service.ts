@@ -259,7 +259,7 @@ export class MedicineService implements OnModuleInit {
         const requestedBatchNo = String(data.batchNo || '').trim();
         const initialBatchNo =
           requestedBatchNo ||
-          buildSequentialBatchNo(saved.sku || medIdStr.substring(0, 6), []);
+          buildSequentialBatchNo(saved.sku || medIdStr.slice(-6), []);
 
         await this.batchModel.create({
           medicineId: medIdStr,
@@ -422,7 +422,7 @@ export class MedicineService implements OnModuleInit {
             .lean()
             .exec();
           const newBatchNo = buildSequentialBatchNo(
-            medicine.sku || String(id).substring(0, 6),
+            medicine.sku || String(id).slice(-6),
             existingBatches.map((b: any) => b.batchNo),
           );
           const fallbackExp = medicine.expiry_date
