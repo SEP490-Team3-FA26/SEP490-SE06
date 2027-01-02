@@ -9,10 +9,12 @@ const path = require('path');
 // Đọc trực tiếp file nguồn để đảm bảo logic không bị lệch giữa code và test
 const helperPath = path.join(__dirname, '../../src/utils/loginLockout.ts');
 const loginPagePath = path.join(__dirname, '../../src/pages/auth/Login.tsx');
+const loginHookPath = path.join(__dirname, '../../src/hooks/useLogin.ts');
 const authServicePath = path.join(__dirname, '../../src/services/auth/auth.service.ts');
 
 const helperSource = fs.readFileSync(helperPath, 'utf8');
 const loginPageSource = fs.readFileSync(loginPagePath, 'utf8');
+const loginHookSource = fs.existsSync(loginHookPath) ? fs.readFileSync(loginHookPath, 'utf8') : '';
 const authServiceSource = fs.readFileSync(authServicePath, 'utf8');
 
 // Tái hiện chính xác hàm thuần để thực thi trong Node CommonJS
@@ -104,7 +106,10 @@ test('[Abnormal Values] An toàn với dữ liệu rỗng, null, số âm hoặc
 test('[Abnormal Values] Xác nhận code nguồn Login.tsx và auth.service.ts đã đấu nối đủ cơ chế khóa', () => {
   assert.ok(helperSource.includes('LOCKOUT_STORAGE_KEY'), 'Thiếu LOCKOUT_STORAGE_KEY');
   assert.ok(authServiceSource.includes('wrappedError.status = err.response?.status'), 'auth.service.ts chưa gắn status HTTP');
-  assert.ok(loginPageSource.includes('parseLockoutSeconds'), 'Login.tsx chưa gọi parseLockoutSeconds');
+  assert.ok(
+    loginHookSource.includes('parseLockoutSeconds') || loginPageSource.includes('parseLockoutSeconds'),
+    'useLogin.ts / Login.tsx chưa gọi parseLockoutSeconds',
+  );
   assert.ok(loginPageSource.includes('disabled={loading || lockRemainingSec > 0}'), 'Login.tsx chưa vô hiệu hóa nút khi bị khóa');
 });
 
