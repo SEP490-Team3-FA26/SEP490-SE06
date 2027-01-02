@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../core/guards/roles.guard';
 import { Roles } from '../../../core/decorators/roles.decorator';
 import { AuditLogAction } from '../../../core/decorators/audit-log.decorator';
+import { CreateSupplierDto, UpdateSupplierDto } from '../../../dto/warehouse/supplier.dto';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 
 @ApiTags('🏢 Suppliers')
@@ -51,7 +52,7 @@ export class SupplierController implements OnModuleInit {
     eventType: 'CREATE',
     entityType: 'Supplier',
   })
-  async createSupplier(@Body() data: any) {
+  async createSupplier(@Body() data: CreateSupplierDto) {
     return await sendKafkaMessage(this.supplierClient, 'supplier.create', data);
   }
 
@@ -65,7 +66,7 @@ export class SupplierController implements OnModuleInit {
     eventType: 'UPDATE',
     entityType: 'Supplier',
   })
-  async updateSupplier(@Param('id') id: string, @Body() data: any) {
+  async updateSupplier(@Param('id') id: string, @Body() data: UpdateSupplierDto) {
     assertValidObjectId(id, 'Mã nhà cung cấp');
     return await sendKafkaMessage(this.supplierClient, 'supplier.update', { id, data });
   }

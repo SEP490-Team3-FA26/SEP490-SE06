@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Supplier } from './supplier.schema';
@@ -84,19 +85,80 @@ export class SupplierServiceService implements OnModuleInit {
     return await this.supplierModel.find().exec();
   }
 
+  /**
+   * Kiểm tra chứng nhận GDP còn hiệu lực khi nhà cung cấp ở trạng thái ACTIVE (vẫn cho phép INACTIVE/SUSPENDED)
+   */
+  private assertGdpNotExpiredForActive(status: string, gdpExpiryDate: any) {
+    if (status !== 'ACTIVE') return;
+    if (!gdpExpiryDate) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Ngày hết hạn chứng nhận GDP là bắt buộc khi kích hoạt nhà cung cấp (ACTIVE)',
+      });
+    }
+    const expiry = new Date(gdpExpiryDate);
+    if (Number.isNaN(expiry.getTime())) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Ngày hết hạn chứng nhận GDP không hợp lệ',
+      });
+    }
+    // So sánh theo đầu ngày UTC để nhất quán với chuỗi ngày YYYY-MM-DD từ client
+    const now = new Date();
+    const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    if (expiry.getTime() < startOfTodayUtc) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Không thể đặt trạng thái ACTIVE cho nhà cung cấp đã hết hạn chứng nhận GDP',
+      });
+    }
+  }
+
   async create(data: any) {
-    const newSupplier = new this.supplierModel(data);
-    return await newSupplier.save();
+    const effectiveStatus = data?.status || 'ACTIVE';
+    this.assertGdpNotExpiredForActive(effectiveStatus, data?.gdp_expiry_date);
+    try {
+      const newSupplier = new this.supplierModel({ ...data, status: effectiveStatus });
+      return await newSupplier.save();
+    } catch (err: any) {
+      if (err?.name === 'ValidationError' || err?.name === 'CastError') {
+        throw new RpcException({ statusCode: 400, message: err.message });
+      }
+      throw err;
+    }
   }
 
   async update(id: string, data: any) {
+    const existing = await this.supplierModel.findById(id).exec();
+    if (!existing) {
+      throw new RpcException({
+        statusCode: 404,
+        message: `Không tìm thấy nhà cung cấp với ID: ${id}`,
+      });
+    }
+
     // Lọc bỏ khóa bắt đầu bằng "$", chứa "." hoặc "_id" để chống operator injection qua Kafka payload
     const safeUpdate: Record<string, any> = {};
     for (const [k, v] of Object.entries(data || {})) {
       if (k === '_id' || k.startsWith('$') || k.includes('.')) continue;
       safeUpdate[k] = v;
     }
-    return await this.supplierModel.findByIdAndUpdate(id, { $set: safeUpdate }, { new: true }).exec();
+
+    const effectiveStatus = safeUpdate.status ?? existing.status;
+    const effectiveExpiry = safeUpdate.gdp_expiry_date ?? existing.gdp_expiry_date;
+    // Chỉ chặn khi kết quả sau cập nhật là ACTIVE mà GDP hết hạn; chuyển sang INACTIVE vẫn được phép
+    this.assertGdpNotExpiredForActive(effectiveStatus, effectiveExpiry);
+
+    try {
+      return await this.supplierModel
+        .findByIdAndUpdate(id, { $set: safeUpdate }, { new: true, runValidators: true })
+        .exec();
+    } catch (err: any) {
+      if (err?.name === 'ValidationError' || err?.name === 'CastError') {
+        throw new RpcException({ statusCode: 400, message: err.message });
+      }
+      throw err;
+    }
   }
 
   async delete(id: string) {
