@@ -124,8 +124,13 @@ export class TelemetryService implements OnModuleInit {
 
     const latestDoc = docs[docs.length - 1];
 
-    if (latestDoc.status.alert) {
-      this.logger.warn(
+    if (latestDoc.metrics.temperature >= fireThreshold) {
+      this.logger.error(
+        `[FIRE EMERGENCY] Trạm ${deviceId} (${targetType}:${targetId}) vượt ngưỡng cháy (${fireThreshold}°C)! Nhiệt độ: ${latestDoc.metrics.temperature}°C, Độ ẩm: ${latestDoc.metrics.humidity}%`,
+      );
+    } else if (latestDoc.status.alert) {
+      // Vi phạm GSP thông thường chỉ ghi mức debug (ẩn trên Production) để tránh spam log; dữ liệu vẫn lưu MongoDB đầy đủ
+      this.logger.debug(
         `[GSP VIOLATION] Trạm ${deviceId} (${targetType}:${targetId}) vượt ngưỡng! Nhiệt độ: ${latestDoc.metrics.temperature}°C, Độ ẩm: ${latestDoc.metrics.humidity}%`,
       );
     }
