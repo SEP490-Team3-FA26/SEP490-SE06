@@ -79,49 +79,55 @@ describe('PayrollService (Unit & Security Tests)', () => {
     });
   });
 
-  describe('Branch Autonomy & Approval Authorization (AGENTS.md Rule)', () => {
-    it('should allow branch manager to directly approve payroll for their own branch', async () => {
-      const mockPayrollDoc: any = {
-        _id: 'pay-1',
-        branchId: 'BR-001',
-        status: PayrollStatus.DRAFT,
-        save: jest.fn().mockResolvedValue(true),
-        toObject: jest.fn().mockReturnValue({ _id: 'pay-1', status: PayrollStatus.APPROVED }),
-      };
-
-      mockPayrollModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(mockPayrollDoc),
-      });
-
-      const res = await service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', 'branch', 'BR-001');
-      expect(mockPayrollDoc.status).toBe(PayrollStatus.APPROVED);
-      expect(res.status).toBe(PayrollStatus.APPROVED);
+  describe('Segregation of Duties (SoD) Approval Authorization', () => {
+    it('[Abnormal Values] should reject branch manager from approving payroll (403 SoD)', async () => {
+      try {
+        await service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', 'branch', 'BR-001');
+        fail('Phải ném RpcException');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(RpcException);
+        expect(err.getError()).toMatchObject({ statusCode: 403 });
+      }
     });
 
-    it('should reject branch manager when trying to approve payroll of another branch (IDOR)', async () => {
-      const mockPayrollDoc: any = {
-        _id: 'pay-2',
-        branchId: 'BR-002',
-        status: PayrollStatus.DRAFT,
-      };
+    it('[Abnormal Values] should reject branch manager when trying to approve payroll of another branch (403 SoD)', async () => {
+      try {
+        await service.approvePayroll('pay-2', '507f1f77bcf86cd799439011', 'branch', 'BR-001');
+        fail('Phải ném RpcException');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(RpcException);
+        expect(err.getError()).toMatchObject({ statusCode: 403 });
+      }
+    });
 
-      mockPayrollModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(mockPayrollDoc),
-      });
-
-      // Manager BR-001 cố duyệt bảng lương của BR-002
+    it('[Abnormal Values] should reject approval when requester role is unauthorized or missing (403)', async () => {
+      try {
+        await service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', 'pharmacist');
+        fail('Phải ném RpcException');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(RpcException);
+        expect(err.getError()).toMatchObject({ statusCode: 403 });
+      }
       await expect(
-        service.approvePayroll('pay-2', '507f1f77bcf86cd799439011', 'branch', 'BR-001'),
+        service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', undefined),
       ).rejects.toThrow(RpcException);
     });
 
-    it('should reject approval when requester role is unauthorized (e.g. pharmacist)', async () => {
-      await expect(
-        service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', 'pharmacist'),
-      ).rejects.toThrow(RpcException);
+    it('[Boundary Values] should reject re-approving an already APPROVED payroll (409)', async () => {
+      mockPayrollModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: 'pay-1', status: PayrollStatus.APPROVED }),
+      });
+
+      try {
+        await service.approvePayroll('pay-1', '507f1f77bcf86cd799439011', 'director');
+        fail('Phải ném RpcException');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(RpcException);
+        expect(err.getError()).toMatchObject({ statusCode: 409 });
+      }
     });
 
-    it('should allow director or admin to approve any branch payroll', async () => {
+    it('[Normal Values] should allow director or admin to approve any branch payroll', async () => {
       const mockPayrollDoc: any = {
         _id: 'pay-1',
         branchId: 'BR-001',

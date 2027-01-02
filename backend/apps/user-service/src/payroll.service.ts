@@ -395,23 +395,29 @@ export class PayrollService implements OnModuleInit {
   }
 
   /**
-   * Quản lý chi nhánh toàn quyền phê duyệt bảng lương chi nhánh mình; Ban Giám đốc / Admin duyệt toàn chuỗi
+   * Tách biệt quyền SoD: chỉ Ban Giám đốc (director) hoặc Admin mới được phê duyệt bảng lương chi nhánh
    */
-  async approvePayroll(payrollId: string, approverId?: string, approverRole?: string, requesterBranchId?: string) {
-    if (approverRole && !['branch', 'director', 'admin'].includes(approverRole)) {
-      throw new RpcException('Bạn không có quyền phê duyệt bảng lương');
+  async approvePayroll(payrollId: string, approverId?: string, approverRole?: string, _requesterBranchId?: string) {
+    if (!approverRole || !['director', 'admin'].includes(approverRole)) {
+      throw new RpcException({
+        statusCode: 403,
+        message: 'Chỉ Ban Giám đốc hoặc Admin mới có quyền phê duyệt bảng lương (SoD)',
+      });
     }
 
     const payroll = await this.payrollModel.findById(payrollId).exec();
-    if (!payroll) throw new RpcException('Không tìm thấy bảng lương');
-
-    // Chống IDOR: Quản lý chi nhánh chỉ được duyệt bảng lương của chi nhánh mình
-    if (approverRole === 'branch' && requesterBranchId && payroll.branchId !== requesterBranchId) {
-      throw new RpcException('Bạn không có quyền phê duyệt bảng lương của chi nhánh khác');
+    if (!payroll) {
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Không tìm thấy bảng lương',
+      });
     }
 
     if ([PayrollStatus.APPROVED, PayrollStatus.PAID].includes(payroll.status)) {
-      throw new RpcException('Bảng lương này đã được phê duyệt trước đó');
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Bảng lương này đã được phê duyệt trước đó',
+      });
     }
 
     payroll.status = PayrollStatus.APPROVED;
