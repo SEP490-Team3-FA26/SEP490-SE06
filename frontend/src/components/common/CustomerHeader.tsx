@@ -4,10 +4,8 @@ import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
 import { getLocalizedErrorMessage } from "../../i18n/errorMessage";
 import {
-  EN_DEMO_DISCLAIMER,
   getEnglishSubtitle,
   getLocalizedMedicineField,
-  isDemoEnglishTranslation,
   translateUnit,
   translateUnitOrPackaging,
 } from "../../i18n/medicineLocalization";
@@ -1329,16 +1327,6 @@ export function CustomerHeader({ cartIconRef }: CustomerHeaderProps = {}) {
                                   {getEnglishSubtitle(med, currentLng) && (
                                     <p className="text-[10px] text-slate-500 italic truncate">
                                       {getEnglishSubtitle(med, currentLng)}
-                                    </p>
-                                  )}
-                                  {/* Cảnh báo rõ ràng khi kết quả tìm kiếm dùng bản dịch demo chưa được dược sĩ duyệt */}
-                                  {isEnglish && isDemoEnglishTranslation(med) && (
-                                    <p
-                                      title={EN_DEMO_DISCLAIMER}
-                                      className="mt-0.5 px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-semibold leading-tight flex items-start gap-1"
-                                    >
-                                      <Info size={10} className="shrink-0 text-[#0057cd] mt-0.5" />
-                                      <span>{EN_DEMO_DISCLAIMER}</span>
                                     </p>
                                   )}
                                   <p className="text-[10px] text-slate-500 truncate mt-0.5">

@@ -620,6 +620,8 @@ export class MedicineService implements OnModuleInit {
           { active_ingredient: { $regex: safePattern, $options: 'i' } },
           { sku: { $regex: safePattern, $options: 'i' } },
           { barcode: { $regex: safePattern, $options: 'i' } },
+          // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+          ...MedicineMapper.buildDisplayableTranslationSearchClauses(safePattern),
         ],
       };
 
@@ -641,7 +643,7 @@ export class MedicineService implements OnModuleInit {
       }
 
       const [dbList, count] = await Promise.all([
-        this.medicineModel.find(filterQuery).skip(skip).limit(limit).lean().exec(),
+        this.medicineModel.find(filterQuery).select('-thong_tin_chi_tiet -cong_dung -luu_y -cach_dung -description -translation_en.cong_dung -translation_en.cach_dung -translation_en.chong_chi_dinh -translation_en.tac_dung_phu -translation_en.canh_bao').skip(skip).limit(limit).lean().exec(),
         this.medicineModel.countDocuments(filterQuery).exec(),
       ]);
       candidateMeds = dbList;
@@ -987,7 +989,9 @@ export class MedicineService implements OnModuleInit {
               { name: { $regex: safeSearchPattern, $options: 'i' } },
               { active_ingredient: { $regex: safeSearchPattern, $options: 'i' } },
               { sku: { $regex: safeSearchPattern, $options: 'i' } },
-              { barcode: { $regex: safeSearchPattern, $options: 'i' } }
+              { barcode: { $regex: safeSearchPattern, $options: 'i' } },
+              // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+              ...MedicineMapper.buildDisplayableTranslationSearchClauses(safeSearchPattern),
             ]
           });
           filterQuery.$and = conditionsCopy;
@@ -1097,7 +1101,9 @@ export class MedicineService implements OnModuleInit {
               { name: { $regex: safeSearchPattern, $options: 'i' } },
               { active_ingredient: { $regex: safeSearchPattern, $options: 'i' } },
               { sku: { $regex: safeSearchPattern, $options: 'i' } },
-              { barcode: { $regex: safeSearchPattern, $options: 'i' } }
+              { barcode: { $regex: safeSearchPattern, $options: 'i' } },
+              // Tìm thêm trên bản dịch tiếng Anh đã APPROVED hoặc DEMO-UNREVIEWED
+              ...MedicineMapper.buildDisplayableTranslationSearchClauses(safeSearchPattern),
             ]
           });
         }

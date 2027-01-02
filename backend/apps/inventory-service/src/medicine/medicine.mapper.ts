@@ -303,6 +303,38 @@ export class MedicineMapper {
     };
   }
 
+  /**
+   * Tạo nhánh điều kiện `$or` để tìm kiếm tiếng Anh trên `translation_en.name` và `translation_en.active_ingredient`,
+   * CHỈ khớp những bản dịch được phép hiển thị (`APPROVED` hoặc `DRAFT` kèm `reviewedBy === 'DEMO-UNREVIEWED'`).
+   * Tuyệt đối không khớp hay làm lộ bản `DRAFT` thông thường hoặc `REJECTED`.
+   */
+  public static buildDisplayableTranslationSearchClauses(safePattern: string): any[] {
+    if (!safePattern || typeof safePattern !== 'string') {
+      return [];
+    }
+    return [
+      {
+        $and: [
+          {
+            $or: [
+              { 'translation_en.status': 'APPROVED' },
+              {
+                'translation_en.status': 'DRAFT',
+                'translation_en.reviewedBy': MedicineMapper.DEMO_UNREVIEWED_MARKER,
+              },
+            ],
+          },
+          {
+            $or: [
+              { 'translation_en.name': { $regex: safePattern, $options: 'i' } },
+              { 'translation_en.active_ingredient': { $regex: safePattern, $options: 'i' } },
+            ],
+          },
+        ],
+      },
+    ];
+  }
+
   public static toListItemDto(
     med: any,
     medBatches: any[] = [],

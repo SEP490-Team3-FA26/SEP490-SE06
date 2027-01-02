@@ -9,8 +9,19 @@ import { Transport } from '@nestjs/microservices';
 import { exec } from 'child_process';
 import * as os from 'os';
 
-// Chặn crash process API Gateway khi phát sinh Promise rejection hoặc exception ngoài ý muốn
-process.on('unhandledRejection', (reason) => {
+import { attachKafkaConsumerCrashGuard } from './utils/kafka/kafka.helper';
+
+const FATAL_KAFKA_ERRORS = new Set([
+  'KafkaJSNumberOfRetriesExceeded',
+  'KafkaJSNonRetriableError',
+]);
+
+// Chặn crash process API Gateway khi phát sinh Promise rejection thông thường, nhưng thoát ngay khi KafkaJS chết không thể hồi phục
+process.on('unhandledRejection', (reason: any) => {
+  if (FATAL_KAFKA_ERRORS.has(reason?.name)) {
+    console.error('❌ [API Gateway] Fatal KafkaJS rejection — thoát process để khởi động lại:', reason);
+    process.exit(1);
+  }
   console.warn('⚠️ [API Gateway] Unhandled Rejection:', reason);
 });
 process.on('uncaughtException', (err) => {
@@ -68,7 +79,7 @@ async function bootstrap() {
             clientId: 'api-gateway-listener',
             brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
           },
           consumer: {
             groupId: 'api-gateway-listener-group',
@@ -80,6 +91,9 @@ async function bootstrap() {
       });
 
       await app.startAllMicroservices();
+      for (const ms of app.getMicroservices()) {
+        attachKafkaConsumerCrashGuard((ms as any)?.server?.consumer, 'API Gateway Listener');
+      }
 
       // Global Validation Pipe — tự động validate DTO bằng class-validator
       app.useGlobalPipes(

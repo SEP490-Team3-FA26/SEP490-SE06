@@ -68,4 +68,77 @@ describe('[UC-79] IoT GSP Warehouse Telemetry (Giám sát kho lạnh GSP)', () =
       expect(() => evaluateTelemetry({ temp: -30, humidity: 50 })).toThrow(/nghi ngờ hỏng cảm biến/);
     });
   });
+
+  describe('4. [TelemetryService] Lưu trữ ngay lập tức khi bùng cháy (fire), đổi boot hoặc forcePersist', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { TelemetryService } = require('../../../apps/inventory-service/src/telemetry/telemetry.service');
+
+    it('TC-UC79-PERSIST-01: Không đánh rơi mốc cháy (55°C sau 35°C trong <30s) và mốc reboot (boot 1 -> 2 trong <60s)', async () => {
+      const mockModel: any = {
+        create: jest.fn().mockResolvedValue({}),
+        insertMany: jest.fn().mockResolvedValue([]),
+        syncIndexes: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = new TelemetryService(mockModel);
+      const stationMeta = {
+        targetType: 'BRANCH' as const,
+        targetId: 'BR-001',
+        tempMin: 10,
+        tempMax: 30,
+        humMax: 90,
+        fireThreshold: 50,
+      };
+
+      // 1. t=1000: GSP violation 35°C -> lưu #1
+      await service.handleIngestEvent({
+        deviceId: 'ESP32S3_TEST',
+        isBatch: false,
+        record: { timestamp: 1000, boot: 1, seq: 1, metrics: { temperature: 35, humidity: 60 }, status: { alert: true } },
+        stationMeta,
+        receivedAt: new Date(1000 * 1000).toISOString(),
+      });
+      expect(mockModel.create).toHaveBeenCalledTimes(1);
+
+      // 2. t=1005 (<30s): Bùng cháy 55°C sau GSP violation -> PHẢI lưu ngay #2 (không bị nuốt bởi interval 30s)
+      await service.handleIngestEvent({
+        deviceId: 'ESP32S3_TEST',
+        isBatch: false,
+        forcePersist: true,
+        record: { timestamp: 1005, boot: 1, seq: 2, metrics: { temperature: 55, humidity: 40 }, status: { alert: true } },
+        stationMeta,
+        receivedAt: new Date(1005 * 1000).toISOString(),
+      });
+      expect(mockModel.create).toHaveBeenCalledTimes(2);
+
+      // 3. t=1008 (<10s khi đang cháy, không forcePersist) -> không lưu trùng
+      await service.handleIngestEvent({
+        deviceId: 'ESP32S3_TEST',
+        isBatch: false,
+        record: { timestamp: 1008, boot: 1, seq: 3, metrics: { temperature: 55.5, humidity: 39 }, status: { alert: true } },
+        stationMeta,
+        receivedAt: new Date(1008 * 1000).toISOString(),
+      });
+      expect(mockModel.create).toHaveBeenCalledTimes(2);
+
+      // 4. t=1020: Thiết bị reboot (boot=2) với nhiệt độ bình thường -> PHẢI lưu ngay #3
+      await service.handleIngestEvent({
+        deviceId: 'ESP32S3_TEST',
+        isBatch: false,
+        record: { timestamp: 1020, boot: 2, seq: 1, metrics: { temperature: 24, humidity: 55 }, status: { alert: false } },
+        stationMeta,
+        receivedAt: new Date(1020 * 1000).toISOString(),
+      });
+      expect(mockModel.create).toHaveBeenCalledTimes(3);
+
+      // 5. t=1030 (<60s, cùng boot=2, cùng normal) -> bỏ qua
+      await service.handleIngestEvent({
+        deviceId: 'ESP32S3_TEST',
+        isBatch: false,
+        record: { timestamp: 1030, boot: 2, seq: 2, metrics: { temperature: 24.2, humidity: 55 }, status: { alert: false } },
+        stationMeta,
+        receivedAt: new Date(1030 * 1000).toISOString(),
+      });
+      expect(mockModel.create).toHaveBeenCalledTimes(3);
+    });
+  });
 });

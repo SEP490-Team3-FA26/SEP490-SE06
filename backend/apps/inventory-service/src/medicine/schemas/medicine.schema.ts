@@ -218,3 +218,7 @@ MedicineSchema.index({ category: 1, _id: 1 });
 MedicineSchema.index({ drug_classification: 1, status: 1, price: 1 });
 MedicineSchema.index({ status: 1, createdAt: -1 });
 MedicineSchema.index({ stock: 1, safetyStock: 1 });
+// Index phục vụ tìm kiếm tiếng Anh có kiểm soát duyệt (APPROVED / DEMO-UNREVIEWED)
+MedicineSchema.index({ 'translation_en.status': 1, 'translation_en.reviewedBy': 1 });
+MedicineSchema.index({ 'translation_en.name': 1 });
+MedicineSchema.index({ 'translation_en.active_ingredient': 1 });

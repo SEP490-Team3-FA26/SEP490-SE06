@@ -2,11 +2,34 @@ import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { UserServiceModule } from './user-service.module';
 
-process.on('unhandledRejection', (reason) => {
+const FATAL_KAFKA_ERRORS = new Set([
+  'KafkaJSNumberOfRetriesExceeded',
+  'KafkaJSNonRetriableError',
+]);
+
+function attachKafkaCrashGuard(app: any, label: string) {
+  const consumer = app?.server?.consumer;
+  if (!consumer || typeof consumer.on !== 'function' || !consumer.events?.CRASH) return;
+  consumer.on(consumer.events.CRASH, (event: any) => {
+    const willRestart = Boolean(event?.payload?.restart);
+    console.error(`❌ [${label}] Kafka consumer CRASH (restart=${willRestart}):`, event?.payload?.error?.message || event?.payload?.error);
+    if (!willRestart) {
+      process.exit(1);
+    }
+  });
+}
+
+process.on('unhandledRejection', (reason: any) => {
+  if (FATAL_KAFKA_ERRORS.has(reason?.name)) {
+    console.error('❌ [User MS] Fatal KafkaJS rejection — thoát process để khởi động lại:', reason);
+    process.exit(1);
+  }
   console.warn('⚠️ [User MS] Unhandled Rejection:', reason);
 });
 process.on('uncaughtException', (err) => {
-  console.error('⚠️ [User MS] Uncaught Exception:', err);
+  // Thoát process để Docker (restart: unless-stopped) khởi động lại sạch sẽ thay vì sống zombie báo healthy
+  console.error('❌ [User MS] Uncaught Exception — thoát process để khởi động lại:', err);
+  process.exit(1);
 });
 
 async function bootstrap() {
@@ -25,7 +48,7 @@ async function bootstrap() {
               clientId: 'user-service',
               brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
               connectionTimeout: 10000,
-              retry: { initialRetryTime: 1000, retries: 10 },
+              retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
               logLevel: 0,
             },
             consumer: {
@@ -43,6 +66,7 @@ async function bootstrap() {
       );
 
       await app.listen();
+      attachKafkaCrashGuard(app, 'User MS');
       console.log('🚀 User Microservice khởi động thành công!');
       break;
     } catch (error) {

@@ -374,3 +374,233 @@ describe('SalesService - Unit Conversion & Branch Inventory Parity (POS)', () =>
     });
   });
 });
+
+// Bộ kiểm thử chuẩn hóa mã lỗi RpcException cho processReturn & processExchange (FE-03 UC-28)
+describe('SalesService - processReturn & processExchange (Standardized RpcException)', () => {
+  const buildReturnService = (orderDoc: any, batchDoc: any = null) => {
+    const mockSaleModel: any = {
+      findById: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(orderDoc) }),
+    };
+    const mockBranchInvModel: any = {
+      findOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(batchDoc) }),
+      find: jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(batchDoc ? [batchDoc] : []) }),
+      }),
+    };
+    const mockMedicineModel: any = {
+      findById: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+      updateOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) }),
+    };
+    const mockKafka: any = { connect: jest.fn(), emit: jest.fn() };
+
+    const svc = new SalesService(
+      mockSaleModel,
+      {} as any,
+      mockMedicineModel,
+      {} as any,
+      mockBranchInvModel,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      mockKafka,
+    );
+
+    return { svc, mockBranchInvModel, mockMedicineModel, mockKafka };
+  };
+
+  describe('[Normal Values]', () => {
+    it('Hoàn tồn đúng số lượng cơ sở khi lý do CHANGE_OF_MIND và ghi nhận returns', async () => {
+      const order: any = {
+        _id: '65f0000000000000000000aa',
+        branchId: 'BR-001',
+        items: [
+          {
+            medicineId: '65f000000000000000000001',
+            name: 'Paracetamol 500mg',
+            unit: 'Vỉ',
+            price: 10000,
+            quantity: 2,
+            exchangeValue: 10,
+            returnedQuantity: 0,
+            batches: [{ batchNo: 'LOT-01', quantity: 20 }],
+          },
+        ],
+        returns: [],
+        markModified: jest.fn(),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const dbBatch = { stock: 5, status: 'ACTIVE', expDate: new Date(Date.now() + 86400000 * 120), save: jest.fn().mockResolvedValue(true) };
+      const { svc, mockMedicineModel, mockKafka } = buildReturnService(order, dbBatch);
+
+      const res = await svc.processReturn({
+        salesOrderId: order._id,
+        branchId: 'BR-001',
+        role: 'pharmacist',
+        soldBy: 'DS. Lan',
+        items: [{ medicineId: '65f000000000000000000001', quantity: 1, reason: 'CHANGE_OF_MIND' }],
+      });
+
+      expect(res.success).toBe(true);
+      expect(dbBatch.stock).toBe(15);
+      expect(mockMedicineModel.updateOne).toHaveBeenCalledWith(
+        { _id: '65f000000000000000000001' },
+        { $inc: { stock: 10 } },
+      );
+      expect(mockKafka.emit).toHaveBeenCalledWith(
+        'broadcast.inventory_updated',
+        expect.objectContaining({ event: 'RETURN_COMPLETED', branchId: 'BR-001' }),
+      );
+    });
+  });
+
+  describe('[Boundary Values]', () => {
+    it('Cho phép trả đúng toàn bộ số lượng đã mua (currentReturned + returnQuantity === quantity)', async () => {
+      const order: any = {
+        _id: '65f0000000000000000000ab',
+        branchId: 'BR-001',
+        items: [
+          {
+            medicineId: '65f000000000000000000002',
+            name: 'Vitamin C',
+            unit: 'Hộp',
+            price: 30000,
+            quantity: 2,
+            exchangeValue: 1,
+            returnedQuantity: 1,
+            batches: [],
+          },
+        ],
+        returns: [],
+        markModified: jest.fn(),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const { svc } = buildReturnService(order);
+
+      const res = await svc.processReturn({
+        salesOrderId: order._id,
+        branchId: 'BR-001',
+        role: 'pharmacist',
+        items: [{ medicineId: '65f000000000000000000002', quantity: 1, reason: 'DAMAGED' }],
+      });
+
+      expect(res.success).toBe(true);
+      expect(order.items[0].returnedQuantity).toBe(2);
+    });
+  });
+
+  describe('[Abnormal Values]', () => {
+    it('Ném RpcException kèm statusCode 400 khi trả vượt số lượng đã mua, không hợp lệ hoặc không có trong hóa đơn', async () => {
+      const order: any = {
+        _id: '65f0000000000000000000ac',
+        branchId: 'BR-001',
+        items: [
+          {
+            medicineId: '65f000000000000000000003',
+            name: 'Amoxicillin',
+            unit: 'Hộp',
+            price: 45000,
+            quantity: 2,
+            returnedQuantity: 0,
+            batches: [],
+          },
+        ],
+        returns: [],
+      };
+      const { svc } = buildReturnService(order);
+
+      // 1. Vượt quá số lượng đã mua
+      await expect(
+        svc.processReturn({
+          salesOrderId: order._id,
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          items: [{ medicineId: '65f000000000000000000003', quantity: 3, reason: 'CHANGE_OF_MIND' }],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 400 } });
+
+      // 2. Số lượng <= 0
+      await expect(
+        svc.processReturn({
+          salesOrderId: order._id,
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          items: [{ medicineId: '65f000000000000000000003', quantity: 0, reason: 'CHANGE_OF_MIND' }],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 400 } });
+
+      // 3. Sản phẩm không nằm trong hóa đơn gốc
+      await expect(
+        svc.processReturn({
+          salesOrderId: order._id,
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          items: [{ medicineId: '65f000000000000000009999', quantity: 1, reason: 'CHANGE_OF_MIND' }],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 400 } });
+    });
+
+    it('Chặn trả hàng chéo chi nhánh (statusCode 403) và không tìm thấy hóa đơn (statusCode 404)', async () => {
+      const order: any = { _id: '65f0000000000000000000ad', branchId: 'BR-001', items: [] };
+      const { svc } = buildReturnService(order);
+
+      await expect(
+        svc.processReturn({
+          salesOrderId: order._id,
+          branchId: 'BR-002',
+          role: 'pharmacist',
+          items: [],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 403 } });
+
+      const { svc: svcMissing } = buildReturnService(null);
+      await expect(
+        svcMissing.processReturn({
+          salesOrderId: '65f0000000000000000000ff',
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          items: [],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 404 } });
+    });
+
+    it('processExchange ném RpcException kèm statusCode 400 khi trả vượt số lượng và 404 khi thiếu thuốc mới', async () => {
+      const order: any = {
+        _id: '65f0000000000000000000ae',
+        branchId: 'BR-001',
+        items: [
+          {
+            medicineId: '65f000000000000000000004',
+            name: 'Cetirizine',
+            unit: 'Hộp',
+            price: 25000,
+            quantity: 1,
+            returnedQuantity: 0,
+            batches: [],
+          },
+        ],
+      };
+      const { svc } = buildReturnService(order);
+
+      await expect(
+        svc.processExchange({
+          salesOrderId: order._id,
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          returnedItems: [{ medicineId: '65f000000000000000000004', quantity: 2, reason: 'CHANGE_OF_MIND' }],
+          newItems: [],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 400 } });
+
+      await expect(
+        svc.processExchange({
+          salesOrderId: order._id,
+          branchId: 'BR-001',
+          role: 'pharmacist',
+          returnedItems: [],
+          newItems: [{ medicineId: '65f000000000000000009998', quantity: 1 }],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 404 } });
+    });
+  });
+});

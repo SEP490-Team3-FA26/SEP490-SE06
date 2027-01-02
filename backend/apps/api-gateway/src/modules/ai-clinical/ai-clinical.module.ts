@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ClientsModule, Transport } from '@nestjs/microservices';
-import { randomUUID } from 'crypto';
 import { PrescriptionOcrLog, PrescriptionOcrLogSchema } from './schemas/prescription-ocr-log.schema';
 import { ConsultationAudioRecord, ConsultationAudioRecordSchema } from './schemas/consultation-audio-record.schema';
 import { TranslationSession, TranslationSessionSchema } from './schemas/translation-session.schema';
@@ -13,7 +12,11 @@ import { TranslationService } from './translation.service';
 import { S3StorageService } from '../storage/s3-storage.service';
 import { WebsocketModule } from '../websocket/websocket.module';
 
-const aiOrderGroupId = `api-gw-ai-order-group-${process.env.HOSTNAME || randomUUID().slice(0, 8)}`;
+// Dùng định danh cố định (mặc định "primary") thay vì HOSTNAME container ngẫu nhiên để tránh đẻ consumer group rác trên Kafka
+const rawAiGatewayInstanceId = (process.env.GATEWAY_INSTANCE_ID || 'primary')
+  .trim()
+  .replace(/[^a-zA-Z0-9_-]/g, '');
+const aiOrderGroupId = `api-gw-ai-order-group-${rawAiGatewayInstanceId || 'primary'}`;
 
 @Module({
   imports: [
@@ -32,7 +35,7 @@ const aiOrderGroupId = `api-gw-ai-order-group-${process.env.HOSTNAME || randomUU
             clientId: 'api-gw-ai-order-client',
             brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
             connectionTimeout: 10000,
-            retry: { initialRetryTime: 1000, retries: 10 },
+            retry: { initialRetryTime: 1000, maxRetryTime: 30000, retries: 30 },
             logLevel: 0,
           },
           consumer: { groupId: aiOrderGroupId },

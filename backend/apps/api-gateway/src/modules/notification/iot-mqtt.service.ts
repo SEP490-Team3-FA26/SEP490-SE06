@@ -4,6 +4,7 @@ import {
   Logger,
   Optional,
   OnModuleInit,
+  OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
@@ -38,6 +39,9 @@ const FIRE_ALERT_COOLDOWN_SEC = parseFireCooldownSec(process.env.IOT_FIRE_ALERT_
 const ALERT_VIOLATION_WINDOW_SEC = 60;
 const BATCH_LIVE_ALERT_WINDOW_SEC = 300; // Chỉ phát báo cháy/cảnh báo realtime cho bản ghi batch mới trong vòng 5 phút gần nhất
 const MAX_LOCAL_SEQ_ENTRIES = 500;
+const KAFKA_INGEST_NORMAL_INTERVAL_SEC = 60; // Khớp chu kỳ lưu MongoDB của TelemetryService khi bình thường
+const KAFKA_INGEST_ALERT_INTERVAL_SEC = 30;  // Khớp chu kỳ lưu MongoDB của TelemetryService khi vi phạm GSP
+const KAFKA_INGEST_FIRE_INTERVAL_SEC = 10;   // Chu kỳ lưu nhanh khi đang cháy kéo dài (phát ngay giây đầu + mỗi 10s)
 
 /**
  * Redis Lua script nguyên tử chống TOCTOU Race Condition cho Anti-Replay (boot, seq).
@@ -140,7 +144,7 @@ return c
 
 @Injectable()
 export class IotMqttService
-  implements OnModuleInit, OnModuleDestroy, IotCommandPublisher
+  implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, IotCommandPublisher
 {
   private readonly logger = new Logger(IotMqttService.name);
   private client: mqtt.MqttClient | null = null;
@@ -151,6 +155,11 @@ export class IotMqttService
   private readonly localAlertCooldown = new Map<string, number>();
   private readonly localWsAlertCooldown = new Map<string, number>();
   private readonly localViolationCount = new Map<string, { count: number; expireAt: number }>();
+  // Mốc emit Kafka gần nhất cho luồng 1Hz để giảm ~97% message dư thừa (WebSocket vẫn phát đủ 1Hz & Anti-Replay vẫn chạy đủ 1Hz)
+  private readonly lastKafkaIngestMap = new Map<
+    string,
+    { timestamp: number; boot: number; alert: boolean; fire: boolean }
+  >();
 
   public onDeviceLifecycleReset(deviceId: string): void {
     if (!deviceId) return;
@@ -160,6 +169,7 @@ export class IotMqttService
     this.localAlertCooldown.delete(`gsp:${deviceId}`);
     this.localWsAlertCooldown.delete(deviceId);
     this.localViolationCount.delete(deviceId);
+    this.lastKafkaIngestMap.delete(deviceId);
   }
 
   constructor(
@@ -174,7 +184,14 @@ export class IotMqttService
 
   async onModuleInit(): Promise<void> {
     this.iotDeviceService.registerCommandPublisher(this);
+  }
 
+  /**
+   * Chỉ mở kết nối MQTT Broker SAU KHI toàn bộ onModuleInit() (bao gồm AppGatewayModule đăng ký đủ
+   * mọi Kafka .reply topic & connect()) đã hoàn tất, triệt tiêu hoàn toàn race condition làm .emit()
+   * kích hoạt kết nối Kafka sớm và làm rớt các topic .reply.
+   */
+  async onApplicationBootstrap(): Promise<void> {
     if (process.env.NODE_ENV === 'test' || process.env.IOT_MQTT_DISABLED === 'true') {
       return;
     }
@@ -1052,6 +1069,52 @@ export class IotMqttService
     await this.resetViolationCount(deviceId);
   }
 
+  /**
+   * Quyết định có cần đẩy gói telemetry 1Hz xuống Kafka `sensor.telemetry.ingest` hay không:
+   * - Luôn đẩy ngay (kèm `forcePersist: true` khi cần) nếu: gói đầu tiên sau khởi động/reset,
+   *   thiết bị vừa reboot (`boot` đổi), chuyển trạng thái cảnh báo GSP (`alert` đổi),
+   *   hoặc vừa bùng cháy / duy trì cháy mỗi 10s (`temp >= fireThreshold`).
+   * - Ở trạng thái ổn định: đẩy theo chu kỳ 30s (khi đang cảnh báo) / 60s (khi bình thường) khớp đúng
+   *   chu kỳ lưu MongoDB của `TelemetryService`, giữ nguyên 100% dữ liệu lưu trữ & giảm ~97% tải Kafka.
+   */
+  private evaluateLiveKafkaEmit(
+    deviceId: string,
+    record: { timestamp: number; boot: number },
+    isAlert: boolean,
+    isFire: boolean,
+  ): { emit: boolean; forcePersist: boolean } {
+    const prev = this.lastKafkaIngestMap.get(deviceId);
+    const bootChanged = Boolean(prev && prev.boot !== record.boot);
+    const alertChanged = Boolean(prev && prev.alert !== isAlert);
+    const fireChanged = Boolean(prev && prev.fire !== isFire);
+    const intervalSec = isFire
+      ? KAFKA_INGEST_FIRE_INTERVAL_SEC
+      : isAlert
+      ? KAFKA_INGEST_ALERT_INTERVAL_SEC
+      : KAFKA_INGEST_NORMAL_INTERVAL_SEC;
+    const elapsedDue = !prev || record.timestamp - prev.timestamp >= intervalSec;
+    const shouldEmit = !prev || bootChanged || alertChanged || fireChanged || elapsedDue;
+
+    if (!shouldEmit) {
+      return { emit: false, forcePersist: false };
+    }
+
+    if (this.lastKafkaIngestMap.size >= MAX_LOCAL_SEQ_ENTRIES && !this.lastKafkaIngestMap.has(deviceId)) {
+      const oldestKey = this.lastKafkaIngestMap.keys().next().value;
+      if (oldestKey) this.lastKafkaIngestMap.delete(oldestKey);
+    }
+    this.lastKafkaIngestMap.set(deviceId, {
+      timestamp: record.timestamp,
+      boot: record.boot,
+      alert: isAlert,
+      fire: isFire,
+    });
+    return {
+      emit: true,
+      forcePersist: bootChanged || fireChanged || isFire,
+    };
+  }
+
   private async handleTelemetryMessage(station: VerifiedStationContext, data: any): Promise<void> {
     const nowSec = Math.floor(Date.now() / 1000);
     const stationMeta = {
@@ -1185,6 +1248,8 @@ export class IotMqttService
         }
       }
       this.iotDeviceService.touchLastSeen(station.deviceId, latest.metrics);
+      // Xóa mốc giãn cách live để gói 1Hz đầu tiên sau khi xả batch offline luôn được ghi nhận sạch sẽ
+      this.lastKafkaIngestMap.delete(station.deviceId);
 
       this.inventoryClient.emit(
         'sensor.telemetry.ingest',
@@ -1258,17 +1323,27 @@ export class IotMqttService
     this.iotDeviceService.touchLastSeen(station.deviceId, normalizedRecord.metrics);
 
     // Gói fire_override đã được ESP32 ghi vào cuối backlog để xả tuần tự qua batch, tránh ghi trùng vào MongoDB
+    const isFire = temp >= station.fireThreshold;
     if (!isFireOverride) {
-      this.inventoryClient.emit(
-        'sensor.telemetry.ingest',
-        JSON.stringify({
-          deviceId: station.deviceId,
-          isBatch: false,
-          record: normalizedRecord,
-          stationMeta,
-          receivedAt: new Date().toISOString(),
-        }),
+      const decision = this.evaluateLiveKafkaEmit(
+        station.deviceId,
+        normalizedRecord,
+        isAlert,
+        isFire,
       );
+      if (decision.emit) {
+        this.inventoryClient.emit(
+          'sensor.telemetry.ingest',
+          JSON.stringify({
+            deviceId: station.deviceId,
+            isBatch: false,
+            forcePersist: decision.forcePersist,
+            record: normalizedRecord,
+            stationMeta,
+            receivedAt: new Date().toISOString(),
+          }),
+        );
+      }
     }
   }
 }
