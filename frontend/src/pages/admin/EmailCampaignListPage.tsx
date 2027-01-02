@@ -61,23 +61,40 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
 // ===================================================================
 const StatsModal: React.FC<{
   campaignId: string;
+  initialStatus?: string;
   onClose: () => void;
   loadStats: (id: string) => void;
+  clearStats: () => void;
   stats: any;
   statsLoading: boolean;
-}> = ({ campaignId, onClose, loadStats, stats, statsLoading }) => {
+}> = ({ campaignId, initialStatus, onClose, loadStats, clearStats, stats, statsLoading }) => {
+  // Chỉ sử dụng stats khớp đúng campaignId đang mở để tránh hiển thị nhầm dữ liệu cũ
+  const activeStats = stats && stats._id === campaignId ? stats : null;
+  const currentStatus = activeStats?.status || initialStatus;
+  const isProcessing = currentStatus === 'PROCESSING';
+
+  // Reset dữ liệu cũ & tải lại mỗi khi đổi chiến dịch
   React.useEffect(() => {
+    clearStats();
     loadStats(campaignId);
-    // Tự động refresh stats mỗi 5 giây khi đang PROCESSING
+    return () => clearStats();
+  }, [campaignId, loadStats, clearStats]);
+
+  // Chỉ polling mỗi 5 giây khi chiến dịch đang ở trạng thái PROCESSING
+  React.useEffect(() => {
+    if (!isProcessing) return;
     const interval = setInterval(() => loadStats(campaignId), 5000);
     return () => clearInterval(interval);
-  }, [campaignId]);
+  }, [campaignId, isProcessing, loadStats]);
+
+  const totalRecipients = activeStats?.stats?.totalRecipients || 0;
+  const sentCount = activeStats?.realtimeStats?.sentCount ?? activeStats?.stats?.sentCount ?? 0;
+  const failedCount = activeStats?.realtimeStats?.failedCount ?? activeStats?.stats?.failedCount ?? 0;
+  const skippedCount = activeStats?.realtimeStats?.skippedCount ?? activeStats?.stats?.skippedCount ?? 0;
 
   const progress =
-    stats?.stats?.totalRecipients > 0
-      ? Math.round(
-          ((stats.realtimeStats?.sentCount || 0) / stats.stats.totalRecipients) * 100,
-        )
+    totalRecipients > 0
+      ? Math.round((sentCount / totalRecipients) * 100)
       : 0;
 
   return (
@@ -90,7 +107,7 @@ const StatsModal: React.FC<{
     >
       <div
         style={{
-          background: "#ffffff", borderRadius: 16, padding: 32, width: 480,
+          background: "#ffffff", borderRadius: 16, padding: 32, width: 520,
           boxShadow: "0 24px 48px rgba(0,0,0,0.18)",
         }}
         onClick={(e) => e.stopPropagation()}
@@ -104,12 +121,12 @@ const StatsModal: React.FC<{
           </button>
         </div>
 
-        {statsLoading && !stats ? (
+        {statsLoading && !activeStats ? (
           <div className="flex flex-col items-center justify-center py-10 gap-3 text-center">
             <Loader2 size={32} className="animate-spin text-emerald-600" />
             <p className="text-sm font-semibold text-slate-500">Đang tải thống kê chiến dịch...</p>
           </div>
-        ) : stats ? (
+        ) : activeStats ? (
           <>
             <div style={{ marginBottom: 20 }}>
               <div style={{ fontSize: 14, color: "#64748b", marginBottom: 8 }}>
@@ -131,11 +148,12 @@ const StatsModal: React.FC<{
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               {[
-                { label: "Tổng người nhận", value: stats.stats?.totalRecipients || 0, color: "#0284c7" },
-                { label: "Đã gửi thành công", value: stats.realtimeStats?.sentCount || 0, color: "#0284c7" },
-                { label: "Gửi thất bại", value: stats.realtimeStats?.failedCount || 0, color: "#dc2626" },
+                { label: "Tổng người nhận", value: totalRecipients, color: "#0284c7" },
+                { label: "Đã gửi thành công", value: sentCount, color: "#059669" },
+                { label: "Gửi thất bại", value: failedCount, color: "#dc2626" },
+                { label: "Đã bỏ qua", value: skippedCount, color: "#d97706" },
               ].map((item, i) => (
                 <div
                   key={i}
@@ -154,8 +172,10 @@ const StatsModal: React.FC<{
             </div>
 
             <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 8, color: "#64748b", fontSize: 13 }}>
-              <RefreshCw size={12} />
-              Tự động cập nhật mỗi 5 giây
+              <RefreshCw size={12} className={isProcessing ? "animate-spin" : ""} />
+              {isProcessing
+                ? "Tự động cập nhật mỗi 5 giây (đang phát tán)"
+                : "Chiến dịch không còn đang gửi — đã dừng tự động cập nhật"}
             </div>
           </>
         ) : (
@@ -171,8 +191,8 @@ const StatsModal: React.FC<{
 // ===================================================================
 const EmailCampaignListPage: React.FC = () => {
   const {
-    campaigns, loading, submitting, error, stats, statsLoading,
-    refresh, triggerCampaign, cancelCampaign, deleteCampaign, loadCampaignStats,
+    campaigns, pagination, loading, submitting, error, stats, statsLoading,
+    refresh, triggerCampaign, cancelCampaign, deleteCampaign, loadCampaignStats, clearCampaignStats,
   } = useEmailCampaignManagement();
 
   const navigate = useNavigate();
@@ -337,7 +357,11 @@ const EmailCampaignListPage: React.FC = () => {
             <Filter size={14} style={{ color: "#64748b" }} />
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setStatusFilter(nextStatus);
+                refresh(nextStatus, 1, pagination.limit || 20);
+              }}
               style={{
                 height: 40, padding: "0 12px", border: "1px solid #e2e8f0",
                 borderRadius: 8, fontSize: 14, outline: "none",
@@ -354,7 +378,7 @@ const EmailCampaignListPage: React.FC = () => {
             </select>
           </div>
           <button
-            onClick={() => refresh()}
+            onClick={() => refresh(statusFilter, pagination.page, pagination.limit || 20)}
             disabled={loading}
             style={{
               height: 40, paddingInline: 16, borderRadius: 8,
@@ -672,12 +696,60 @@ const EmailCampaignListPage: React.FC = () => {
         )}
       </div>
 
+      {/* Phân trang danh sách chiến dịch */}
+      {pagination.totalPages > 1 && (
+        <div
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "space-between",
+            padding: "0 40px 28px", fontSize: 13, color: "#64748b",
+          }}
+        >
+          <span>
+            Trang <strong>{pagination.page}</strong> / <strong>{pagination.totalPages}</strong> — Tổng{" "}
+            <strong>{pagination.total}</strong> chiến dịch
+          </span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              disabled={loading || pagination.page <= 1}
+              onClick={() => refresh(statusFilter, pagination.page - 1, pagination.limit || 20)}
+              style={{
+                padding: "8px 14px", borderRadius: 8, border: "1px solid #e2e8f0",
+                background: "#fff", cursor: pagination.page <= 1 ? "not-allowed" : "pointer",
+                opacity: pagination.page <= 1 ? 0.5 : 1, fontWeight: 600, color: "#334155",
+              }}
+            >
+              Trang trước
+            </button>
+            <button
+              type="button"
+              disabled={loading || pagination.page >= pagination.totalPages}
+              onClick={() => refresh(statusFilter, pagination.page + 1, pagination.limit || 20)}
+              style={{
+                padding: "8px 14px", borderRadius: 8, border: "1px solid #e2e8f0",
+                background: "#fff",
+                cursor: pagination.page >= pagination.totalPages ? "not-allowed" : "pointer",
+                opacity: pagination.page >= pagination.totalPages ? 0.5 : 1,
+                fontWeight: 600, color: "#334155",
+              }}
+            >
+              Trang sau
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Stats Modal */}
       {statsModalId && (
         <StatsModal
           campaignId={statsModalId}
-          onClose={() => setStatsModalId(null)}
+          initialStatus={campaigns.find((c) => c._id === statsModalId)?.status}
+          onClose={() => {
+            clearCampaignStats();
+            setStatsModalId(null);
+          }}
           loadStats={loadCampaignStats}
+          clearStats={clearCampaignStats}
           stats={stats}
           statsLoading={statsLoading}
         />

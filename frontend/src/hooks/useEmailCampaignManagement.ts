@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   emailCampaignService,
   EmailCampaignData,
+  EmailCampaignPagination,
   CampaignStatsData,
 } from '../services/sales/emailCampaign.service';
 
@@ -11,6 +12,16 @@ import {
 // ===================================================================
 export function useEmailCampaignManagement() {
   const [campaigns, setCampaigns] = useState<EmailCampaignData[]>([]);
+  const [pagination, setPagination] = useState<EmailCampaignPagination>({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0,
+  });
+  const lastQueryRef = useRef<{ status?: string; page: number; limit: number }>({
+    page: 1,
+    limit: 20,
+  });
   const [selectedCampaign, setSelectedCampaign] = useState<EmailCampaignData | null>(null);
   const [stats, setStats] = useState<CampaignStatsData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -19,21 +30,43 @@ export function useEmailCampaignManagement() {
   const [error, setError] = useState<string | null>(null);
 
   // -------------------------------------------------------------------
-  // Tải danh sách chiến dịch (có thể lọc theo status)
+  // Tải danh sách chiến dịch có phân trang (có thể lọc theo status)
   // -------------------------------------------------------------------
-  const loadCampaigns = useCallback(async (status?: string) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await emailCampaignService.getCampaigns(status ? { status } : undefined);
-      setCampaigns(data);
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || err.message || 'Lỗi khi tải danh sách chiến dịch email',
-      );
-    } finally {
-      setLoading(false);
-    }
+  const loadCampaigns = useCallback(
+    async (status?: string, page = 1, limit = 20) => {
+      const normalizedStatus = status && status !== 'ALL' ? status : undefined;
+      lastQueryRef.current = { status: normalizedStatus, page, limit };
+
+      try {
+        setLoading(true);
+        setError(null);
+        const res = await emailCampaignService.getCampaigns({
+          status: normalizedStatus,
+          page,
+          limit,
+        });
+        setCampaigns(res.data);
+        setPagination(res.pagination);
+      } catch (err: any) {
+        setError(
+          err.response?.data?.message || err.message || 'Lỗi khi tải danh sách chiến dịch email',
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Tải lại đúng trang & bộ lọc hiện tại
+  const refreshCurrentPage = useCallback(() => {
+    const { status, page, limit } = lastQueryRef.current;
+    return loadCampaigns(status, page, limit);
+  }, [loadCampaigns]);
+
+  // Xóa state thống kê cũ ngay khi đổi chiến dịch hoặc đóng modal
+  const clearCampaignStats = useCallback(() => {
+    setStats(null);
   }, []);
 
   // Tự động tải khi mount
@@ -66,7 +99,7 @@ export function useEmailCampaignManagement() {
 
       const finalData: any = created?.data || created;
       // Đợi 500ms để đảm bảo DB đã lưu xong trước khi re-fetch
-      setTimeout(() => loadCampaigns(), 500);
+      setTimeout(() => refreshCurrentPage(), 500);
       return { success: true, data: finalData };
     } catch (err: any) {
       const msg =
@@ -93,7 +126,7 @@ export function useEmailCampaignManagement() {
         } catch {}
       }
       const finalData: any = updated?.data || updated;
-      setTimeout(() => loadCampaigns(), 500);
+      setTimeout(() => refreshCurrentPage(), 500);
       return { success: true, data: finalData };
     } catch (err: any) {
       const msg =
@@ -115,7 +148,7 @@ export function useEmailCampaignManagement() {
       setSubmitting(true);
       await emailCampaignService.triggerCampaign(id);
       // Đợi 1 giây để Kafka Event được xử lý (chuyển status PROCESSING)
-      setTimeout(() => loadCampaigns(), 1000);
+      setTimeout(() => refreshCurrentPage(), 1000);
       return { success: true };
     } catch (err: any) {
       const msg =
@@ -149,7 +182,7 @@ export function useEmailCampaignManagement() {
   // -------------------------------------------------------------------
   // Tải thống kê tiến độ gửi real-time của 1 chiến dịch
   // -------------------------------------------------------------------
-  const loadCampaignStats = async (id: string) => {
+  const loadCampaignStats = useCallback(async (id: string) => {
     try {
       setStatsLoading(true);
       const data = await emailCampaignService.getCampaignStats(id);
@@ -159,7 +192,7 @@ export function useEmailCampaignManagement() {
     } finally {
       setStatsLoading(false);
     }
-  };
+  }, []);
 
   // -------------------------------------------------------------------
   // Tải chi tiết 1 chiến dịch
@@ -187,7 +220,7 @@ export function useEmailCampaignManagement() {
     try {
       setSubmitting(true);
       await emailCampaignService.cancelCampaign(id);
-      setTimeout(() => loadCampaigns(), 500);
+      setTimeout(() => refreshCurrentPage(), 500);
       return { success: true };
     } catch (err: any) {
       const msg =
@@ -210,7 +243,7 @@ export function useEmailCampaignManagement() {
     try {
       setSubmitting(true);
       await emailCampaignService.deleteCampaign(id);
-      setTimeout(() => loadCampaigns(), 500);
+      setTimeout(() => refreshCurrentPage(), 500);
       return { success: true };
     } catch (err: any) {
       setCampaigns(prevList); // Khôi phục danh sách cũ nếu lỗi
@@ -225,6 +258,7 @@ export function useEmailCampaignManagement() {
   return {
     // State
     campaigns,
+    pagination,
     selectedCampaign,
     stats,
     loading,
@@ -233,6 +267,7 @@ export function useEmailCampaignManagement() {
     error,
     // Actions
     refresh: loadCampaigns,
+    refreshCurrentPage,
     createCampaign,
     updateCampaign,
     triggerCampaign,
@@ -240,6 +275,7 @@ export function useEmailCampaignManagement() {
     deleteCampaign,
     sendTestEmail,
     loadCampaignStats,
+    clearCampaignStats,
     loadCampaignDetail,
     setSelectedCampaign,
   };

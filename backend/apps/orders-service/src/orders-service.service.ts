@@ -2171,11 +2171,18 @@ export class OrdersServiceService implements OnModuleInit {
     try {
       const campaign = await this.campaignModel.findById(id).exec();
       if (!campaign) {
-        throw new RpcException(`Không tìm thấy chiến dịch ${id}`);
+        throw new RpcException({
+          statusCode: 404,
+          message: `Không tìm thấy chiến dịch ${id}`,
+        });
       }
       return campaign;
     } catch (error) {
-      throw new RpcException(error.message || 'Lỗi tìm chiến dịch');
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({
+        statusCode: 500,
+        message: error.message || 'Lỗi tìm chiến dịch',
+      });
     }
   }
 
@@ -2183,7 +2190,10 @@ export class OrdersServiceService implements OnModuleInit {
     try {
       const campaign = await this.campaignModel.findById(id).exec();
       if (!campaign) {
-        throw new RpcException(`Không tìm thấy chiến dịch ${id}`);
+        throw new RpcException({
+          statusCode: 404,
+          message: `Không tìm thấy chiến dịch ${id}`,
+        });
       }
 
       campaign.costs.push({
@@ -2198,7 +2208,11 @@ export class OrdersServiceService implements OnModuleInit {
 
       return { success: true, message: 'Đã hạch toán chi phí marketing thành công!', campaign };
     } catch (error) {
-      throw new RpcException(error.message || 'Lỗi hạch toán chi phí chiến dịch');
+      if (error instanceof RpcException) throw error;
+      throw new RpcException({
+        statusCode: 500,
+        message: error.message || 'Lỗi hạch toán chi phí chiến dịch',
+      });
     }
   }
 
