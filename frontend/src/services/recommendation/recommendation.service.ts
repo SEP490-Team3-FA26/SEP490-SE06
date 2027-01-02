@@ -71,13 +71,24 @@ export const recommendationService = {
     userId?: string;
     deviceId?: string;
     branchId?: string;
+    cartKeywords?: string[];
+    excludeIds?: string[];
   }): Promise<RecommendationData> {
     const deviceId = params?.deviceId || getOrSetDeviceId();
+    const queryParams: Record<string, string | undefined> = {
+      phone: params?.phone,
+      userId: params?.userId,
+      branchId: params?.branchId,
+      deviceId,
+    };
+    if (params?.cartKeywords && params.cartKeywords.length > 0) {
+      queryParams.cartKeywords = params.cartKeywords.slice(0, 10).join(',');
+    }
+    if (params?.excludeIds && params.excludeIds.length > 0) {
+      queryParams.excludeIds = params.excludeIds.slice(0, 30).join(',');
+    }
     const response = await api.get<RecommendationData>(API_ENDPOINTS.RECOMMENDATIONS.FOR_YOU, {
-      params: {
-        ...params,
-        deviceId,
-      },
+      params: queryParams,
     });
     return response.data;
   },

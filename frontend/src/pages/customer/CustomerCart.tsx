@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatNumber, formatVND } from "../../i18n/format";
@@ -15,6 +15,8 @@ import {
 import { cartService } from "../../services/sales/cart.service";
 import { voucherService } from "../../services/sales/voucher.service";
 import { medicineService } from "../../services/inventory/medicine.service";
+import { PharmaSmartRecommender } from "../../components/customer/PharmaSmartRecommender";
+import type { RecommendedMedicine } from "../../services/recommendation/recommendation.service";
 
 export function CustomerCart() {
   const { t, i18n } = useTranslation("cart");
@@ -436,6 +438,48 @@ export function CustomerCart() {
 
   // Check if any item has price changed
   const hasPriceChangedItem = cartItems.some((it) => it.priceChanged);
+
+  // Danh sách từ khóa (tên + nhóm hàng) & ID đang có trong giỏ để gợi ý mua kèm OTC cá nhân hóa (UC-91)
+  const recommenderCartKeywords = useMemo(() => {
+    const terms = new Set<string>();
+    for (const item of cartItems) {
+      const name = String(item?.name || "").trim();
+      const category = String(item?.category || "").trim();
+      if (name.length >= 2) terms.add(name);
+      if (category.length >= 2) terms.add(category);
+      if (terms.size >= 10) break;
+    }
+    return Array.from(terms).slice(0, 10);
+  }, [cartItems]);
+
+  const recommenderExcludeIds = useMemo(() => {
+    return Array.from(
+      new Set(
+        cartItems
+          .map((item) => String(getCartItemId(item) || "").trim())
+          .filter((id) => /^[0-9a-fA-F]{24}$/.test(id)),
+      ),
+    ).slice(0, 30);
+  }, [cartItems]);
+
+  // Thêm nhanh sản phẩm OTC gợi ý vào giỏ hàng và làm tươi giỏ ngay lập tức
+  const handleAddRecommendedToCart = async (medicine: RecommendedMedicine) => {
+    try {
+      const token = localStorage.getItem("token");
+      if (token && medicine._id) {
+        await cartService.addToCart(medicine._id, 1);
+      } else {
+        await cartService.addProduct(medicine, 1);
+      }
+      window.dispatchEvent(new Event("cartUpdated"));
+      await loadCart();
+    } catch (err: any) {
+      showAlert(
+        getLocalizedErrorMessage(err, currentLng) ||
+          "Không thể thêm sản phẩm gợi ý vào giỏ hàng lúc này.",
+      );
+    }
+  };
 
   return (
     <div className="flex flex-col gap-6 flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 animate-fade-in">
@@ -860,6 +904,15 @@ export function CustomerCart() {
           </Link>
         </div>
       )}
+
+      {/* Khu vực gợi ý mua kèm OTC cá nhân hóa (UC-91 — loại trừ 100% thuốc kê đơn Rx) */}
+      <PharmaSmartRecommender
+        className="mt-8"
+        cartKeywords={recommenderCartKeywords}
+        excludeIds={recommenderExcludeIds}
+        onSelectKeyword={(kw) => navigate(`/customer/shop?search=${encodeURIComponent(kw)}`)}
+        onAddToCart={handleAddRecommendedToCart}
+      />
 
       {/* Premium Generic Alert Modal */}
       {alertModal && (
