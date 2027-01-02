@@ -12,6 +12,7 @@ import {
   Optional,
   UseGuards,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
@@ -102,6 +103,14 @@ export class StockTransferController implements OnModuleInit {
     @Query('quantity') quantity: number,
     @Req() req: any,
   ) {
+    // Kiểm tra định dạng ObjectId 24 ký tự cho mã thuốc và số lượng nguyên dương (> 0)
+    assertValidObjectId(medicineId, 'Mã thuốc');
+    const rawQty = quantity === undefined || quantity === null ? '' : String(quantity).trim();
+    const parsedQty = Number(rawQty);
+    if (!rawQty || !Number.isInteger(parsedQty) || parsedQty <= 0) {
+      throw new BadRequestException('Số lượng điều phối phải là số nguyên lớn hơn 0');
+    }
+
     // Ràng buộc phạm vi chi nhánh (fail-closed): branch/pharmacist luôn bị ép dùng req.user.branchId làm toBranchId
     const role = String(req?.user?.role || '').toLowerCase();
     const effectiveToBranchId =
@@ -112,7 +121,7 @@ export class StockTransferController implements OnModuleInit {
     return await sendKafkaMessage(this.inventoryClient, 'inventory.transfer.recommend', {
       medicineId,
       toBranchId: effectiveToBranchId,
-      quantity: Number(quantity),
+      quantity: parsedQty,
     });
   }
 
