@@ -1047,8 +1047,8 @@ export class IotMqttService
       }
 
       // Vi phạm ngưỡng GSP chỉ ghi nhận kiểm toán & hiển thị trực quan trên dashboard;
-      // KHÔNG gửi push/notification để tránh làm phiền — chỉ khi vượt ngưỡng cháy mới bung cuộc gọi + thông báo.
-      this.logger.warn(
+      // hạ mức log sang debug (ẩn ở Production) để tránh spam Dozzle — chỉ in ERROR khi vượt ngưỡng cháy.
+      this.logger.debug(
         `[IOT GSP AUDIT] ${facilityLabel} (${deviceId}) vi pham GSP (T=${temp}C, H=${hum ?? '--'}%) lien tuc ${count} mau -> Ghi log kiem toan (khong gui thong bao)`,
       );
 
