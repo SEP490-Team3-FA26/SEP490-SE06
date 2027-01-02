@@ -27,12 +27,16 @@ import { cartService } from '../../services/sales/cart.service';
 interface Props {
   onSelectKeyword?: (keyword: string) => void;
   onAddToCart?: (medicine: RecommendedMedicine) => void;
+  cartKeywords?: string[];
+  excludeIds?: string[];
   className?: string;
 }
 
 export const PharmaSmartRecommender: React.FC<Props> = ({
   onSelectKeyword,
   onAddToCart,
+  cartKeywords = [],
+  excludeIds = [],
   className = '',
 }) => {
   const { t, i18n } = useTranslation('shop');
@@ -57,6 +61,10 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
     return { phone: undefined, userId: undefined };
   };
 
+  // Chuẩn hóa key chuỗi ổn định để chỉ gọi lại API khi danh sách sản phẩm trong giỏ thực sự thay đổi
+  const cartKeywordsKey = cartKeywords.filter(Boolean).slice(0, 10).join(',');
+  const excludeIdsKey = excludeIds.filter(Boolean).slice(0, 30).join(',');
+
   const loadRecommendations = useCallback(async () => {
     try {
       setLoading(true);
@@ -64,6 +72,8 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
       const res = await recommendationService.getRecommendationsForYou({
         phone,
         userId,
+        cartKeywords: cartKeywordsKey ? cartKeywordsKey.split(',') : undefined,
+        excludeIds: excludeIdsKey ? excludeIdsKey.split(',') : undefined,
       });
       setData(res);
     } catch (err) {
@@ -71,7 +81,7 @@ export const PharmaSmartRecommender: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cartKeywordsKey, excludeIdsKey]);
 
   useEffect(() => {
     loadRecommendations();

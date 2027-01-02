@@ -14,6 +14,7 @@ import {
   UnauthorizedException,
   ForbiddenException,
 } from "@nestjs/common";
+import { createHash } from "crypto";
 import { ClientKafka } from "@nestjs/microservices";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
@@ -74,30 +75,67 @@ export class RecommendationController {
     };
   }
 
+  // Làm sạch danh sách từ khóa giỏ hàng: giới hạn số lượng và độ dài tránh tràn tải Kafka/Redis
+  private sanitizeCartKeywords(raw?: string): string[] {
+    if (!raw || typeof raw !== "string") return [];
+    return Array.from(
+      new Set(
+        raw
+          .split(",")
+          .map((s) => s.trim().slice(0, 80))
+          .filter((s) => s.length >= 2),
+      ),
+    ).slice(0, 10);
+  }
+
+  // Chỉ giữ lại các MongoDB ObjectId 24 ký tự hợp lệ để loại trừ sản phẩm đã có trong giỏ
+  private sanitizeExcludeIds(raw?: string): string[] {
+    if (!raw || typeof raw !== "string") return [];
+    return Array.from(
+      new Set(
+        raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((id) => /^[0-9a-fA-F]{24}$/.test(id)),
+      ),
+    ).slice(0, 30);
+  }
+
   // =========================================================================
   // 2. LẤY GỢI Ý DÀNH RIÊNG CHO BẠN (Pharma-Smart Recommender + RFM Refill)
   // =========================================================================
   @Get("for-you")
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: "Lấy danh sách sản phẩm gợi ý cá nhân hóa dựa trên RFM và lịch sử tìm kiếm" })
+  @ApiOperation({ summary: "Lấy danh sách sản phẩm gợi ý cá nhân hóa dựa trên giỏ hàng, RFM và lịch sử tìm kiếm" })
   @ApiQuery({ name: "phone", required: false })
   @ApiQuery({ name: "userId", required: false })
   @ApiQuery({ name: "deviceId", required: false })
   @ApiQuery({ name: "branchId", required: false })
+  @ApiQuery({ name: "cartKeywords", required: false, description: "Danh sách tên/nhóm hàng trong giỏ, ngăn cách bởi dấu phẩy" })
+  @ApiQuery({ name: "excludeIds", required: false, description: "Danh sách ObjectId sản phẩm đã có trong giỏ để không gợi ý trùng" })
   async getRecommendationsForYou(
     @Req() req: any,
     @Query("phone") phone?: string,
     @Query("userId") userId?: string,
     @Query("deviceId") deviceId?: string,
     @Query("branchId") branchId?: string,
+    @Query("cartKeywords") rawCartKeywords?: string,
+    @Query("excludeIds") rawExcludeIds?: string,
   ) {
     const role = String(req?.user?.role || '').toLowerCase();
     const isStaff = ['admin', 'director', 'head_branch', 'branch', 'pharmacist'].includes(role);
     // Không cho người ngoài truyền userId/phone người khác để lộ gợi ý RFM cá nhân
     const safeUserId = isStaff ? userId : req?.user?.sub;
     const safePhone = isStaff ? phone : req?.user?.phone;
+    const cartKeywords = this.sanitizeCartKeywords(rawCartKeywords);
+    const excludeIds = this.sanitizeExcludeIds(rawExcludeIds);
     const identifier = safePhone || safeUserId || deviceId || "anonymous";
-    const cacheKey = `rec:for-you:${identifier}:${branchId || "default"}`;
+    // Băm ngữ cảnh giỏ hàng ngắn gọn để khi đổi món trong giỏ sẽ làm mới gợi ý ngay mà không phình key Redis
+    const ctxRaw = `${cartKeywords.join("|")}::${excludeIds.join("|")}`;
+    const ctxHash = cartKeywords.length > 0 || excludeIds.length > 0
+      ? createHash("sha256").update(ctxRaw).digest("hex").slice(0, 12)
+      : "none";
+    const cacheKey = `rec:for-you:${identifier}:${branchId || "default"}:${ctxHash}`;
 
     if (this.cacheManager && identifier !== "anonymous") {
       try {
@@ -109,7 +147,7 @@ export class RecommendationController {
     const result = await sendKafkaMessage(
       this.inventoryClient,
       "inventory.recommendation.for_you",
-      { phone: safePhone, userId: safeUserId, deviceId, branchId },
+      { phone: safePhone, userId: safeUserId, deviceId, branchId, cartKeywords, excludeIds },
     );
 
     if (result && this.cacheManager && identifier !== "anonymous") {
